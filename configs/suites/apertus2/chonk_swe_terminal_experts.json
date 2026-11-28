@@ -2,7 +2,7 @@
   "name": "apertus2-chonk-swe-terminal-experts",
   "title": "Compare Chonk to other post-trained thinking models on SWE and Terminal benchmarks",
   "results_dir": "/capstor/store/cscs/swissai/infra01/evals/evals-post-train_results/suites/apertus2/chonk_swe_terminal_experts",
-  "description": "The Terminal and SWE benchmarks of apertus2/chonk_sft, split out into their own suite with the same setups: Apertus 2 Chonk SFT and the models it is compared with (Apertus 1.5 8B, Qwen3 32B). All rows are Harbor runs (terminus-2 agent, OpenSandbox/Kata sandbox, 4 attempts: pass@1, pass@4, mean@4).",
+  "description": "The Terminal and SWE benchmarks of apertus2/chonk_sft, split out into their own suite, for Apertus 2 Chonk SFT, its earlier v0.1 checkpoint and the r1-2026-11-18 expert checkpoint (the Chonk setups are those of chonk_sft). All rows are Harbor runs (terminus-2, OpenHands, or OpenCode with compaction.auto=false; OpenSandbox/Kata sandbox, 4 attempts: pass@1, pass@4, mean@4).",
   "groups": ["SWE", "Terminal"],
   "benchmarks": [
     {"label": "Terminal-Bench 2", "group": "Terminal", "task": "terminal_bench_2", "framework": "harbor",
@@ -31,30 +31,6 @@
      "flags": ["--agent", "terminus-2", "--sandbox", "opensandbox", "--max-concurrency", "80", "--attempts", "4"]}
   ],
   "setups": {
-    "apertus-1.5-8b-thinking": {
-      "description": "swiss-ai/Apertus-v1.5-8B reasoning (--thinking with its <|inner_prefix|> / <|inner_suffix|> tokens). Window 262144, the context the release supports (max_position_embeddings in its config; the model card serves it with --max-model-len 262144). Serve it with that window.",
-      "max_length": 262144,
-      "sampling": "thinking",
-      "flags": {
-        "lm_eval": ["--chat-template", "--thinking", "--think-start-token", "<|inner_prefix|>", "--think-end-token", "<|inner_suffix|>"],
-        "inspect": ["--enable-thinking"],
-        "bfcl": [],
-        "tau2": ["--enable-thinking"],
-        "harbor": ["--enable-thinking", "--agent-kwarg", "model_info={\"max_input_tokens\": 262144}"]
-      }
-    },
-    "qwen3-32b-thinking": {
-      "description": "Qwen/Qwen3-32B reasoning (--thinking with explicit <think> / </think> tokens). Window 32768, its native context.",
-      "max_length": 32768,
-      "sampling": "thinking",
-      "flags": {
-        "lm_eval": ["--chat-template", "--thinking", "--think-end-token", "</think>", "--think-start-token", "<think>"],
-        "inspect": ["--enable-thinking"],
-        "bfcl": [],
-        "tau2": ["--enable-thinking"],
-        "harbor": ["--enable-thinking", "--agent-kwarg", "model_info={\"max_input_tokens\": 32768}"]
-      }
-    },
     "chonk-lc-16k-v0.2-sft": {
       "description": "SwissAI-Research/swiss-ai/chonk-lc-16k-v0.2-sft. No Jinja template exists: apertus-common renders the format, in lm_eval (--chat-format apertus2, completions endpoint, needs the verified Apertus_2_instruct tokenizer, pinned in `tokenizer`) and on the server for the other frameworks (vLLM plugin of apertus-common, see docs/thinking.md). Served with a 262144 window (tau2 and BFCL v4 may use it; the Harbor agent is told 32768 and the other benchmarks keep max_length 32768) although the checkpoint's max_position_embeddings is 16384 (plain RoPE), so what it does past 16k is untrained: read those scores with that in mind. The server only starts with VLLM_ALLOW_LONG_MAX_MODEL_LEN=1 (launch.env). Each replica serves 32 sequences and 4096 batched tokens (it was 8 and 512, which left the KV cache mostly idle and made agentic rows queue). It only reasons at effort high on non-math tasks.",
       "max_length": 32768,
