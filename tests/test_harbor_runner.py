@@ -84,6 +84,7 @@ class RunArgsTest(unittest.TestCase):
             cfg = json.loads(run.agent_kwargs(oc)[0].partition("=")[2])["provider"]["local"]
             self.assertEqual(cfg["options"]["baseURL"], "http://127.0.0.1:8000/v1")
             self.assertEqual(cfg["npm"], "@ai-sdk/openai-compatible")
+            self.assertEqual(json.loads(run.agent_kwargs(oc)[0].partition("=")[2])["compaction"], {"auto": False})
             oc_info = run.parse_args(base + ["--sandbox", "opensandbox", "--model-tunnel", "--agent", "opencode",
                                              "--agent-kwarg", 'model_info={"max_input_tokens": 32768, "max_output_tokens": 16384}'])
             self.assertFalse([k for k in run.agent_kwargs(oc_info) if k.startswith("model_info=")])

@@ -335,6 +335,9 @@ def opencode_kwargs(args: argparse.Namespace, kwargs: List[str]) -> List[str]:
     under OPENCODE_PROVIDER at the endpoint the agent calls (the tunnel's end, else --api-base-url), with
     the context and output limits of a `model_info` kwarg (max_input_tokens, max_output_tokens) if there
     is one: the same kwarg the other agents take, which OpenCode itself rejects, so it is not passed on.
+    Automatic compaction is off: its summary request makes Chonk answer with a tool call, which OpenCode
+    refuses ("Tool call not allowed while generating summary"), ending the trial; without it nothing
+    enforces the context limit, so the history can grow to the server's window.
     The user's own opencode_config replaces the generated one."""
     info = next((json.loads(kv.partition("=")[2]) for kv in kwargs if kv.startswith("model_info=")), {})
     kwargs = [kv for kv in kwargs if not kv.startswith("model_info=")]
@@ -342,6 +345,7 @@ def opencode_kwargs(args: argparse.Namespace, kwargs: List[str]) -> List[str]:
         return kwargs
     limit = {key: info[src] for key, src in (("context", "max_input_tokens"), ("output", "max_output_tokens")) if src in info}
     config = {
+        "compaction": {"auto": False},
         "provider": {
             OPENCODE_PROVIDER: {
                 "npm": "@ai-sdk/openai-compatible",
