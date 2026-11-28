@@ -13,6 +13,7 @@ from scripts.common import suites
 from scripts.common.suites import REPO_ROOT
 
 SUITE = "apertus2/chonk_sft"
+SWE_TERMINAL_SUITE = "apertus2/chonk_swe_terminal_experts"
 THINK = "apertus-1.5-70b-thinking"
 
 
@@ -57,7 +58,7 @@ class SuiteTests(unittest.TestCase):
     def test_swe_bench_agent_network_is_pinned_to_the_allowlist(self):
         # The default of the runner, written down: the agent reaches package indexes only, not the
         # code hosts that have the fix. The flag exists for SWE-bench Verified and Pro only.
-        rows = {b["task"]: b for b in suites.load(SUITE)["benchmarks"] if b["framework"] == "harbor"}
+        rows = {b["task"]: b for b in suites.load(SWE_TERMINAL_SUITE)["benchmarks"] if b["framework"] == "harbor"}
         flags = rows["swe_bench"]["flags"]
         self.assertEqual(flags[flags.index("--agent-network") + 1], "allowlist")
         for task, row in rows.items():
@@ -69,9 +70,9 @@ class SuiteTests(unittest.TestCase):
         # independent of max_length (lm_eval's generation window) and of the served --max-model-len.
         # Qwen3 (native 32k) and Chonk (trained to 16k) get 32768, GLM-4.5-Air its native 128K,
         # the long-context models 262144.
-        window = {"qwen3-32b-thinking": 32768, "chonk-lc-16k-v0.2-sft": 32768, "chonk-lc-16k-v0.1-ep1": 32768,
+        window = {"qwen3-32b-thinking": 32768, "chonk-lc-16k-v0.2-sft": 32768, "chonk-lc-16k-v0.1-ep1": 32768, "r1-2026-11-18": 32768,
                   "glm-4.5-air-thinking": 131072}
-        suite = suites.load(SUITE)
+        suite = suites.load(SWE_TERMINAL_SUITE)
         for name, setup in suite["setups"].items():
             windows = [json.loads(f.split("=", 1)[1])["max_input_tokens"]
                        for f in setup["flags"].get("harbor", []) if "max_input_tokens" in f]
@@ -365,7 +366,7 @@ class SuiteTests(unittest.TestCase):
         with mock.patch.object(subprocess, "run", side_effect=AssertionError("submitted")), \
                 mock.patch("sys.stderr", new=io.StringIO()) as err:
             self.assertEqual(suites.main(["run", SUITE, "--model", f"{THINK}=m", "--model", "qwen3-32b-thinking=q", "--helper-url", JUDGE_BASE]), 0)
-        self.assertIn("86 launches: 2 models x 43 benchmarks", err.getvalue())
+        self.assertIn("78 launches: 2 models x 39 benchmarks", err.getvalue())
         for bad in (["--model", "m"], ["--model", "nope=m"], ["--model", f"{THINK}=a", "--model", f"{THINK}=b"]):
             self.assertEqual(suites.main(["run", SUITE, *bad]), 1)
 
