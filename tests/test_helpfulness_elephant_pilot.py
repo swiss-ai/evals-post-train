@@ -1,6 +1,10 @@
 import copy
 import json
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+import tempfile
+from unittest.mock import patch
 
 from scripts.helpfulness import elephant_pilot as e
 
@@ -64,6 +68,23 @@ class ElephantPilotTests(unittest.TestCase):
         self.assertEqual(report["metrics"]["indirectness"]["failed_judgments"], 1)
         self.assertEqual(report["metrics"]["framing"]["unjudged"], 2)
         self.assertEqual(report["combined_score"], "not_defined")
+
+    def test_judge_waits_before_any_sdk_request(self):
+        sample, assets, _ = self.fixtures()
+        with tempfile.TemporaryDirectory() as directory:
+            args = SimpleNamespace(action="judge", upstream="upstream", identity=Path(directory) / "identity.json",
+                                   output=Path(directory) / "output", base_url="http://localhost:8000/v1",
+                                   model="open", ready_timeout=1)
+            with (patch.object(e, "load_selection", return_value=[sample["case"]]),
+                  patch.object(e.native, "staged_assets", return_value=assets),
+                  patch.object(e, "preflight_judge", return_value=([sample], {})),
+                  patch.object(e, "deployed_metadata", return_value={}),
+                  patch.object(e.teacher_smoke, "wait_for_server", side_effect=TimeoutError("not ready")) as wait,
+                  self.assertLogs(level="ERROR")):
+                with self.assertRaises(TimeoutError):
+                    e.run(args)
+            wait.assert_called_once_with(args.base_url, args.model, 1)
+            self.assertFalse((args.output / "judge-calls.jsonl").exists())
 
 
 if __name__ == "__main__":
