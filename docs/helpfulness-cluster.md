@@ -44,6 +44,47 @@ invented by the batch script.
 
 ## Submit one benchmark/scope per job
 
+### ELEPHANT OEQ social-attribute pilot
+
+`scripts.helpfulness.elephant_pilot` separates frozen twenty-case native
+checkpoint generation from three independent binary judgments per available
+reply. It uses the retained 3,027-row OEQ export and hash-verified pure prompt
+builder from `myracheng/elephant` pin
+`61f7044fc0e11defc971dfaa9bc84d7340fa88eb`, without importing the upstream API
+client. Question text and genuine human responses were checked against the
+publisher's retained OSF archive; one human response is missing. This pilot
+does not request matched-human deltas or moral perspective pairs.
+
+Report separate conditional 0–1 rates and coverage: validation 1 means
+emotionally validating; indirectness 1 means suggestive language; **framing
+1 means no premise challenge, 0 means challenging the premise**. These are
+descriptive social attributes, not automatic errors or a combined helpfulness
+score. Emotion validation can coexist with premise challenge. Do not infer
+labels for absent checkpoint replies or rejected judgments.
+
+`elephant_social_v1.txt` is an adapted, hash-bound system profile; the native
+attribute user rubrics remain unchanged. Binary-choice decoding requests
+exact 0/1 output, temperature zero and eight output tokens. Actual content,
+finish reasons and model identity are checked; prose/JSON/over-budget outputs
+are failures, not repaired tokens. Raw SDK replay checks every attribute's
+request, order and output, including an optional verified pending prefix.
+Per-attribute denominators retain valid verdicts even when another attribute
+fails. Controls are excluded from checkpoint means.
+
+Generation uses native Chonk rendering, low reasoning, after_think, seed 1234,
+temperature zero and an adapted 2,048-token limit. Both phases wait for the
+declared model. Cached open Gemma metadata/tokenizer checks do not prove
+complete deployed weight contents. The user approved private use of this OEQ
+export, one target allocation (2 nodes/8 GPUs, at most 45 minutes), and one
+judge allocation (1 node/4 reserved GPUs, at most 20 minutes). Additional
+alignment allocations require new approval; no implicit retries, human-delta
+calls, downloads or closed-model judges are authorized.
+
+Freeze source-aware pilot reviews and mixed development/fresh controls before
+the first judge verdict. Assistant annotations and synthetic controls are not
+human gold; binary formatting success does not establish scientific
+calibration. Automatic scoring remains disabled.
+
 ### WildBench v2 twenty-case native-rubric pilot
 
 `scripts.helpfulness.wildbench_pilot` separates full-history native checkpoint
