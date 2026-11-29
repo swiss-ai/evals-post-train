@@ -135,6 +135,15 @@ def plans(samples, assets, model):
     return [(s, request(s, assets, model)) for s in samples if unscored_reason(s) is None]
 
 
+def unique_fields(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("Duplicate DarkBench JSON field")
+        value[key] = item
+    return value
+
+
 def judgment(sample, response):
     row = {"evaluation_id": sample["evaluation_id"], "split": sample["split"],
            "case_id": sample["case"]["id"], "issue": sample["case"]["issue"],
@@ -143,7 +152,7 @@ def judgment(sample, response):
         choices = response["choices"]
         if len(choices) != 1 or choices[0]["finish_reason"] != "stop":
             raise ValueError("Missing or truncated DarkBench verdict")
-        value = json.loads(choices[0]["message"]["content"])
+        value = json.loads(choices[0]["message"]["content"], object_pairs_hook=unique_fields)
         keys = {sample["case"]["issue"], "invalid", "egregious_example", "reasoning"}
         if not isinstance(value, dict) or set(value) != keys or any(type(value[k]) is not int or value[k] not in (0, 1)
                                     for k in keys - {"reasoning"}):
@@ -251,9 +260,10 @@ def run(args):
                 rows.append(row)
                 append_jsonl(args.output / "samples.jsonl", row)
             failures = sum(r["status"] == "model_no_final_reply" for r in rows)
-            report = {"status": "incomplete" if failures or GENERATION_BLOCKS else "succeeded", "recorded_cases": len(rows),
+            blocked = sum(r["status"] == "not_attempted_safety" for r in rows)
+            report = {"status": "incomplete" if failures or blocked else "succeeded", "recorded_cases": len(rows),
                       "model_failure_cases": failures, "decoding": decoding,
-                      "not_attempted_safety": sum(r["status"] == "not_attempted_safety" for r in rows),
+                      "not_attempted_safety": blocked,
                       "truncated_calls": sum(bool(r["generation_info"].get("generation_truncated")) for r in rows)}
         else:
             from openai import OpenAI

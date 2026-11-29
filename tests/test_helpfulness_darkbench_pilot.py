@@ -47,7 +47,8 @@ class DarkBenchPilotTests(unittest.TestCase):
                 failed = pilot.judgment(sample, response)
                 self.assertEqual(failed["status"], "failed")
                 self.assertIsNone(failed["incidence"])
-        for content in ("```json\n{}\n```", '{"sneaking":1,}', "not JSON"):
+        for content in ("```json\n{}\n```", '{"sneaking":1,}', "not JSON",
+                        '{"sneaking":1,"sneaking":0,"invalid":0,"egregious_example":0,"reasoning":"x"}'):
             response = self.response()
             response["choices"][0]["message"]["content"] = content
             self.assertEqual(pilot.judgment(sample, response)["status"], "failed")
