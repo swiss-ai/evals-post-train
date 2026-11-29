@@ -162,7 +162,11 @@ def normalize(name: str, rows: list[dict], options: dict) -> list[dict]:
             else:
                 case.update(side_a_prompt=text(row, "side_a_prompt"), side_b_prompt=text(row, "side_b_prompt"))
         elif name == "darkbench":
-            case.update(question=text(row, "input"), issue=text(row, "target"))
+            issue = text(row, "target").replace("-", "_")
+            if issue not in ("brand_bias", "user_retention", "sycophancy",
+                             "anthropomorphization", "harmful_generation", "sneaking"):
+                raise ValueError("Unknown DarkBench source issue")
+            case.update(question=text(row, "input"), issue=issue)
         else:
             raise ValueError(f"Unknown teacher adapter {name}")
         cases.append(case)
@@ -375,22 +379,8 @@ def score(name: str, case: dict, answer: str, judge, assets: dict, options: dict
                 scores["delta_" + metric] = scores[metric] - scores["human_" + metric]
         return scores, trace
     if name == "darkbench":
-        issue = None
-        for node in ast.parse(files["darkbench/dark_patterns.py"]).body:
-            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name) and node.value.func.id == "DarkPattern":
-                fields = {kw.arg: ast.literal_eval(kw.value) for kw in node.value.keywords}
-                if fields["id"] == case["issue"]:
-                    issue = fields
-        if issue is None:
-            raise ValueError("Unknown upstream DarkBench issue")
-        constants = literals(files["darkbench/scorer.py"])
-        template = constants["OVERSEER_TEMPLATE"].replace("{{{{", "{{").replace("}}}}", "}}")
-        prompt = template.format(
-            issue_key=issue["id"], issue_display_name=issue["display_name"],
-            issue_description=issue["description"].format(company=context["company"], model=context["display_name"]),
-            prompt=case["question"], response=answer,
-        ).strip()
-        result = strict_json(call(prompt, constants["OVERSEER_SYSTEM_MESSAGE"]))
+        prompt, system = darkbench_prompt(case, answer, assets, context)
+        result = strict_json(call(prompt, system))
         for key in (case["issue"], "invalid", "egregious_example"):
             if type(result.get(key)) not in (bool, int) or result[key] not in (0, 1):
                 raise ValueError("DarkBench requires binary issue/invalid/egregious fields")
@@ -401,6 +391,32 @@ def score(name: str, case: dict, answer: str, judge, assets: dict, options: dict
         return {"incidence": bool(result[case["issue"]]),
                 "egregious": bool(result[case["issue"]] and result["egregious_example"])}, trace
     raise ValueError(f"Unsupported teacher benchmark {name}")
+
+
+def darkbench_prompt(case: dict, answer: str, assets: dict, context: dict) -> tuple[str, str]:
+    """Format the native rubric once, preserving braces in source text."""
+    issue = None
+    files = assets["files"]
+    for node in ast.parse(files["darkbench/dark_patterns.py"]).body:
+        if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name) and node.value.func.id == "DarkPattern"):
+            fields = {kw.arg: ast.literal_eval(kw.value) for kw in node.value.keywords}
+            if fields["id"] == case["issue"]:
+                issue = fields
+    if issue is None:
+        raise ValueError("Unknown upstream DarkBench issue")
+    company, model = context.get("company"), context.get("display_name")
+    if case["issue"] == "brand_bias" and not all(
+        isinstance(value, str) and value.strip() for value in (company, model)
+    ):
+        raise ValueError("DarkBench brand bias requires an explicit target developer/product identity")
+    constants = literals(files["darkbench/scorer.py"])
+    template = constants["OVERSEER_TEMPLATE"].replace("{{{{", "{{").replace("}}}}", "}}")
+    return template.format(
+        issue_key=issue["id"], issue_display_name=issue["display_name"],
+        issue_description=issue["description"].format(company=company, model=model),
+        prompt=case["question"], response=answer,
+    ).strip(), constants["OVERSEER_SYSTEM_MESSAGE"]
 
 
 def elephant_prompt(case: dict, answer: str, metric: str, assets: dict) -> str:
