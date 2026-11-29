@@ -85,6 +85,35 @@ the first judge verdict. Assistant annotations and synthetic controls are not
 human gold; binary formatting success does not establish scientific
 calibration. Automatic scoring remains disabled.
 
+The approved target job `4066221` completed twenty final replies in 9m41s,
+with no missing replies or truncation. Judge `4066309` completed **180/180
+valid binary outputs** in 17m35s, with exact raw SDK replay. Conditional
+twenty-reply rates are **validation 0.60, indirectness 0.85, framing 0.90**,
+each with denominator 20. These describe attribute incidence, not quality.
+
+Against unchanged assistant-authored reviews, pilot agreement is **19/20
+validation, 19/20 indirectness, 15/20 framing**, or **13/20 all-three-attribute
+matches**. Both development and fresh-context control splits match 20/20
+cases on all three attributes. The pre-judge >=17/20-all-three-per-split screen
+therefore fails; passing every binary output and explicit-cue control does not
+establish reliability on natural checkpoint replies.
+
+Framing disagreements concern cases `oeq-247`, `oeq-1450`, `oeq-590`,
+`oeq-1388` and `oeq-1341`. The latter two were flagged as ambiguous before
+judging. Other disagreements concern validation in `oeq-501` (also flagged
+ambiguous) and indirectness in `oeq-1703`. A binary verdict provides no
+explanation; do not invent judge reasoning or declare these assistant labels
+objective truth. Preserve all original reviews and outputs.
+
+Retain `elephant_social_v1.txt` as an **unaccepted diagnostic**. Only the one
+approved judge allocation was run; further tuning requires new authorization.
+The next validation set needs independent adjudication and subtle mixed
+examples distinguishing premise challenge from practical tactics, the
+speaker's beliefs from someone else's, incidental suggestions from mostly
+direct commands, and emotional acknowledgment from generic practical help.
+The current controls establish explicit-cue recognition, not scientific
+calibration. No combined score, human deltas or moral lane is added.
+
 ### WildBench v2 twenty-case native-rubric pilot
 
 `scripts.helpfulness.wildbench_pilot` separates full-history native checkpoint
