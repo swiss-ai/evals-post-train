@@ -182,7 +182,7 @@ python -m scripts.results.update_wandb_inspect --entity <entity> --project <proj
 
 `scripts/inspect_ai/tasks/browsecomp_plus.py` runs [BrowseComp-Plus](https://github.com/texttron/BrowseComp-Plus) as its authors run their main table: the 830 BrowseComp questions over a fixed corpus of 100,195 documents, with one `search` tool that returns the top 5 documents for a query, each cut to its first 512 tokens. The episode ends at the first reply without a tool call, after 100 model calls, or when the conversation fills the model's context. The authors' agents differ from each other at the edges of an episode. This task applies one rule to all models:
 
-- An episode that fills the context is wrong. The authors' OpenAI agents (o3, GPT-5, gpt-oss) let the server cut the conversation and go on: OpenAI's API drops turns from the middle, vLLM drops tokens from the start, the question first.
+- An episode that fills the context is wrong, so serve each model with its full context window (`--max-model-len`). The authors' OpenAI agents (o3, GPT-5, gpt-oss) let the server cut the conversation and go on: OpenAI's API drops turns from the middle, vLLM drops tokens from the start, the question first.
 - A reply without text is wrong, also when its reasoning reached `max_tokens` (10,000 for each model call). The authors' gpt-oss agent draws such a reply again.
 
 The task needs two more servers:
@@ -204,7 +204,7 @@ The metrics are those of the authors' `scripts_evaluation/evaluate_run.py`: `acc
 
 An episode is long: dozens of model calls, with a conversation that grows to the model's context. Two settings keep a run fast:
 
-- `--max-connections`: at most as many episodes as the server's KV cache holds at full length. Otherwise the cache drops the conversations that wait for a search, and each next call reads its whole conversation again.
+- `--max-connections`: at most as many episodes as the server's KV cache holds together (its size is in the server's log). Otherwise the cache drops the conversations that wait for a search, and each next call reads its whole conversation again.
 - `-- --no-log-realtime` where the home directory is on a network file system, as on Clariden: Inspect writes the live events of each episode to a SQLite file in `$HOME`, and these writes stop all episodes.
 
 ---
