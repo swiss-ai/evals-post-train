@@ -89,16 +89,24 @@ class RunArgsTest(unittest.TestCase):
                                              "--agent-kwarg", 'model_info={"max_input_tokens": 32768, "max_output_tokens": 16384}'])
             self.assertFalse([k for k in run.agent_kwargs(oc_info) if k.startswith("model_info=")])
             cfg_info = json.loads([k for k in run.agent_kwargs(oc_info) if k.startswith("opencode_config=")][0].partition("=")[2])
-            self.assertEqual(list(cfg_info["provider"]["local"]["models"].values())[0], {})  # no limit block (it would need limit.output)
+            self.assertNotIn("limit", list(cfg_info["provider"]["local"]["models"].values())[0])  # no limit block (it would need limit.output)
             self.assertEqual(run.harbor_env(oc)["OPENAI_BASE_URL"], "http://127.0.0.1:8000/v1")
             # a user opencode_config merges over the generated one; thinking flags become model options
             merged = run.parse_args(base + ["--sandbox", "opensandbox", "--model-tunnel", "--agent", "opencode",
                                             "--reasoning-effort", "high", "--agent-kwarg", 'opencode_config={"compaction": {"auto": false}}'])
             config = json.loads([k for k in run.agent_kwargs(merged) if k.startswith("opencode_config=")][0].partition("=")[2])
             self.assertEqual(config["compaction"], {"auto": False})
+            # the sampling profile's temperature and top_p are the build agent's (the default would be the server's 1.0)
+            self.assertEqual(config["agent"], {"build": {"temperature": 0.6, "top_p": 0.95}})
+            hot = run.parse_args(base + ["--sandbox", "opensandbox", "--model-tunnel", "--agent", "opencode", "--temperature", "0.2",
+                                         "--agent-kwarg", 'opencode_config={"agent": {"build": {"top_p": 0.8}}}'])
+            hot_cfg = json.loads([k for k in run.agent_kwargs(hot) if k.startswith("opencode_config=")][0].partition("=")[2])
+            self.assertEqual(hot_cfg["agent"], {"build": {"temperature": 0.2, "top_p": 0.8}})  # the user's own config wins
+            with self.assertRaises(SystemExit):  # only temperature and top_p can be carried
+                run.agent_kwargs(run.parse_args(base + ["--sandbox", "opensandbox", "--model-tunnel", "--agent", "opencode", "--top-k", "20"]))
             self.assertEqual(config["provider"]["local"]["options"]["baseURL"], "http://127.0.0.1:8000/v1")
             self.assertEqual(list(config["provider"]["local"]["models"].values())[0],
-                             {"options": {"chat_template_kwargs": {"reasoning_effort": "high"}}})
+                             {"temperature": True, "options": {"chat_template_kwargs": {"reasoning_effort": "high"}}})
             plain = run.parse_args(base[:-2] + ["--sandbox", "opensandbox"])
             self.assertNotIn("HARBOR_MODEL_TUNNEL_TARGET", run.harbor_env(plain))
             self.assertEqual(run.harbor_env(plain)["OPENAI_BASE_URL"], "http://10.0.0.5:8080/v1")

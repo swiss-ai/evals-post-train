@@ -331,20 +331,26 @@ def tunnel_agent_kwargs(args: argparse.Namespace, kwargs: List[str]) -> List[str
 OPENCODE_PROVIDER = "local"
 
 
-def opencode_kwargs(args: argparse.Namespace, kwargs: List[str], thinking_values: dict) -> List[str]:
+def opencode_kwargs(args: argparse.Namespace, kwargs: List[str], values: dict, thinking_values: dict, chosen: bool) -> List[str]:
     """OpenCode's --ak entries: the user's own, plus an `opencode_config` registering the served model
     under OPENCODE_PROVIDER at the endpoint the agent calls (the tunnel's end, else --api-base-url), with
     no token limits: OpenCode's config needs `limit.output` next to `limit.context`, and the limits only
     drive its compaction, which the rows turn off. The `model_info` kwarg the other agents take is dropped,
     since OpenCode itself rejects it.
-    The thinking flags travel as the model's `chat_template_kwargs` request option, like terminus-2's
+    The sampling profile's temperature and top_p (the values terminus-2 and OpenHands get) are those of the
+    `build` agent, the one `opencode run` uses; without them OpenCode sends none and the server samples at
+    its own defaults (1.0 and 1.0). It has no way to carry the other samplers, which are refused. The
+    thinking flags travel as the model's `chat_template_kwargs` request option, like terminus-2's
     extra_body. The user's own opencode_config (for instance {"compaction": {"auto": false}}) is merged
     over the generated one, key by key down to the leaves."""
-    from scripts.common import thinking
+    from scripts.common import sampling, thinking
 
+    unsupported = [n for n in sampling.SAMPLERS if n in values and n not in ("temperature", "top_p")]
+    if unsupported:
+        raise ValueError(f"the opencode agent takes only temperature and top_p, not {', '.join(unsupported)}")
     own = [json.loads(kv.partition("=")[2]) for kv in kwargs if kv.startswith("opencode_config=")]
     kwargs = [kv for kv in kwargs if not kv.startswith(("model_info=", "opencode_config="))]
-    model = {}
+    model = {"temperature": True} if "temperature" in values else {}  # else OpenCode sends no temperature for a model it does not know
     if thinking_values:
         model["options"] = thinking.extra_body(thinking_values)
     config = {
@@ -359,8 +365,13 @@ def opencode_kwargs(args: argparse.Namespace, kwargs: List[str], thinking_values
             }
         }
     }
+    agent = {name: values[name] for name in ("temperature", "top_p") if name in values}
+    if agent:
+        config["agent"] = {"build": agent}
     for extra in own:
         config = merge_config(config, extra)
+    if chosen and (warning := sampling.greedy_warning(values)):
+        print(warning, file=sys.stderr)
     return kwargs + ["opencode_config=" + json.dumps(config, separators=(",", ":"))]
 
 
@@ -424,11 +435,7 @@ def agent_kwargs(args: argparse.Namespace) -> List[str]:
         }
         chosen = bool(explicit or args.sampling_profile or args.sampling_config)
         thinking_values = thinking.resolve(args.enable_thinking, args.reasoning_effort)
-        if args.agent == "opencode" and not args.gold:
-            if chosen:
-                raise ValueError("the opencode agent takes the thinking flags, not the sampling ones")
-            return tunnel_agent_kwargs(args, opencode_kwargs(args, list(args.agent_kwarg), thinking_values))
-        if args.gold or args.agent not in ("terminus-2", "openhands"):
+        if args.gold or args.agent not in ("terminus-2", "openhands", "opencode"):
             if chosen or thinking_values:
                 raise ValueError(
                     "the sampling and thinking flags apply to a model run with the terminus-2, openhands or opencode agent; "
@@ -445,6 +452,8 @@ def agent_kwargs(args: argparse.Namespace) -> List[str]:
         )
         if args.agent == "openhands":
             return openhands_kwargs(args, kwargs, explicit, values, thinking_values, chosen)
+        if args.agent == "opencode":
+            return tunnel_agent_kwargs(args, opencode_kwargs(args, list(args.agent_kwarg), values, thinking_values, chosen))
         if "temperature" in explicit:
             kwargs.pop("temperature", None)
         if "temperature" in values and "temperature" not in kwargs:
