@@ -190,11 +190,11 @@ class EvalImageTests(unittest.TestCase):
 
     def test_the_models_directory_is_mounted_unless_a_default_mount_holds_it(self) -> None:
         store = "/capstor/store/x/hf_models/m"
-        self.assertEqual(job.model_mounts(store + "/", "me"), [store])
+        self.assertEqual(job.mount_unless_held(store + "/", "me"), [store])
         for held in ("/users/me/ckpt", "/capstor/scratch/cscs/me/m/", "/iopsstor/scratch/cscs/me/m", str(job.REPO_ROOT / "m")):
-            self.assertEqual(job.model_mounts(held, "me"), [], held)
-        self.assertEqual(job.model_mounts("/users/other/ckpt", "me"), ["/users/other/ckpt"])  # only the user's own home is mounted
-        self.assertEqual(job.model_mounts("Qwen/Qwen3-8B", "me"), [])  # a Hugging Face name is not a path
+            self.assertEqual(job.mount_unless_held(held, "me"), [], held)
+        self.assertEqual(job.mount_unless_held("/users/other/ckpt", "me"), ["/users/other/ckpt"])  # only the user's own home is mounted
+        self.assertEqual(job.mount_unless_held("Qwen/Qwen3-8B", "me"), [])  # a Hugging Face name is not a path
 
     def test_job_writes_the_edf_before_the_first_eval(self) -> None:
         script = _render(self, ["echo hi"])
@@ -318,6 +318,11 @@ class MainTests(unittest.TestCase):
         self.assertIn("#SBATCH --nodes=2\n", script)
         self.assertIn("#SBATCH --time=24:00:00\n", script)
         self.assertIn("--tool-call-parser apertus2 --max-num-seqs 16", script)  # the setup's, then the command line's
+
+    def test_the_suites_results_dir_is_mounted_in_the_eval_image(self) -> None:
+        # Outside a mount the container writes to its own disk, and the results are gone when the job ends.
+        results_dir = job.suites.load("apertus2/chonk_sft")["results_dir"]
+        self.assertIn(f'"{results_dir}"', self._render_main(self._suite_argv()))
 
     def test_the_command_line_wins_over_the_suite(self) -> None:
         script = self._render_main(self._suite_argv("--nodes", "3", "--time", "01:00:00", "--served-model-name", "m"))
