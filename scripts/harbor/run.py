@@ -350,7 +350,7 @@ def opencode_kwargs(args: argparse.Namespace, kwargs: List[str], values: dict, t
         raise ValueError(f"the opencode agent takes only temperature and top_p, not {', '.join(unsupported)}")
     own = [json.loads(kv.partition("=")[2]) for kv in kwargs if kv.startswith("opencode_config=")]
     kwargs = [kv for kv in kwargs if not kv.startswith(("model_info=", "opencode_config="))]
-    model = {}
+    model = {"temperature": True} if "temperature" in values else {}  # else OpenCode sends no temperature for a model it does not know
     if thinking_values:
         model["options"] = thinking.extra_body(thinking_values)
     config = {
