@@ -178,6 +178,35 @@ python -m scripts.results.update_wandb_inspect --entity <entity> --project <proj
 
 `update_wandb_inspect.py` parses the `.eval` log(s) (task scores, metrics, and a bounded per-sample summary) into the same `ModelEvaluation` structure the harness pipeline uses, and uploads through the same shared `upload_multi_model_results`, so Inspect and lm-eval-harness runs look the same in W&B. Auth uses `WANDB_API_KEY` (environment or `scripts/secrets.env`, as for `run_lm_eval.sbatch`).
 
+#### BrowseComp-Plus
+
+`scripts/inspect_ai/tasks/browsecomp_plus.py` runs [BrowseComp-Plus](https://github.com/texttron/BrowseComp-Plus) as its authors run their main table: the 830 BrowseComp questions over a fixed corpus of 100,195 documents, with one `search` tool that returns the top 5 documents for a query, each cut to its first 512 tokens. The episode ends at the first reply without a tool call, after 100 model calls, or when the conversation fills the model's context. The authors' agents differ from each other at the edges of an episode. This task applies one rule to all models:
+
+- An episode that fills the context is wrong, so serve each model with its full context window (`--max-model-len`). The authors' OpenAI agents (o3, GPT-5, gpt-oss) let the server cut the conversation and go on: OpenAI's API drops turns from the middle, vLLM drops tokens from the start, the question first.
+- A reply without text is wrong, also when its reasoning reached `max_tokens` (10,000 for each model call). The authors' gpt-oss agent draws such a reply again.
+
+The task needs two more servers:
+
+- the retriever: Qwen3-Embedding-8B in float16, the model and precision of the authors' index, given with `--task-arg retriever_url=...`;
+- the judge: Qwen3-32B, the authors' judge, as the `grader` role. The task sets the judge's prompt and sampling.
+
+```bash
+vllm serve Qwen/Qwen3-Embedding-8B --revision 1d8ad4ca9b3dd8059ad90a75d4983776a23d44af --runner pooling --dtype float16 --port 8001
+vllm serve Qwen/Qwen3-32B --served-model-name qwen3-32b --port 8002
+JUDGE_BASE_URL=http://<node>:8002/v1 JUDGE_API_KEY=local scripts/inspect_ai/run_inspect_eval.sh \
+  --task scripts/inspect_ai/tasks/browsecomp_plus.py --model <model> --api-base-url <url> \
+  --task-arg retriever_url=http://<node>:8001/v1 --model-role grader=openai-api/judge/qwen3-32b
+```
+
+On Beverin (MI300A, `containers/env_vllm_rocm_0.30.0.toml`), start the retriever with `TORCH_BLAS_PREFER_HIPBLASLT=0`. Its float16 matrix products then use rocBLAS: with hipBLASLt, PyTorch's default on ROCm, one embedding request takes more than a minute.
+
+The metrics are those of the authors' `scripts_evaluation/evaluate_run.py`: `accuracy`, `recall` (the share of a question's evidence documents that its searches returned), `search_calls` and `calibration_error`. Accuracy, recall and calibration error are fractions; the authors give them in percent. The first run downloads about 6 GB into the Hugging Face cache: the questions, the corpus and the index.
+
+An episode is long: dozens of model calls, with a conversation that grows to the model's context. Two settings keep a run fast:
+
+- `--max-connections`: at most as many episodes as the server's KV cache holds together (its size is in the server's log). Otherwise the cache drops the conversations that wait for a search, and each next call reads its whole conversation again.
+- `-- --no-log-realtime` where the home directory is on a network file system, as on Clariden: Inspect writes the live events of each episode to a SQLite file in `$HOME`, and these writes stop all episodes.
+
 ---
 
 ## Sandboxes on OpenSandbox
