@@ -78,8 +78,9 @@
 #                               internet (configs/agent_allowlists.json).
 #   --model-tunnel              An agent that runs inside the sandbox (OpenHands, ...) cannot reach the
 #   --chisel-dir <dir>          model on Clariden from Breithorn: open a reverse tunnel from every sandbox to
-#                               --api-base-url (chisel, scripts/harbor/model_tunnel.py; binaries from
-#                               scripts/harbor/fetch_chisel.sh, default dir $CHISEL_DIR). The agent gets
+#                               --api-base-url (chisel, scripts/harbor/model_tunnel.py; the node's client from
+#                               scripts/harbor/fetch_chisel.sh, default dir $CHISEL_DIR; the server is the
+#                               sandbox's own, mounted by the OpenSandbox server). The agent gets
 #                               api_base=http://127.0.0.1:8000/v1. --sandbox opensandbox only; not for
 #                               terminus-2, which calls the model from the node.
 #   --wandb-entity <entity>     W&B entity and project to upload the results to (also WANDB_ENTITY,

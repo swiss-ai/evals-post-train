@@ -1,8 +1,9 @@
 #!/bin/bash
 # Fetch chisel (github.com/jpillora/chisel, MIT) for --model-tunnel (scripts/harbor/model_tunnel.py)
 # into CHISEL_DIR, checked against the release's sha256 (pinned here). Run on a login node (needs
-# internet); idempotent. Both architectures: arm64 for the GH200 nodes (the client), amd64 for the
-# OpenSandbox microVMs on Breithorn (the server, uploaded into every sandbox).
+# internet); idempotent. Both architectures, since the client runs on the node: arm64 for the GH200
+# nodes, amd64 for x86 ones. The server in the sandbox is not fetched: the OpenSandbox server mounts
+# it (same version) at /opt/rl-tools/chisel/<version>/chisel.
 #   CHISEL_DIR=$SCRATCH/chisel bash scripts/harbor/fetch_chisel.sh
 # Leaves chisel_<version>_linux_{amd64,arm64} in CHISEL_DIR, the layout --model-tunnel expects.
 # Taken from swiss-ai/rl-infra backends/nemo-rl/apertus2/fetch-chisel.sh.
