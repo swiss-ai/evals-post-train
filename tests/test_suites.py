@@ -13,6 +13,7 @@ from scripts.common import suites
 from scripts.common.suites import REPO_ROOT
 
 SUITE = "apertus2/chonk_sft"
+SWE_TERMINAL_SUITE = "apertus2/chonk_swe_terminal_experts"
 THINK = "apertus-1.5-70b-thinking"
 
 
@@ -57,21 +58,64 @@ class SuiteTests(unittest.TestCase):
     def test_swe_bench_agent_network_is_pinned_to_the_allowlist(self):
         # The default of the runner, written down: the agent reaches package indexes only, not the
         # code hosts that have the fix. The flag exists for SWE-bench Verified and Pro only.
-        rows = {b["task"]: b for b in suites.load(SUITE)["benchmarks"] if b["framework"] == "harbor"}
+        rows = {b["task"]: b for b in suites.load(SWE_TERMINAL_SUITE)["benchmarks"] if b["framework"] == "harbor"}
         flags = rows["swe_bench"]["flags"]
         self.assertEqual(flags[flags.index("--agent-network") + 1], "allowlist")
         for task, row in rows.items():
-            if task != "swe_bench":
+            if task not in ("swe_bench", "swe_bench_openhands", "swe_bench_opencode"):
                 self.assertNotIn("--agent-network", row["flags"], task)
+
+    def test_openhands_rows_differ_from_their_terminus_rows_only_in_the_agent(self):
+        # Comparable by construction: the same sandbox, concurrency, attempts, repeats, metric and network policy;
+        # the agent, its pinned version, the tunnel to the model and the install's dependency date are what differ.
+        rows = {b["task"]: b for b in suites.load(SWE_TERMINAL_SUITE)["benchmarks"] if b["framework"] == "harbor"}
+        agent_only = {"--agent", "--model-tunnel", "--agent-kwarg", "--agent-env"}
+
+        def common(flags):
+            out, i = [], 0
+            while i < len(flags):
+                if flags[i] in agent_only:
+                    i += 1 if flags[i] == "--model-tunnel" else 2
+                else:
+                    out.append(flags[i])
+                    i += 1
+            return out
+
+        for plain in ("terminal_bench_2", "swe_bench"):
+            row, oh = rows[plain], rows[f"{plain}_openhands"]
+            self.assertEqual(common(oh["flags"]), common(row["flags"]), plain)
+            self.assertEqual((oh["repeats"], oh["metric"]), (row["repeats"], row["metric"]), plain)
+            flags = oh["flags"]
+            self.assertEqual(flags[flags.index("--agent") + 1], "openhands")
+            self.assertIn("--model-tunnel", flags)
+            self.assertRegex(flags[flags.index("--agent-env") + 1], r"^UV_EXCLUDE_NEWER=\d{4}-\d\d-\d\dT00:00:00Z$")
+            self.assertRegex(flags[flags.index("--agent-kwarg") + 1], r"^version=\d+\.\d+\.\d+$")
+        # the setup's own window and effort reach both agents through the same flags
+        for task in ("swe_bench", "swe_bench_openhands", "swe_bench_opencode"):
+            composed = suites.flags_for(suites.load(SWE_TERMINAL_SUITE), "chonk-lc-16k-v0.2-sft", task)
+            self.assertIn("--reasoning-effort", composed, task)
+            self.assertIn('model_info={"max_input_tokens": 32768}', composed, task)
+
+    def test_opencode_rows_differ_from_their_terminus_rows_only_in_the_agent_and_run_without_compaction(self):
+        rows = {b["task"]: b for b in suites.load(SWE_TERMINAL_SUITE)["benchmarks"] if b["framework"] == "harbor"}
+        for plain in ("terminal_bench_2", "swe_bench"):
+            row, oc = rows[plain], rows[f"{plain}_opencode"]
+            self.assertEqual((oc["repeats"], oc["metric"]), (row["repeats"], row["metric"]), plain)
+            flags = oc["flags"]
+            self.assertEqual(flags[flags.index("--agent") + 1], "opencode")
+            self.assertIn("--model-tunnel", flags)
+            self.assertEqual(json.loads(flags[flags.index("--agent-kwarg") + 1].partition("=")[2]), {"compaction": {"auto": False}})
+            self.assertEqual([f for f in flags if f in ("--sandbox", "--max-concurrency", "--attempts", "--agent-network")],
+                             [f for f in row["flags"] if f in ("--sandbox", "--max-concurrency", "--attempts", "--agent-network")])
 
     def test_harbor_agent_is_told_the_window_of_its_setup(self):
         # max_input_tokens is the window terminus-2 is told (it summarises before it fills). It is
         # independent of max_length (lm_eval's generation window) and of the served --max-model-len.
         # Qwen3 (native 32k) and Chonk (trained to 16k) get 32768, GLM-4.5-Air its native 128K,
         # the long-context models 262144.
-        window = {"qwen3-32b-thinking": 32768, "chonk-lc-16k-v0.2-sft": 32768, "chonk-lc-16k-v0.1-ep1": 32768,
+        window = {"qwen3-32b-thinking": 32768, "chonk-lc-16k-v0.2-sft": 32768, "chonk-lc-16k-v0.1-ep1": 32768, "r1-2026-11-18": 32768,
                   "glm-4.5-air-thinking": 131072}
-        suite = suites.load(SUITE)
+        suite = suites.load(SWE_TERMINAL_SUITE)
         for name, setup in suite["setups"].items():
             windows = [json.loads(f.split("=", 1)[1])["max_input_tokens"]
                        for f in setup["flags"].get("harbor", []) if "max_input_tokens" in f]
@@ -365,7 +409,7 @@ class SuiteTests(unittest.TestCase):
         with mock.patch.object(subprocess, "run", side_effect=AssertionError("submitted")), \
                 mock.patch("sys.stderr", new=io.StringIO()) as err:
             self.assertEqual(suites.main(["run", SUITE, "--model", f"{THINK}=m", "--model", "qwen3-32b-thinking=q", "--helper-url", JUDGE_BASE]), 0)
-        self.assertIn("86 launches: 2 models x 43 benchmarks", err.getvalue())
+        self.assertIn("78 launches: 2 models x 39 benchmarks", err.getvalue())
         for bad in (["--model", "m"], ["--model", "nope=m"], ["--model", f"{THINK}=a", "--model", f"{THINK}=b"]):
             self.assertEqual(suites.main(["run", SUITE, *bad]), 1)
 
