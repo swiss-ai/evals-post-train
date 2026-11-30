@@ -58,8 +58,8 @@
 # Environment variables:
 #   E2B_API_KEY                 Required when --sandbox-backend e2b (the default).
 #   OPENSANDBOX_API_KEY          Required when --sandbox-backend opensandbox.
-#   OPENSANDBOX_DOMAIN           --sandbox-backend opensandbox: the server (default: Breithorn's
-#                               Kata endpoint).
+#   OPENSANDBOX_DOMAIN           --sandbox-backend opensandbox: the server (default: the OpenSandbox
+#                               proxy of configs/endpoints.json).
 #   BRAVE_API_KEY                Optional: web-search tool. Web-fetch works without it; missing
 #                               this is a tracked protocol deviation, not a refusal.
 #   GDPVAL_JUDGE_OPENAI_MODEL/_API_KEY, GDPVAL_JUDGE_GOOGLE_MODEL/_API_KEY,

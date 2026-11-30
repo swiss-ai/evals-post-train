@@ -698,7 +698,7 @@ class OpenSandboxRunTest(unittest.TestCase):
             args = run.parse_args(self.ARGS)
             first, second = run.harbor_env(args), run.harbor_env(args)
         self.assertIn(run.OPENSANDBOX_ENVIRONMENT, run.harbor_command(args, "terminal_bench_2", Path("w/jobs")))
-        self.assertEqual(first["OPENSANDBOX_DOMAIN"], run.OPENSANDBOX_KATA_DOMAIN)
+        self.assertEqual(first["OPENSANDBOX_DOMAIN"], run.OPENSANDBOX_DEFAULT_DOMAIN)
         self.assertNotEqual(first["OPENSANDBOX_RUN_LABEL"], second["OPENSANDBOX_RUN_LABEL"])
         # A label the caller set (one per run of theirs, e.g. evals-svc's) is kept.
         with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k", "OPENSANDBOX_RUN_LABEL": "evals-svc-1"}):

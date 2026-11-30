@@ -109,7 +109,7 @@
 #   SANDBOX_K8S_*  --sandbox k8s pod settings (namespace, tolerations, owner pod, pull secret,
 #                    ready timeout): see scripts/common/k8s_sandbox.py.
 #   OPENSANDBOX_API_KEY  --sandbox opensandbox: key for the OpenSandbox server.
-#   OPENSANDBOX_DOMAIN   --sandbox opensandbox: the server (default: Breithorn's Kata endpoint).
+#   OPENSANDBOX_DOMAIN   --sandbox opensandbox: the server (default: the OpenSandbox proxy of configs/endpoints.json).
 #   HF_TOKEN         if the dataset download needs one.
 #   WANDB_API_KEY    for the W&B upload (without it, no upload).
 #
