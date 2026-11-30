@@ -27,7 +27,8 @@ from this checkout, with `sbatch` and `srun` that run in place (inline_slurm/), 
 prebuilt eval image (docs/lm-eval-harness.md): the image of the last commit that changed what
 it is built from, which CI published (.github/workflows/eval-image.yml). The job writes the
 EDF that starts it; the checkout, the usual scratch directories and the model's directory
-(unless one of those holds it: the evals read its tokenizer) are mounted, more with `--mount`.
+(unless one of those holds it: the evals read its tokenizer) and the suite's `results_dir` (the same) are mounted, more
+with `--mount`.
 
 Print the job script (to submit it another way). scripts/direct_serving/job.sh runs this module from
 its own pinned venv (the model-launch it needs; nothing to install by hand):
@@ -87,13 +88,14 @@ DEFAULT_MOUNTS = (
 )
 
 
-def model_mounts(model: str, user: str) -> list[str]:
-    """The model's directory, for the eval image, unless a default mount already holds it.
+def mount_unless_held(path: str, user: str) -> list[str]:
+    """The directory itself, for the eval image, unless a default mount already holds it.
 
-    The evals read the checkpoint's tokenizer; the server's image mounts the whole store, the eval image does not.
-    A model that is not an absolute path (a Hugging Face name) needs no mount.
+    The evals read the checkpoint's tokenizer and write their results (a suite's `results_dir`); the server's image
+    mounts the whole store, the eval image does not, and what a container writes outside its mounts is gone when the
+    job ends. Something that is not an absolute path (a Hugging Face model name) needs no mount.
     """
-    path = model.rstrip("/")
+    path = path.rstrip("/")
     if not os.path.isabs(path):
         return []
     held = (mount.replace("${USER}", user).rstrip("/") for mount in DEFAULT_MOUNTS)
@@ -451,11 +453,14 @@ def _apply_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> N
     """Fill what the command line left out from the suite's launch block, then the defaults."""
     if bool(args.suite) != bool(args.setup):
         parser.error("--suite and --setup go together")
+    args.results_dir = None
     if args.suite:
         try:
-            launch = suites.launch_for(suites.load(args.suite), args.setup)
+            suite = suites.load(args.suite)
+            launch = suites.launch_for(suite, args.setup)
         except (ValueError, OSError) as error:
             parser.error(str(error))
+        args.results_dir = suite.get("results_dir")
         args.model = args.model or launch["model_path"]
         args.environment = args.environment or launch["environment"]
         args.nodes = args.nodes or launch["nodes"]
@@ -497,7 +502,12 @@ def main(argv: list[str] | None = None) -> int:
     script = render(
         launch_args,
         image_commit=image_commit,
-        mounts=[*DEFAULT_MOUNTS, *model_mounts(args.model, user), *args.mount],
+        mounts=[
+            *DEFAULT_MOUNTS,
+            *mount_unless_held(args.model, user),
+            *mount_unless_held(args.results_dir or "", user),
+            *args.mount,
+        ],
         evals=args.evals,
         ready_timeout=args.ready_timeout,
         reservation=args.reservation,
@@ -506,6 +516,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.submit:
         sys.stdout.write(script)
         return 0
+    if args.results_dir:
+        Path(args.results_dir).mkdir(parents=True, exist_ok=True)  # a mount whose source is missing fails the job at start
     workdir = Path(args.workdir)
     workdir.mkdir(parents=True, exist_ok=True)
     path = workdir / f"job_{launch_args.job_name}.sh"
