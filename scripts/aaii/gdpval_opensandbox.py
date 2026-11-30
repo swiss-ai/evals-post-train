@@ -11,7 +11,7 @@ so the provider creates one at start-up.
 
 One sandbox per task, killed when the task ends; every sandbox of a run carries its run label
 (OPENSANDBOX_RUN_LABEL), and run_gdpval.sh deletes leftovers of the label at the end. The server
-is OPENSANDBOX_DOMAIN (default: Breithorn's Kata endpoint) with OPENSANDBOX_API_KEY.
+is OPENSANDBOX_DOMAIN (default: the OpenSandbox proxy of configs/endpoints.json) with OPENSANDBOX_API_KEY.
 """
 
 from __future__ import annotations

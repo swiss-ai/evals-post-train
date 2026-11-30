@@ -29,8 +29,9 @@ What the Docker manager does and how it maps here (as in scripts/common/k8s_sand
 - delete_sandbox: kills the sandbox. A runner that dies leaves its sandboxes until their timeout
   (SANDBOX_TIMEOUT_SEC); the runner deletes leftovers of its run label at the end.
 
-The server is OPENSANDBOX_DOMAIN (default: Breithorn's Kata endpoint; a gVisor one rejects
-network policies) with OPENSANDBOX_API_KEY. OPENSANDBOX_RUN_LABEL sets the run label (default:
+The server is OPENSANDBOX_DOMAIN (default: the OpenSandbox proxy of configs/endpoints.json, which
+fronts a Kata server; a gVisor one rejects network policies) with OPENSANDBOX_API_KEY, the key of
+that server (the proxy's by default). OPENSANDBOX_RUN_LABEL sets the run label (default:
 random). OPENSANDBOX_LOG_DIR, if set, gets each sandbox's diagnostic events and logs as
 <sandbox id>.log just before it is killed.
 """
@@ -60,8 +61,8 @@ from scripts.common.k8s_sandbox import (
     untar_bytes,
 )
 
-# Breithorn's Kata endpoint (configs/endpoints.json); the default (gVisor) one cannot enforce network policies.
-DEFAULT_DOMAIN = endpoint("opensandbox_kata")["domain"]
+# The OpenSandbox proxy (configs/endpoints.json), in front of a Kata server; a gVisor one cannot enforce network policies.
+DEFAULT_DOMAIN = endpoint("opensandbox_proxy")["domain"]
 RUN_LABEL_ENV = "OPENSANDBOX_RUN_LABEL"
 RUN_LABEL_KEY = "sandbox-run"
 # Set by install(agent_allowed_hosts=...): what an agent's sandbox may reach (None: everything).
