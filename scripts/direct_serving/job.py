@@ -57,6 +57,7 @@ from swiss_ai_model_launch.launchers.launch_args import FRAMEWORK_PORT, LaunchAr
 from swiss_ai_model_launch.launchers.topology import Topology
 
 from scripts.common import suites
+from scripts.common.endpoints import endpoint
 
 HEALTH_URL = f"http://127.0.0.1:{FRAMEWORK_PORT}/health"
 API_BASE_URL = f"http://127.0.0.1:{FRAMEWORK_PORT}/v1"
@@ -65,6 +66,7 @@ PREFLIGHT_TIMEOUT_SECONDS = 900
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 IMAGE_REPOSITORY = "swiss-ai/evals-post-train-eval"
+REGISTRY = endpoint("ghcr")["registry"]  # configs/endpoints.json
 # What the image is built from: the paths of .github/workflows/eval-image.yml. A commit
 # that changes none of them runs in the image of the last one that did.
 IMAGE_INPUTS = ("containers/Dockerfile.eval", "requirements", ".github/workflows/eval-image.yml")
@@ -156,11 +158,11 @@ def image_published(commit: str) -> bool | None:
     when ghcr could not be asked."""
     try:
         with urllib.request.urlopen(
-            f"https://ghcr.io/token?service=ghcr.io&scope=repository:{IMAGE_REPOSITORY}:pull", timeout=15
+            f"https://{REGISTRY}/token?service={REGISTRY}&scope=repository:{IMAGE_REPOSITORY}:pull", timeout=15
         ) as response:
             token = json.load(response)["token"]
         request = urllib.request.Request(
-            f"https://ghcr.io/v2/{IMAGE_REPOSITORY}/manifests/{commit}",
+            f"https://{REGISTRY}/v2/{IMAGE_REPOSITORY}/manifests/{commit}",
             method="HEAD",
             headers={
                 "Authorization": f"Bearer {token}",
@@ -181,7 +183,7 @@ def check_eval_image(commit: str) -> None:
     published = image_published(commit)
     if published is False:
         raise RuntimeError(
-            f"ghcr.io/{IMAGE_REPOSITORY}:{commit} does not exist: push the commit that changed the "
+            f"{REGISTRY}/{IMAGE_REPOSITORY}:{commit} does not exist: push the commit that changed the "
             "image's inputs (CI builds it), or name another with --eval-image-commit."
         )
     if published is None:
@@ -192,7 +194,7 @@ def eval_edf(image_commit: str, mounts: list[str]) -> str:
     """The EDF that starts the eval image of `image_commit`."""
     listed = ",\n".join(f'    "{mount}"' for mount in dict.fromkeys(mounts))
     return (
-        f'image = "ghcr.io#{IMAGE_REPOSITORY}:{image_commit}"\n\n'
+        f'image = "{REGISTRY}#{IMAGE_REPOSITORY}:{image_commit}"\n\n'
         f"mounts = [\n{listed}\n]\n\n"
         "writable = true\n\n"
         '[env]\nPMIX_MCA_psec = "native"\n\n'

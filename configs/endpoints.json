@@ -1,4 +1,7 @@
 {
+  "ghcr": {
+    "registry": "ghcr.io"
+  },
   "opensandbox_kata": {
     "domain": "opensandbox-kata.breithorn.svc.cscs.ch"
   },
