@@ -334,20 +334,17 @@ OPENCODE_PROVIDER = "local"
 def opencode_kwargs(args: argparse.Namespace, kwargs: List[str], thinking_values: dict) -> List[str]:
     """OpenCode's --ak entries: the user's own, plus an `opencode_config` registering the served model
     under OPENCODE_PROVIDER at the endpoint the agent calls (the tunnel's end, else --api-base-url), with
-    the context and output limits of a `model_info` kwarg (max_input_tokens, max_output_tokens) if there
-    is one: the same kwarg the other agents take, which OpenCode itself rejects, so it is not passed on.
+    no token limits: OpenCode's config needs `limit.output` next to `limit.context`, and the limits only
+    drive its compaction, which the rows turn off. The `model_info` kwarg the other agents take is dropped,
+    since OpenCode itself rejects it.
     The thinking flags travel as the model's `chat_template_kwargs` request option, like terminus-2's
     extra_body. The user's own opencode_config (for instance {"compaction": {"auto": false}}) is merged
     over the generated one, key by key down to the leaves."""
     from scripts.common import thinking
 
-    info = next((json.loads(kv.partition("=")[2]) for kv in kwargs if kv.startswith("model_info=")), {})
     own = [json.loads(kv.partition("=")[2]) for kv in kwargs if kv.startswith("opencode_config=")]
     kwargs = [kv for kv in kwargs if not kv.startswith(("model_info=", "opencode_config="))]
-    model = {key: info[src] for key, src in (("context", "max_input_tokens"), ("output", "max_output_tokens")) if src in info}
-    if "context" in model and "output" not in model:
-        raise ValueError("model_info gives OpenCode max_input_tokens but not max_output_tokens (its config needs both)")
-    model = {"limit": model} if model else {}
+    model = {}
     if thinking_values:
         model["options"] = thinking.extra_body(thinking_values)
     config = {
