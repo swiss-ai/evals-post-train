@@ -39,6 +39,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from urllib.parse import urlsplit
 
+from scripts.common.endpoints import endpoint
 from scripts.harbor.model_tunnel import (
     CHISEL_DIR_ENV,
     DEFAULT_POD_PORT,
@@ -54,8 +55,8 @@ K8S_ENVIRONMENT = "scripts.harbor.k8s_environment:K8sPodEnvironment"
 DOCKER_ENVIRONMENT = "scripts.harbor.docker_environment:PlatformDockerEnvironment"
 OPENSANDBOX_ENVIRONMENT = "scripts.harbor.opensandbox_environment:KataSandboxEnvironment"
 ENVIRONMENTS = {"docker": DOCKER_ENVIRONMENT, "k8s": K8S_ENVIRONMENT, "opensandbox": OPENSANDBOX_ENVIRONMENT}
-# Breithorn's Kata endpoint; the default (gVisor) one cannot enforce network policies.
-OPENSANDBOX_KATA_DOMAIN = "opensandbox-kata.breithorn.svc.cscs.ch"  # = opensandbox_sandbox.DEFAULT_DOMAIN
+# Breithorn's Kata endpoint (configs/endpoints.json); the default (gVisor) one cannot enforce network policies.
+OPENSANDBOX_KATA_DOMAIN = endpoint("opensandbox_kata")["domain"]
 
 # Our benchmark names -> the Harbor dataset. Registry datasets are pinned: legacy-registry
 # ones by version, Harbor Hub packages by content digest (what @latest resolved to when pinned).

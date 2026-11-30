@@ -7,7 +7,7 @@ changes, the same as healthbench_gateway.py:
 - The grader is a task argument instead of a `--model-role grader=...`, so it can live on
   the gateway while the model under test is launched locally:
       --task-arg judge_model=openai-api/gateway/<served model name>
-  `gateway` defaults to https://api.swissai.svc.cscs.ch/v1 with the job's CSCS_SERVING_API
+  `gateway` defaults to the swissai_gateway of configs/endpoints.json with the job's CSCS_SERVING_API
   key; GATEWAY_BASE_URL / GATEWAY_API_KEY override them. A model on the same gateway as
   the model under test can use `openai-api/swissai/<served model name>` instead.
 - Reasoning left inline in the answer (`<|inner_prefix|>...<|inner_suffix|>`, Apertus 1.5
@@ -17,14 +17,17 @@ changes, the same as healthbench_gateway.py:
 `scorer` and `grade_parse` are passed through. "original" is the paper's A/B/C grader.
 """
 
+import json
 import os
 import re
+from pathlib import Path
 
 from inspect_ai import Task, task
 from inspect_ai.model import get_model
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 
-GATEWAY_BASE_URL = "https://api.swissai.svc.cscs.ch/v1"
+ENDPOINTS_FILE = Path(__file__).resolve().parents[3] / "configs" / "endpoints.json"
+GATEWAY_BASE_URL = json.loads(ENDPOINTS_FILE.read_text())["swissai_gateway"]["base_url"]
 THINK_START = "<|inner_prefix|>"
 THINK_END = "<|inner_suffix|>"
 _THINK_BLOCK = re.compile(

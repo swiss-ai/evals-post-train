@@ -1,0 +1,8 @@
+{
+  "opensandbox_kata": {
+    "domain": "opensandbox-kata.breithorn.svc.cscs.ch"
+  },
+  "swissai_gateway": {
+    "base_url": "https://api.swissai.svc.cscs.ch/v1"
+  }
+}
