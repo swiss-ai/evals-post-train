@@ -131,7 +131,8 @@ JUDGE_PRESETS = {
 
 # ── Health check ──────────────────────────────────────────────────────
 
-HEALTH_CHECK_URL = "https://api.swissai.svc.cscs.ch/v1/models"
+ENDPOINTS_FILE = Path(__file__).resolve().parents[2] / "configs" / "endpoints.json"
+HEALTH_CHECK_URL = json.loads(ENDPOINTS_FILE.read_text())["swissai_gateway"]["base_url"] + "/models"
 TERMINAL_JOB_STATUSES = {
     JobStatus.COMPLETED,
     JobStatus.CANCELLED,

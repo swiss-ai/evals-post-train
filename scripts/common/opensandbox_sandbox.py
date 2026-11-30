@@ -49,6 +49,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+from scripts.common.endpoints import endpoint
 from scripts.common.k8s_sandbox import (
     _HOSTS_LOCALHOST_IPV4_ONLY,
     _TIMEOUT_EXIT_CODES,
@@ -59,8 +60,8 @@ from scripts.common.k8s_sandbox import (
     untar_bytes,
 )
 
-# Breithorn's Kata endpoint; the default (gVisor) one cannot enforce network policies.
-DEFAULT_DOMAIN = "opensandbox-kata.breithorn.svc.cscs.ch"
+# Breithorn's Kata endpoint (configs/endpoints.json); the default (gVisor) one cannot enforce network policies.
+DEFAULT_DOMAIN = endpoint("opensandbox_kata")["domain"]
 RUN_LABEL_ENV = "OPENSANDBOX_RUN_LABEL"
 RUN_LABEL_KEY = "sandbox-run"
 # Set by install(agent_allowed_hosts=...): what an agent's sandbox may reach (None: everything).
