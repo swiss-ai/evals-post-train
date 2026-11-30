@@ -10,10 +10,12 @@ tunnel and the sandbox uses it:
     on the node:     chisel client  ->  <target>  (the model server, host:port)
 
 Adapted from the per-sandbox model tunnel of swiss-ai/rl-infra (PR 7). chisel
-(https://github.com/jpillora/chisel) is not shipped: scripts/harbor/fetch_chisel.sh puts
-chisel_<version>_linux_{amd64,arm64} in a directory, which the sandbox copy is uploaded from at every
-start, so the task image needs no internet and no tools beyond sh and grep. Agents that run on the
-node (terminus-2) call the model directly and need no tunnel.
+(https://github.com/jpillora/chisel) runs in the sandbox from the copy the OpenSandbox server mounts
+into every sandbox, read-only, at /opt/rl-tools/chisel/<version>/chisel (the pinned version, so
+both ends match), so the task image needs no internet and no tools beyond sh and grep. The node's
+client is not shipped: scripts/harbor/fetch_chisel.sh puts chisel_<version>_linux_{amd64,arm64} in a
+directory, and the one of the node's architecture is used. Agents that run on the node (terminus-2)
+call the model directly and need no tunnel.
 """
 
 from __future__ import annotations
@@ -32,7 +34,9 @@ from typing import Any, Awaitable, Callable, Optional
 CHISEL_VERSION = "1.12.0"
 ARCH = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 CONNECTED_MARKER = "Connected (Latency"
-POD_BINARY = "/tmp/.chisel"
+# The server's chisel in every sandbox (a read-only mount of the OpenSandbox server), and its log.
+POD_BINARY = f"/opt/rl-tools/chisel/{CHISEL_VERSION}/chisel"
+POD_LOG = "/tmp/.chisel.log"
 
 # The environment variables run.py sets for the environment (--model-tunnel).
 TARGET_ENV = "HARBOR_MODEL_TUNNEL_TARGET"
@@ -43,7 +47,7 @@ DEFAULT_POD_PORT = 8000
 
 @dataclass(frozen=True)
 class ModelTunnelConfig:
-    """target: host:port the node-side client dials (the model server). chisel_dir: where
+    """target: host:port the node-side client dials (the model server). chisel_dir: where the node's
     chisel_<version>_linux_{amd64,arm64} are. pod_port: loopback port in the sandbox that reaches the
     target. server_port: sandbox port of the chisel server."""
 
@@ -76,10 +80,11 @@ def server_start_script(cfg: ModelTunnelConfig, wait_s: float = 15.0) -> str:
     The command must not return before the server has left the exec's process group (the exec
     service may signal that group when the command ends), and a server that dies at start (bad
     binary, port taken) should fail here, not as a client timeout later."""
-    binary, log = shlex.quote(POD_BINARY), shlex.quote(POD_BINARY + ".log")
+    binary, log = shlex.quote(POD_BINARY), shlex.quote(POD_LOG)
     tries = max(1, int(wait_s / 0.2))
     return (
-        f"chmod +x {binary} || exit 1; (setsid nohup {binary} server --host 0.0.0.0 --port {cfg.server_port} "
+        f"[ -x {binary} ] || {{ echo 'no chisel at {POD_BINARY}: this OpenSandbox server does not mount it'; exit 1; }}; "
+        f"(setsid nohup {binary} server --host 0.0.0.0 --port {cfg.server_port} "
         f"--reverse > {log} 2>&1 &); "
         f"i=0; while [ $i -lt {tries} ]; do "
         f"grep -q 'Listening on' {log} 2>/dev/null && exit 0; i=$((i+1)); sleep 0.2; done; "
@@ -102,19 +107,18 @@ def health_check_script(pod_port: int, path: str, attempts: int = 40) -> str:
 class ModelTunnel:
     """One tunnel for one sandbox: open() once it is running, close() before it is deleted.
 
-    exec(command, env) -> (return_code, stdout), upload(source, target) and endpoint(port) ->
-    (url, headers) are the sandbox's: the environment passes its own."""
+    exec(command, env) -> (return_code, stdout) and endpoint(port) -> (url, headers) are the sandbox's:
+    the environment passes its own."""
 
     def __init__(
         self,
         cfg: ModelTunnelConfig,
         exec: Callable[..., Awaitable[tuple[int, str]]],
-        upload: Callable[[Path, str], Awaitable[None]],
         endpoint: Callable[[int], Awaitable[tuple[str, dict[str, str]]]],
         logger: Any,
         label: str = "",
     ) -> None:
-        self._cfg, self._exec, self._upload, self._endpoint = cfg, exec, upload, endpoint
+        self._cfg, self._exec, self._endpoint = cfg, exec, endpoint
         self._logger, self._label = logger, label
         self._proc: Optional[asyncio.subprocess.Process] = None
         self._reader: Optional[asyncio.Task] = None
@@ -138,15 +142,11 @@ class ModelTunnel:
     async def _open(self) -> str:
         cfg = self._cfg
         node_arch = ARCH.get(platform.machine())
-        code, out = await self._exec("uname -m", None)
-        pod_arch = ARCH.get(out.strip())
-        if code != 0 or node_arch is None or pod_arch is None:
-            raise RuntimeError(f"model_tunnel: unsupported architecture (node {platform.machine()!r}, sandbox {out!r})")
-        node_bin, pod_bin = cfg.binary(node_arch), cfg.binary(pod_arch)
-        for path in {node_bin, pod_bin}:
-            if not path.is_file():
-                raise FileNotFoundError(f"model_tunnel: {path} not found (scripts/harbor/fetch_chisel.sh)")
-        await self._upload(pod_bin, POD_BINARY)
+        if node_arch is None:
+            raise RuntimeError(f"model_tunnel: unsupported node architecture {platform.machine()!r}")
+        node_bin = cfg.binary(node_arch)
+        if not node_bin.is_file():
+            raise FileNotFoundError(f"model_tunnel: {node_bin} not found (scripts/harbor/fetch_chisel.sh)")
         # One credential per sandbox: the endpoint is open to every holder of the server's API key. It
         # goes in AUTH (chisel reads it from the environment), not in argv.
         auth = f"harbor:{secrets.token_hex(16)}"
@@ -175,7 +175,7 @@ class ModelTunnel:
                 if not fut.done():
                     fut.cancel()
         if not self._connected.is_set():
-            _, pod_log = await self._exec(f"tail -n 20 {shlex.quote(POD_BINARY + '.log')}", None)
+            _, pod_log = await self._exec(f"tail -n 20 {shlex.quote(POD_LOG)}", None)
             raise RuntimeError(
                 f"model_tunnel{self._label}: chisel client did not connect within {cfg.connect_timeout_s:g}s; "
                 f"client output: {list(self._tail)[-10:]}; sandbox side: {pod_log.strip()!r}"

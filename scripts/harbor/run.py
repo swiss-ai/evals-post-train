@@ -176,13 +176,13 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="For an agent that runs inside the sandbox (OpenHands, ...): open a reverse tunnel from "
         "every sandbox to the model server at --api-base-url (scripts/harbor/model_tunnel.py), because "
         "Breithorn's sandboxes cannot reach Clariden. The agent gets api_base=http://127.0.0.1:"
-        f"{DEFAULT_POD_PORT}/v1. Needs --sandbox opensandbox and the chisel binaries in --chisel-dir. "
+        f"{DEFAULT_POD_PORT}/v1. Needs --sandbox opensandbox and the node's chisel client in --chisel-dir. "
         "Not for terminus-2, which calls the model from the node.",
     )
     p.add_argument(
         "--chisel-dir",
         default=os.environ.get("CHISEL_DIR"),
-        help="Directory with chisel_<version>_linux_{amd64,arm64} (scripts/harbor/fetch_chisel.sh); default $CHISEL_DIR.",
+        help="Directory with the node's chisel_<version>_linux_{amd64,arm64} (scripts/harbor/fetch_chisel.sh); default $CHISEL_DIR.",
     )
     args = p.parse_args(argv)
     if args.model_tunnel:

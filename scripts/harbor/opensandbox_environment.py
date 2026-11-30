@@ -142,7 +142,7 @@ class KataSandboxEnvironment(OpenSandboxEnvironment):
         # Only the agent's environment: a separate verifier's (session id ..__verifier__..) never calls the model.
         if config is not None and "__verifier__" not in (self.session_id or ""):
             self._model_tunnel = ModelTunnel(
-                config, self._tunnel_exec, self.upload_file, self._tunnel_endpoint, self.logger, f" [{self.session_id}]"
+                config, self._tunnel_exec, self._tunnel_endpoint, self.logger, f" [{self.session_id}]"
             )
             await self._model_tunnel.open()
 

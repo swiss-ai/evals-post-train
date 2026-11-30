@@ -22,23 +22,17 @@ def fake_chisel(path: Path, record: Path, connect: bool = True) -> None:
 
 
 class FakeSandbox:
-    def __init__(self, pod_arch: str = "x86_64", health: str = "HTTP/1.0 200 OK", server_rc: int = 0) -> None:
-        self.pod_arch, self.health, self.server_rc = pod_arch, health, server_rc
+    def __init__(self, health: str = "HTTP/1.0 200 OK", server_rc: int = 0) -> None:
+        self.health, self.server_rc = health, server_rc
         self.commands: list[tuple[str, dict | None]] = []
-        self.uploads: list[tuple[Path, str]] = []
 
     async def exec(self, command: str, env):
         self.commands.append((command, env))
-        if command == "uname -m":
-            return 0, self.pod_arch + "\n"
         if "--reverse" in command:
             return self.server_rc, "" if self.server_rc == 0 else "chisel server not listening after 15s:\nboom"
         if command.startswith("bash -c"):
             return 0, self.health + "\n"
         return 0, "server: Listening on http://0.0.0.0:8765\n"
-
-    async def upload(self, source: Path, target: str) -> None:
-        self.uploads.append((source, target))
 
     async def endpoint(self, port: int):
         return f"https://osb.example/sandboxes/abc/port/{port}/", {"OPEN-SANDBOX-API-KEY": "k", "X-Token": "t"}
@@ -53,11 +47,9 @@ class ModelTunnelTest(unittest.TestCase):
         self.cfg = ModelTunnelConfig(target="10.0.0.5:8080", chisel_dir=str(self.dir), connect_timeout_s=10)
 
     def tunnel(self, sandbox: FakeSandbox) -> ModelTunnel:
-        return ModelTunnel(self.cfg, sandbox.exec, sandbox.upload, sandbox.endpoint, logging.getLogger("t"))
+        return ModelTunnel(self.cfg, sandbox.exec, sandbox.endpoint, logging.getLogger("t"))
 
     def binaries(self, **kwargs) -> None:
-        # The sandbox here is amd64; on an amd64 node that is also the node's binary, so the fake client goes second.
-        self.cfg.binary("amd64").write_text("pod binary")
         fake_chisel(self.cfg.binary(NODE_ARCH), self.record, **kwargs)
 
     def test_open_starts_both_ends_and_checks_health(self) -> None:
@@ -70,7 +62,10 @@ class ModelTunnelTest(unittest.TestCase):
             await tunnel.close()
 
         asyncio.run(run())
-        self.assertEqual(sandbox.uploads, [(self.cfg.binary("amd64"), model_tunnel.POD_BINARY)])
+        # nothing is uploaded: the server is the sandbox's mounted chisel
+        server_command = [command for command, _ in sandbox.commands if "--reverse" in command][0]
+        self.assertIn(model_tunnel.POD_BINARY, server_command)
+        self.assertTrue(model_tunnel.POD_BINARY.startswith(f"/opt/rl-tools/chisel/{model_tunnel.CHISEL_VERSION}/"))
         args = self.record.read_text().split("\n")
         self.assertEqual(args[0], "client")
         self.assertIn("X-Token: t", args)
@@ -82,14 +77,6 @@ class ModelTunnelTest(unittest.TestCase):
         self.assertTrue(auth.startswith("harbor:"))
         self.assertNotIn(auth, " ".join(args))
 
-    def test_pod_arch_picks_the_binary(self) -> None:
-        self.binaries()
-        other = "arm64" if NODE_ARCH == "amd64" else "amd64"
-        (self.dir / f"chisel_{model_tunnel.CHISEL_VERSION}_linux_{other}").write_text("pod binary")
-        sandbox = FakeSandbox(pod_arch="aarch64" if other == "arm64" else "x86_64")
-        asyncio.run(self._open_close(sandbox))
-        self.assertEqual(sandbox.uploads[0][0], self.cfg.binary(other))
-
     async def _open_close(self, sandbox: FakeSandbox) -> None:
         tunnel = self.tunnel(sandbox)
         try:
@@ -97,7 +84,7 @@ class ModelTunnelTest(unittest.TestCase):
         finally:
             await tunnel.close()
 
-    def test_missing_binary_names_the_fetch_script(self) -> None:
+    def test_missing_node_binary_names_the_fetch_script(self) -> None:
         with self.assertRaisesRegex(FileNotFoundError, "fetch_chisel.sh"):
             asyncio.run(self._open_close(FakeSandbox()))
 
@@ -159,11 +146,13 @@ class PodScriptsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("no answer", result.stdout)
 
-    def test_server_start_fails_without_a_binary(self) -> None:
+    def test_server_start_fails_when_the_sandbox_has_no_chisel(self) -> None:
         script = model_tunnel.server_start_script(ModelTunnelConfig(target="x:1", chisel_dir="/c"), wait_s=1)
         if os.path.exists(model_tunnel.POD_BINARY):
             self.skipTest(f"{model_tunnel.POD_BINARY} exists on this machine")
-        self.assertEqual(subprocess.run(["sh", "-c", script], capture_output=True, timeout=20).returncode, 1)
+        result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"no chisel at {model_tunnel.POD_BINARY}", result.stdout)
 
 
 if __name__ == "__main__":
