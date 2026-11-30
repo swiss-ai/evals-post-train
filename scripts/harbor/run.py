@@ -345,6 +345,8 @@ def opencode_kwargs(args: argparse.Namespace, kwargs: List[str], thinking_values
     own = [json.loads(kv.partition("=")[2]) for kv in kwargs if kv.startswith("opencode_config=")]
     kwargs = [kv for kv in kwargs if not kv.startswith(("model_info=", "opencode_config="))]
     model = {key: info[src] for key, src in (("context", "max_input_tokens"), ("output", "max_output_tokens")) if src in info}
+    if "context" in model and "output" not in model:
+        raise ValueError("model_info gives OpenCode max_input_tokens but not max_output_tokens (its config needs both)")
     model = {"limit": model} if model else {}
     if thinking_values:
         model["options"] = thinking.extra_body(thinking_values)

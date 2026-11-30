@@ -90,6 +90,10 @@ class RunArgsTest(unittest.TestCase):
             self.assertFalse([k for k in run.agent_kwargs(oc_info) if k.startswith("model_info=")])
             limit = json.loads([k for k in run.agent_kwargs(oc_info) if k.startswith("opencode_config=")][0].partition("=")[2])
             self.assertEqual(list(limit["provider"]["local"]["models"].values())[0], {"limit": {"context": 32768, "output": 16384}})
+            ctx_only = run.parse_args(base + ["--sandbox", "opensandbox", "--model-tunnel", "--agent", "opencode",
+                                              "--agent-kwarg", 'model_info={"max_input_tokens": 32768}'])
+            with self.assertRaises(SystemExit):  # OpenCode's config is invalid without limit.output
+                run.agent_kwargs(ctx_only)
             self.assertEqual(run.harbor_env(oc)["OPENAI_BASE_URL"], "http://127.0.0.1:8000/v1")
             # a user opencode_config merges over the generated one; thinking flags become model options
             merged = run.parse_args(base + ["--sandbox", "opensandbox", "--model-tunnel", "--agent", "opencode",

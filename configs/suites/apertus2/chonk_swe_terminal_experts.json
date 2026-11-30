@@ -52,7 +52,7 @@
         "inspect": [],
         "bfcl": [],
         "tau2": [],
-        "harbor": ["--agent-kwarg", "model_info={\"max_input_tokens\": 32768}"]
+        "harbor": ["--agent-kwarg", "model_info={\"max_input_tokens\": 32768, \"max_output_tokens\": 16384}"]
       }
     },
     "chonk-lc-16k-v0.1-ep1": {
@@ -76,7 +76,7 @@
         "inspect": [],
         "bfcl": [],
         "tau2": [],
-        "harbor": ["--agent-kwarg", "model_info={\"max_input_tokens\": 32768}"]
+        "harbor": ["--agent-kwarg", "model_info={\"max_input_tokens\": 32768, \"max_output_tokens\": 16384}"]
       }
     },
     "r1-2026-11-18": {
@@ -151,7 +151,7 @@
         "tau2": [],
         "harbor": [
           "--agent-kwarg",
-          "model_info={\"max_input_tokens\": 32768}"
+          "model_info={\"max_input_tokens\": 32768, \"max_output_tokens\": 16384}"
         ]
       }
     }
