@@ -516,6 +516,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.submit:
         sys.stdout.write(script)
         return 0
+    if args.results_dir:
+        Path(args.results_dir).mkdir(parents=True, exist_ok=True)  # a mount whose source is missing fails the job at start
     workdir = Path(args.workdir)
     workdir.mkdir(parents=True, exist_ok=True)
     path = workdir / f"job_{launch_args.job_name}.sh"

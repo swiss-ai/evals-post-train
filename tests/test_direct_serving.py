@@ -324,6 +324,19 @@ class MainTests(unittest.TestCase):
         results_dir = job.suites.load("apertus2/chonk_sft")["results_dir"]
         self.assertIn(f'"{results_dir}"', self._render_main(self._suite_argv()))
 
+    def test_submitting_creates_the_results_dir_the_eval_image_mounts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            suite = {**job.suites.load("apertus2/chonk_sft"), "results_dir": f"{tmp}/results/chonk"}
+            with (
+                contextlib.redirect_stdout(io.StringIO()),
+                patch.object(job.suites, "load", return_value=suite),
+                patch.object(job, "image_published", return_value=True),
+                patch.object(job.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run,
+            ):
+                self.assertEqual(job.main([*self._suite_argv("--workdir", f"{tmp}/work"), "--submit"]), 0)
+                self.assertTrue(Path(tmp, "results", "chonk").is_dir())
+                run.assert_called_once()
+
     def test_the_command_line_wins_over_the_suite(self) -> None:
         script = self._render_main(self._suite_argv("--nodes", "3", "--time", "01:00:00", "--served-model-name", "m"))
 
