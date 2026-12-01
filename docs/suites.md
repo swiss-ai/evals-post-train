@@ -3,9 +3,9 @@
 A suite writes down a comparison once: its benchmarks, how each is repeated and scored, and the setups a model can run under. It lives in `configs/suites/<name>.json` (Apertus 2 suites in `configs/suites/apertus2/`, named `apertus2/<name>`); `scripts/common/suites/` reads it and knows no model.
 
 ```bash
-python -m scripts.common.suites show apertus2/chonk/sft   # title and setups
-python -m scripts.common.suites plan apertus2/chonk/sft --setup apertus-1.5-70b-thinking
-python -m scripts.common.suites flags apertus2/chonk/sft --setup apertus-1.5-70b-thinking --task ifbench
+python -m scripts.common.suites show apertus2/chonk/posttrain/sft   # title and setups
+python -m scripts.common.suites plan apertus2/chonk/posttrain/sft --setup apertus-1.5-70b-thinking
+python -m scripts.common.suites flags apertus2/chonk/posttrain/sft --setup apertus-1.5-70b-thinking --task ifbench
 # --thinking --think-start-token '<|inner_prefix|>' --think-end-token '<|inner_suffix|>' --max-length 262144 --repeats 4
 ```
 
@@ -15,9 +15,9 @@ python -m scripts.common.suites flags apertus2/chonk/sft --setup apertus-1.5-70b
 
 | Part | Fields |
 |---|---|
-| `groups` (optional list) | the group names in display order (`chonk/sft`: Math, IF, Knowledge, Tool Use, Medical, MT Flores +, MT Bouquet, MT WMT24++; the SWE and Terminal groups live in `chonk/swe_expert` and `chonk/terminal_expert`) |
+| `groups` (optional list) | the group names in display order (`chonk/posttrain/sft`: Math, IF, Knowledge, Tool Use, Medical, MT Flores +, MT Bouquet, MT WMT24++; the SWE and Terminal groups live in `chonk/posttrain/swe_expert` and `chonk/posttrain/terminal_expert`; `chonk/pretrain/base_sft` has none) |
 | `benchmarks` (list, table order) | `label` (the table row), optional `group` (one of `groups`; the safety rows and RealGuardrails have none), `task`, `framework`, `repeats {n, via}`, `metric {label, key}`, optional `sampling`, optional `task_args` (inspect only), optional `flags` |
-| `setups` (by name, or the name of a `.json` file next to the suite that holds them: the `chonk` suites share `models_serving.json`; an optional `models`, a list of setup names, keeps only those of them, as the expert suites do) | `sampling` (default profile), `flags` (by framework: thinking, chat format, tokenizer, lm_eval's `--max-length`) |
+| `setups` (by name, or the name of a `.json` file next to the suite that holds them: the suites of `chonk/posttrain/` share their `models_serving.json`, `chonk/pretrain/` has its own (no chat template, loglikelihood scoring); an optional `models`, a list of setup names, keeps only those of them, as the expert suites do) | `sampling` (default profile), `flags` (by framework: thinking, chat format, tokenizer, lm_eval's `--max-length`) |
 
 - `repeats.via` is `flag` when the task has no repeats of its own and the launcher gets `--repeats n` (lm_eval) or `-- --epochs n` (inspect), or `task` when its yaml already repeats `n` times (AIME 8, the self-consistency tasks 4). The flag would apply the repeats twice, so nothing is passed.
 - `metric.label` is what the table shows (`mean@4`); it must agree with `repeats.n`. `metric.key` is the key in a run's results that holds the value, `null` until it has been checked against a finished run.
@@ -36,7 +36,7 @@ python -m scripts.common.suites flags apertus2/chonk/sft --setup apertus-1.5-70b
 ## Running a suite
 
 ```bash
-python -m scripts.common.suites run apertus2/chonk/sft --api-base-url https://api.swissai.svc.cscs.ch/v1 \
+python -m scripts.common.suites run apertus2/chonk/posttrain/sft --api-base-url https://api.swissai.svc.cscs.ch/v1 \
   --helper-url <gpt-oss server, see custom-tau2.md> --model chonk-lc-16k-v0.2-sft=<served name> --model qwen3-32b-thinking=<served name> \
   --qos highprio --partition highprio --limit 5 --no-wandb           # prints the commands
 ... --submit                                                          # runs them
@@ -44,7 +44,7 @@ python -m scripts.common.suites run apertus2/chonk/sft --api-base-url https://ap
 
 Every (model, benchmark) pair is its own launch and Slurm job: 16 benchmarks and 2 models are 32 launches. `--model SETUP=SERVED_NAME` names a setup and the name its model is served under, once per model. An lm_eval row is one `launch_evaluations.sh single` launch (with `--api-base-url` and `--api-model-name`); an inspect row is one `sbatch scripts/inspect_ai/run_inspect_eval.sbatch`; a bfcl row (`bfcl_v3`, `bfcl_v4`) is one `sbatch scripts/custom/run_bfcl.sbatch --version v3|v4`, the official bfcl-eval package's generation, checkers and scores ([custom-bfcl](custom-bfcl.md)), with the setup's reasoning effort, the row's sampling profile and `--limit` as the number of entries per category; bfcl_v3's results key is its `overall`, bfcl_v4's is `overall_no_web_search`: the package's v4 formula with the memory score as the whole agentic group (web search is not run, so bfcl-eval has no overall for it; not the leaderboard's number, see custom-bfcl.md), and the groups and every category are in the W&B run. A tau2 row (one per domain: `airline`, `retail`, `telecom`, `banking_knowledge`; the task is the domain) is one `sbatch scripts/custom/run_tau2_bench.sbatch --domain <task>`, where `--limit` becomes `--limit`, the agent samples with the setup's (or the row's) sampling profile as `--sampling-profile`, the thinking switch and effort are the agent's (the simulated user and the retail judge are the model under test at low effort: `chonk_sft` states the user's on each tau2 row as `--user-llm-args`, and `banking_knowledge`'s retrieval as `--retrieval-config bm25`; retail's judge as `--judge-llm openai/openai/gpt-oss-120b` at `--judge-api-base-url {helper_url}` and the same model as the simulated user (`--user-llm`, `--user-api-base-url`: one gpt-oss-120b launched in a job of its own, whose endpoint `suites run --helper-url <url>` fills in; not the model under test) with their pin as `--user-llm-args` and `--judge-llm-args`, see [custom tau2](custom-tau2.md#the-user-and-judge-model-of-chonk_sft)), the score is pass^1, and the results land in the row's log directory. `--qos` and `--partition` go to the launcher or to `sbatch`. The first line says how many launches there are (`32 launches: 2 models x 16 benchmarks`). Without `--submit` nothing runs; with it the launches start in order and the first failure stops the rest. Every launch but tau2's uploads to the W&B project named after the suite (`apertus/apertus2-chonk-sft`; `--no-wandb` skips it). Inspect, evalscope, bfcl, tau2 and Harbor rows write to `logs/<framework>/<suite>/<served name>/<task>` (`--out-dir` / `--out-dir` / `--out-dir`), so two runs of one model no longer share a directory; lm_eval's logs already sit under the W&B project. A suite with a `results_dir` (`chonk_sft` has one) writes everything there instead: `<results_dir>/<framework>/<served name>/<task>` for results, `<results_dir>/lm_eval` as lm_eval's `--logs-root`, and `<results_dir>/slurm/%x_%j.{out,err}` for the Slurm files of the sbatch rows (`suites run --submit` creates `slurm/`). Other options (`--limit`, `--no-wandb`, `--api-model-name`) are passed to every launch. Other frameworks have no launcher yet and are refused.
 
-Whoever launches decides where and how a model runs beyond its `launch` block (partition, account). To add a comparison, copy `apertus2/chonk/sft.json` (its `setups` names `models_serving.json`, the models of every `chonk` suite: keep that to share them, or write the setups inline); to add a kind of model, add a setup there, once for all the suites that use it. The `tasks_*.txt` lists the launcher modes read are separate and unchanged.
+Whoever launches decides where and how a model runs beyond its `launch` block (partition, account). To add a comparison, copy `apertus2/chonk/posttrain/sft.json` (its `setups` names `models_serving.json`, the models of every suite in `chonk/posttrain/`: keep that to share them, or write the setups inline); to add a kind of model, add a setup there, once for all the suites that use it. The `tasks_*.txt` lists the launcher modes read are separate and unchanged.
 
 ## Every succeeded run is uploaded to W&B
 

@@ -32,11 +32,11 @@ Profiles are the ones of configs/sampling_defaults.json; a suite names one and h
 "task" (the task already repeats n times, nothing is passed). lm_eval's --max-length is a flag of the setup (flags.lm_eval);
 inspect has no such flag, the server's --max-model-len is the window. The code only reads the file and knows no model.
 
-    python -m scripts.common.suites list            # names, e.g. apertus2/chonk/sft
-    python -m scripts.common.suites show apertus2/chonk/sft    # title and setups
-    python -m scripts.common.suites plan apertus2/chonk/sft --setup apertus-1.5-70b-thinking
-    python -m scripts.common.suites flags apertus2/chonk/sft --setup apertus-1.5-70b-thinking --task ifbench
-    python -m scripts.common.suites run apertus2/chonk/sft --api-base-url <url> --helper-url <url> \\
+    python -m scripts.common.suites list            # names, e.g. apertus2/chonk/posttrain/sft
+    python -m scripts.common.suites show apertus2/chonk/posttrain/sft    # title and setups
+    python -m scripts.common.suites plan apertus2/chonk/posttrain/sft --setup apertus-1.5-70b-thinking
+    python -m scripts.common.suites flags apertus2/chonk/posttrain/sft --setup apertus-1.5-70b-thinking --task ifbench
+    python -m scripts.common.suites run apertus2/chonk/posttrain/sft --api-base-url <url> --helper-url <url> \\
         --model chonk-lc-16k-v0.2-sft=<served name> --model qwen3-32b-thinking=<served name> [--submit]
 """
 
