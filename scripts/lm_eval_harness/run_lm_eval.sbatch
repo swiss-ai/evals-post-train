@@ -250,6 +250,12 @@ export $(python3 -m scripts.lm_eval_harness.job_settings --inputs)
 SETTINGS_OUT=$(python3 -m scripts.lm_eval_harness.job_settings) || die "Could not resolve the job's settings (see above)."
 eval "$SETTINGS_OUT"
 
+# ruler_8192 / ruler-8192 / ruler/8192 name a context length (CONTEXT_LEN, above), not a harness task: lm-eval gets
+# the real group, `ruler` (niah likewise), and the length as metadata (below).
+if [[ -n "$CONTEXT_LEN" ]]; then
+    TASKS=$(sed -E "s#(^|,)(ruler|niah)[_/-]${CONTEXT_LEN}(,|$)#\1\2\3#g" <<<"$TASKS")
+fi
+
 # API models take an integer batch size; throughput comes from num_concurrent instead.
 if [[ "$BS" == auto* ]]; then
     BS=1
