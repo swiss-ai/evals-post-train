@@ -246,8 +246,8 @@
       }
     },
     "chonk-lc-131k-v0.3-iter_0017903": {
-      "description": "Same generation settings as chonk-lc-16k-v0.2-sft (apertus-common format, 32k max_length, thinking sampling, effort high, tokenizer, serving options, 32 sequences and 4096 batched tokens per replica), for the chonk-lc-131k-v0.3 checkpoint at iter_0017903. Unlike v0.2 it is served with its trained window of 131072 (max_position_embeddings 131072), so VLLM_ALLOW_LONG_MAX_MODEL_LEN is not set, and the Harbor agent is told the full 131072 (v0.2: 32768).",
-      "max_length": 32768,
+      "description": "Same generation settings as chonk-lc-16k-v0.2-sft (apertus-common format, thinking sampling, effort high, tokenizer, serving options, 32 sequences and 4096 batched tokens per replica), for the chonk-lc-131k-v0.3 checkpoint at iter_0017903. Unlike v0.2 it is served with its trained window of 131072 (max_position_embeddings 131072), so VLLM_ALLOW_LONG_MAX_MODEL_LEN is not set, and it uses the whole window: max_length 131072 (v0.2: 32768) and the Harbor agent is told the full 131072 (v0.2: 32768), so its numbers are not like for like with v0.2.",
+      "max_length": 131072,
       "sampling": "thinking",
       "reasoning_effort": "high",
       "tokenizer": {"repo": "https://github.com/swiss-ai/apertus-omni-tokenizer.git", "revision": "b801ff1b00d933d10bba90b0c22307157299faa7", "path": "tokenizers/Apertus_2_instruct"},
