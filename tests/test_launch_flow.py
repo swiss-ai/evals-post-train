@@ -14,6 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 _LAUNCH_INPUTS = {
     "TOKENIZER", "MAX_LENGTH", "BOS", "CHAT_FORMAT", "PREFILL_MODE", "ANSWER_FRAME", "EVAL_PREBUILT_ENV",
     "LM_EVAL_HARNESS_BRANCH", "LM_EVAL_HARNESS_REPO", "EVAL_ENV_CACHE_ROOT", "API_CHAT_ENDPOINT", "ENABLE_THINKING",
+    "EVAL_INLINE_SLURM",
 }
 ENV = {key: value for key, value in os.environ.items() if key not in _LAUNCH_INPUTS}
 
@@ -197,6 +198,19 @@ class LaunchFlowTests(unittest.TestCase):
                     "EVAL_HARNESS_OVERLAY=/opt/lm-eval-harness/swiss-ai/lm-evaluation-harness",
                     manifest,
                 )
+
+    def test_a_direct_serving_job_runs_fail_fast_and_refuses_resume(self) -> None:
+        # Its sbatch runs in place and cannot run the array jobs that resume submits.
+        api = ["single", "--task", "gsm8k", "--api-base-url", "http://localhost:8000", "--api-model-name", "m"]
+        for extra in ([], ["--failure-policy", "fail-fast"]):
+            completed, _ = _prebuilt_dry_run(*api, *extra, EVAL_INLINE_SLURM="1")
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertIn("Failure policy: fail-fast", completed.stdout)
+        completed, _ = _prebuilt_dry_run(*api, "--failure-policy", "resume", EVAL_INLINE_SLURM="1")
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("direct-serving job runs in place", completed.stdout + completed.stderr)
+        completed, _ = _prebuilt_dry_run(*api)
+        self.assertIn("Failure policy: resume", completed.stdout)
 
     def test_prebuilt_image_has_the_pinned_apertus_common(self) -> None:
         # The image installs requirements/apertus2.txt and the job checks the import: the launcher

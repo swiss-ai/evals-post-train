@@ -336,8 +336,10 @@ fi
 
 
 def eval_command(command: str) -> str:
-    """`command` as an eval runs it: from the checkout, with the inline sbatch/srun first on PATH."""
-    return f"cd {shlex.quote(str(REPO_ROOT))} && export PATH={shlex.quote(str(INLINE_SLURM_DIR))}:$PATH && {command}"
+    """`command` as an eval runs it: from the checkout, with the inline sbatch/srun first on PATH (and
+    EVAL_INLINE_SLURM set, which tells lm-eval's launcher that its sbatch runs in place)."""
+    return (f"cd {shlex.quote(str(REPO_ROOT))} && export EVAL_INLINE_SLURM=1 "
+            f"PATH={shlex.quote(str(INLINE_SLURM_DIR))}:$PATH && {command}")
 
 
 def preamble(edf: str, evals: list[str]) -> str:

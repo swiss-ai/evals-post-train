@@ -103,14 +103,14 @@ python -m scripts.common.suites run apertus2/chonk/posttrain/sft --api-base-url 
 
 ### Launching the serving model
 
-A checkpoint that is not on the CSCS serving API: one command submits **one Slurm job** that serves it with vLLM and runs your eval commands against the server, which they find at `$EVAL_API_BASE_URL`. Run it on a Clariden login node, from this checkout. Qwen3-32B on one node, lm-eval GSM8K, 3 samples (lm-eval needs `--failure-policy fail-fast` here and a Hugging Face name or path as `--tokenizer`, not the served name):
+A checkpoint that is not on the CSCS serving API: one command submits **one Slurm job** that serves it with vLLM and runs your eval commands against the server, which they find at `$EVAL_API_BASE_URL`. Run it on a Clariden login node, from this checkout. Qwen3-32B on one node, lm-eval GSM8K, 3 samples (lm-eval needs a Hugging Face name or path as `--tokenizer`, not the served name):
 
 ```bash
 scripts/direct_serving/job.sh \
   --model /capstor/store/cscs/swissai/infra01/hf_models/models/Qwen/Qwen3-32B --served-model-name qwen3-32b \
   --nodes 1 --time 01:00:00 --environment containers/env_vllm_0.30.0.toml \
   --framework-args "--tensor-parallel-size 4 --max-model-len 32768 --reasoning-parser qwen3 --enable-auto-tool-choice --tool-call-parser hermes" \
-  --eval 'bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot --model qwen3-32b --api-base-url "$EVAL_API_BASE_URL" --api-model-name qwen3-32b --tokenizer Qwen/Qwen3-32B --limit 3 --no-wandb --failure-policy fail-fast' \
+  --eval 'bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot --model qwen3-32b --api-base-url "$EVAL_API_BASE_URL" --api-model-name qwen3-32b --tokenizer Qwen/Qwen3-32B --limit 3 --no-wandb' \
   --submit
 ```
 
@@ -141,7 +141,7 @@ sbatch                       scripts/direct_serving/job.py
 
 Run it from this checkout (on storage the compute nodes see) on a Clariden login node, with `scripts/direct_serving/job.sh` (it builds its own pinned venv: nothing to install by hand). `--submit` submits and prints the job id; without it the job script is printed. Logs are in `~/.sml/logs/<job id>/` (`--workdir` changes it): `log.out` for the commands, `replica_0.out`/`.err` for the server.
 
-**A model by hand**: Qwen3-32B on one node, Inspect and lm-eval, 3 samples each. lm-eval needs `--failure-policy fail-fast` here and a Hugging Face name or path as `--tokenizer`, not the served name.
+**A model by hand**: Qwen3-32B on one node, Inspect and lm-eval, 3 samples each. lm-eval needs a Hugging Face name or path as `--tokenizer`, not the served name.
 
 ```bash
 scripts/direct_serving/job.sh \
@@ -149,7 +149,7 @@ scripts/direct_serving/job.sh \
   --nodes 1 --time 01:00:00 --environment containers/env_vllm_0.30.0.toml \
   --framework-args "--tensor-parallel-size 4 --max-model-len 32768 --reasoning-parser qwen3 --enable-auto-tool-choice --tool-call-parser hermes" \
   --eval 'scripts/inspect_ai/run_inspect_eval.sh --task gsm8k --model qwen3-32b --api-base-url "$EVAL_API_BASE_URL" --limit 3 --no-wandb --no-enable-thinking' \
-  --eval 'bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k --model qwen3-32b --api-base-url "$EVAL_API_BASE_URL" --api-model-name qwen3-32b --tokenizer Qwen/Qwen3-32B --limit 3 --no-wandb --failure-policy fail-fast' \
+  --eval 'bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k --model qwen3-32b --api-base-url "$EVAL_API_BASE_URL" --api-model-name qwen3-32b --tokenizer Qwen/Qwen3-32B --limit 3 --no-wandb' \
   --submit
 ```
 

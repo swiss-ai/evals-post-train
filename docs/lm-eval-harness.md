@@ -53,7 +53,7 @@ bash scripts/lm_eval_harness/launch_evaluations.sh <mode> --api-base-url <url> -
 | `--chunk-size N` | Maximum tasks per resumable Slurm-array element (default: 8) |
 | `--max-parallel N` | Cap concurrently running chunks; omitted means all generated chunks may run |
 | `--max-retries N` | Retry waves for missing tasks (default: 1); retry chunk size is halved |
-| `--failure-policy <resume\|fail-fast>` | `resume` scans existing results, runs missing tasks, retries, and aggregates (default); `fail-fast` runs the full suite once |
+| `--failure-policy <resume\|fail-fast>` | `resume` scans existing results, runs missing tasks, retries, and aggregates (default); `fail-fast` runs the full suite once (inside a [direct-serving job](direct-serving.md) it is the default and `resume` is refused: the job runs `sbatch` in place, which has no array jobs) |
 | `--force-tasks <patterns>` | Comma-separated task substrings to evaluate again even when results exist |
 | `--task-file <path>` / `--table-metrics <path>` | Task and main-metric files for `custom` mode |
 | `--logs-root <path>` | Override the evaluation output root |

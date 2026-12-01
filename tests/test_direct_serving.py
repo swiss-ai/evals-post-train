@@ -111,7 +111,7 @@ class RenderTests(unittest.TestCase):
         script = _render(self, ["echo one", "echo 'two words'"])
 
         self.assertLess(script.index("run_eval 1 "), script.index("run_eval 2 "))
-        self.assertIn(f"cd {job.REPO_ROOT} && export PATH={job.INLINE_SLURM_DIR}:$PATH && echo one'", script)
+        self.assertIn(f"cd {job.REPO_ROOT} && export EVAL_INLINE_SLURM=1 PATH={job.INLINE_SLURM_DIR}:$PATH && echo one'", script)
         self.assertIn("&& echo '\"'\"'two words'\"'\"''", script)  # the command's quoting survives
         self.assertIn('--environment="$eval_edf" bash -c', script)
         self.assertIn("export EVAL_API_BASE_URL=http://127.0.0.1:8080/v1", script)
