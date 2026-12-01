@@ -15,7 +15,7 @@ python -m scripts.common.suites flags apertus2/chonk/sft --setup apertus-1.5-70b
 
 | Part | Fields |
 |---|---|
-| `groups` (optional list) | the group names in display order (`chonk/sft`: Math, IF, Knowledge, Tool Use, Medical, MT Flores +, MT Bouquet; the SWE and Terminal groups live in `chonk/swe_expert` and `chonk/terminal_expert`) |
+| `groups` (optional list) | the group names in display order (`chonk/sft`: Math, IF, Knowledge, Tool Use, Medical, MT Flores +, MT Bouquet, MT WMT24++; the SWE and Terminal groups live in `chonk/swe_expert` and `chonk/terminal_expert`) |
 | `benchmarks` (list, table order) | `label` (the table row), optional `group` (one of `groups`; the safety rows and RealGuardrails have none), `task`, `framework`, `repeats {n, via}`, `metric {label, key}`, optional `sampling`, optional `task_args` (inspect only), optional `flags` |
 | `setups` (by name, or the name of a `.json` file next to the suite that holds them: the `chonk` suites share `models_serving.json`; an optional `models`, a list of setup names, keeps only those of them, as the expert suites do) | `sampling` (default profile), `flags` (by framework: thinking, chat format, tokenizer, lm_eval's `--max-length`) |
 
