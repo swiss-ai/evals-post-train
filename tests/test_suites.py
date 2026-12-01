@@ -110,7 +110,7 @@ class SuiteTests(unittest.TestCase):
 
     def test_harbor_agent_is_told_the_window_of_its_setup(self):
         # max_input_tokens is the window terminus-2 is told (it summarises before it fills). It is
-        # independent of max_length (lm_eval's generation window) and of the served --max-model-len.
+        # independent of lm_eval's --max-length (its generation window) and of the served --max-model-len.
         # Qwen3 (native 32k) and Chonk (trained to 16k) get 32768, GLM-4.5-Air its native 128K,
         # the long-context models 262144.
         window = {"qwen3-32b-thinking": 32768, "chonk-lc-16k-v0.2-sft": 32768, "chonk-lc-16k-v0.1-ep1": 32768, "r1-2026-11-18": 32768,
@@ -172,7 +172,6 @@ class SuiteTests(unittest.TestCase):
             (lambda s: s["benchmarks"][0].pop("metric"), "missing 'metric'"),
             (lambda s: s["benchmarks"][0].update(repeats=4), "repeats must be an object"),
             (lambda s: s.pop("description"), "description"),
-            (lambda s: s["setups"][THINK].update(max_length="32k"), "max_length"),
             (lambda s: s["benchmarks"][5].update(sampling="warm"), "unknown sampling profile"),
             (lambda s: s["setups"][THINK].update(sampling="greedy"), "not deterministic"),
             (lambda s: s["benchmarks"][5].update(sampling="non_thinking"), "not deterministic"),
