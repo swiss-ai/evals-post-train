@@ -6,6 +6,7 @@
 # it (same version) at /opt/rl-tools/chisel/<version>/chisel.
 #   CHISEL_DIR=$SCRATCH/chisel bash scripts/harbor/fetch_chisel.sh
 # Leaves chisel_<version>_linux_{amd64,arm64} in CHISEL_DIR, the layout --model-tunnel expects.
+# The prebuilt eval image (containers/Dockerfile.eval) runs this at build time into /opt/chisel (CHISEL_DIR).
 # Taken from swiss-ai/rl-infra backends/nemo-rl/apertus2/fetch-chisel.sh.
 set -euo pipefail
 CHISEL_VERSION="1.12.0"  # keep in sync with CHISEL_VERSION in model_tunnel.py
