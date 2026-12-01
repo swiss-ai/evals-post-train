@@ -5,7 +5,7 @@
 ```
 sbatch
 |- srun   model server(s)        model-launch's own job script
-'- srun   eval command 1, 2, ..  in the eval image, one after another
+'- srun   eval command 1, 2, ..  in the eval image, one after another (or --parallel N at a time)
 ```
 
 The serving half is model-launch's rendering of a serving job (head and follower scripts, Ray across the nodes of a replica) with OpenTela, metrics and telemetry off, so a model on several nodes works. Every serving node runs with `RAY_TMPDIR=/tmp/ray-$SLURM_JOB_ID` (before `--pre-launch-cmds`, which can override it): Ray records its cluster address in a file under its temp dir, and with a temp dir shared between jobs (`TMPDIR` on scratch) a second job overwrites the first one's address and the first one's vLLM fails with `Failed to connect to Ray cluster`. Only the end of that script is replaced: this job waits for `/health`, runs the commands, and ends, where model-launch waits for the server to exit. If the server dies before it is ready or during a command, the job stops that command and ends with status 1.
@@ -71,6 +71,7 @@ The Chonk setups' `serving` arguments need the `apertus-common` plugin, which th
 | `--pre-launch-cmds` | A shell command every serving node runs before the server starts. |
 | `--eval-image-commit` | The [prebuilt eval image](lm-eval-harness.md#prebuilt-evaluation-image-no-installs-at-run-time) the commands run in. Default: the last commit of this checkout that changed what the image is built from (`containers/Dockerfile.eval`, `requirements/`, the workflow), since CI builds an image only for those. The job refuses to start when ghcr does not have it yet (its build is still running, or the commit was never pushed), and writes the EDF that starts it. |
 | `--mount` | A directory to mount in the eval image besides this checkout, `/users/$USER`, the scratch directories, the model's directory (`--model`, or the setup's `launch.model_path`; so the evals can read its tokenizer) and the suite's `results_dir` (so the evals' results outlive the job; `--submit` creates it). A directory one of the others already holds is skipped. Repeatable. |
+| `--parallel N` | Run up to N of the `--eval` commands at once against the server (default 1: one after another, each starting when the one before it is done). A small command (a `--limit` smoke) uses a fraction of what the server can take, so this is the way to use it. They start in the order given, share the server and its settings, and must not write to the same output directory. Each output line carries `[eval N]`; `== eval N finished` marks the end. |
 | `--time` | The model's load plus every command: the job has no other limit. |
 | `--ready-timeout` | Seconds to wait for the server (default 3600). |
 

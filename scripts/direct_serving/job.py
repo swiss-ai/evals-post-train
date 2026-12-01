@@ -279,7 +279,8 @@ failed=0
 run_eval() {
     echo "== eval $1: $2"
     srun --overlap --nodes=1 --ntasks=1 --nodelist="${nodes[0]}" \
-        --environment="$eval_edf" bash -c "$2" &
+        --environment="$eval_edf" bash -c "$2" \
+        > >(sed -u "s/^/[eval $1] /") 2> >(sed -u "s/^/[eval $1] /" >&2) &
     local eval_pid=$! rc=0
     while kill -0 "$eval_pid" 2>/dev/null; do
         if ! server_alive; then
@@ -296,6 +297,7 @@ run_eval() {
     return "$rc"
 }
 
+@@SCHEDULE@@
 @@EVALS@@
 exit "$failed"
 """
@@ -335,6 +337,36 @@ fi
 """
 
 
+# run_all <command>...: run_eval on each command, numbered from 1 in order, at most @@PARALLEL@@ at a time (their
+# output lines carry [eval N]). Waits by polling the evals' own pids: `wait -n` would also return for the server's.
+_SCHEDULE = r"""
+eval_pids=()
+# reap <limit>: wait until fewer than <limit> evals are running, recording the failures.
+reap() {
+    local pid alive
+    while :; do
+        alive=()
+        for pid in ${eval_pids[@]+"${eval_pids[@]}"}; do
+            if kill -0 "$pid" 2>/dev/null; then alive+=("$pid"); else wait "$pid" || failed=1; fi
+        done
+        eval_pids=(${alive[@]+"${alive[@]}"})
+        (( ${#eval_pids[@]} < $1 )) && return 0
+        sleep 2
+    done
+}
+run_all() {
+    local number=0 command
+    for command in "$@"; do
+        number=$((number + 1))
+        reap @@PARALLEL@@
+        run_eval "$number" "$command" &
+        eval_pids+=($!)
+    done
+    reap 1
+}
+"""
+
+
 def eval_command(command: str) -> str:
     """`command` as an eval runs it: from the checkout, with the inline sbatch/srun first on PATH (and
     EVAL_INLINE_SLURM set, which tells lm-eval's launcher that its sbatch runs in place)."""
@@ -355,16 +387,14 @@ def preamble(edf: str, evals: list[str]) -> str:
     )
 
 
-def footer(evals: list[str], ready_timeout: int) -> str:
-    calls = "\n".join(
-        f"run_eval {number} {shlex.quote(eval_command(command))} || failed=1"
-        for number, command in enumerate(evals, start=1)
-    )
+def footer(evals: list[str], ready_timeout: int, parallel: int = 1) -> str:
+    calls = "run_all \\\n" + " \\\n".join(f"    {shlex.quote(eval_command(command))}" for command in evals)
     return _fill(
         _FOOTER,
         HEALTH_URL=HEALTH_URL,
         READY_TIMEOUT=str(ready_timeout),
         POLL=str(HEALTH_POLL_SECONDS),
+        SCHEDULE=_fill(_SCHEDULE, PARALLEL=str(parallel)),
         EVALS=calls,
     )
 
@@ -376,6 +406,7 @@ def render(
     mounts: list[str],
     evals: list[str],
     ready_timeout: int,
+    parallel: int = 1,
     reservation: str | None = None,
     qos: str | None = None,
 ) -> str:
@@ -389,7 +420,7 @@ def render(
         + "\n"
         + preamble(eval_edf(image_commit, mounts), evals)
         + serving_half(launch_args)
-        + footer(evals, ready_timeout)
+        + footer(evals, ready_timeout, parallel)
     )
 
 
@@ -423,8 +454,16 @@ def _parser() -> argparse.ArgumentParser:
         action="append",
         required=True,
         metavar="COMMAND",
-        help="A command to run against the server, repeatable (run in order). "
+        help="A command to run against the server, repeatable (started in order). "
         "The server's URL is $EVAL_API_BASE_URL.",
+    )
+    parser.add_argument(
+        "--parallel",
+        type=int,
+        default=1,
+        metavar="N",
+        help="Run up to N of the --eval commands at once against the server (default 1: one after another). "
+        "They must not write to the same output directory.",
     )
     parser.add_argument("--account", help="Slurm account (default: your primary group).")
     parser.add_argument("--partition", default="normal")
@@ -481,6 +520,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     _apply_suite(args, parser)
+    if args.parallel < 1:
+        parser.error("--parallel must be at least 1")
     args.pre_launch_cmds = "; ".join(filter(None, [RAY_TMPDIR_EXPORT, args.pre_launch_cmds]))
     user = getpass.getuser()
     launch_args = build_launch_args(
@@ -512,6 +553,7 @@ def main(argv: list[str] | None = None) -> int:
         ],
         evals=args.evals,
         ready_timeout=args.ready_timeout,
+        parallel=args.parallel,
         reservation=args.reservation,
         qos=args.qos,
     )

@@ -110,11 +110,46 @@ class RenderTests(unittest.TestCase):
     def test_each_eval_runs_in_order_from_the_checkout_in_the_eval_image(self) -> None:
         script = _render(self, ["echo one", "echo 'two words'"])
 
-        self.assertLess(script.index("run_eval 1 "), script.index("run_eval 2 "))
+        self.assertLess(script.index("&& echo one'"), script.index("two words"))  # started in the order given
         self.assertIn(f"cd {job.REPO_ROOT} && export EVAL_INLINE_SLURM=1 PATH={job.INLINE_SLURM_DIR}:$PATH && echo one'", script)
         self.assertIn("&& echo '\"'\"'two words'\"'\"''", script)  # the command's quoting survives
         self.assertIn('--environment="$eval_edf" bash -c', script)
         self.assertIn("export EVAL_API_BASE_URL=http://127.0.0.1:8080/v1", script)
+
+    def test_evals_run_one_at_a_time_unless_parallel_says_more(self) -> None:
+        self.assertIn("reap 1\n        run_eval", _render(self, ["echo one", "echo two"]))
+        script = _render(self, ["echo one", "echo two"], parallel=3)
+
+        self.assertIn("reap 3\n        run_eval", script)
+        self.assertEqual(script.count("run_all \\\n"), 1)  # one call with every command, numbered in order
+
+    def test_schedule_never_runs_more_than_parallel_evals_at_once_and_reports_a_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            body = f"""
+failed=0
+run_eval() {{
+    echo $1 >> {tmp}/started
+    touch {tmp}/running/$1
+    sleep 0.3; n=$(ls {tmp}/running | wc -l); echo $n >> {tmp}/seen
+    sleep 1; rm {tmp}/running/$1
+    [ "$1" != 3 ] || return 7
+}}
+{job._fill(job._SCHEDULE, PARALLEL="2")}
+mkdir -p {tmp}/running
+run_all a b c d e
+echo "failed=$failed"
+"""
+            result = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=False, timeout=60)
+            started = Path(tmp, "started").read_text().split()
+            seen = [int(n) for n in Path(tmp, "seen").read_text().split()]
+
+        self.assertEqual(result.stdout.strip().splitlines()[-1], "failed=1", result.stderr)
+        self.assertEqual(started, ["1", "2", "3", "4", "5"])  # in order
+        self.assertEqual(max(seen), 2)  # two ran at once, never three
+
+    def test_parallel_must_be_at_least_one(self) -> None:
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            job.main(["--suite", "apertus2/chonk/posttrain/sft", "--setup", "chonk-lc-16k-v0.2-sft", "--eval", "x", "--parallel", "0"])
 
     def test_endpoint_key_is_a_placeholder_that_never_replaces_a_key_that_is_set(self) -> None:
         script = _render(self, ["echo hi"])
@@ -130,7 +165,7 @@ class RenderTests(unittest.TestCase):
         self.assertLess(script.index("preflight 1 "), script.index("preflight 2 "))
         self.assertLess(script.index("preflight 2 "), script.index("critical_pids+=($!)"))
         self.assertLess(script.index("Not loading the model"), script.index("critical_pids+=($!)"))
-        self.assertLess(script.index("until ready"), script.index("run_eval 1 "))
+        self.assertLess(script.index("until ready"), script.index("run_all "))
 
     @unittest.skipUnless(shutil.which("bash"), "bash is needed")
     def test_a_failing_preflight_stops_the_job_before_the_model_and_names_every_failure(self) -> None:
@@ -199,7 +234,7 @@ class EvalImageTests(unittest.TestCase):
     def test_job_writes_the_edf_before_the_first_eval(self) -> None:
         script = _render(self, ["echo hi"])
 
-        self.assertLess(script.index("EVAL_EDF_EOF'"), script.index("run_eval 1 "))
+        self.assertLess(script.index("EVAL_EDF_EOF'"), script.index("run_all "))
         self.assertLess(script.index("EVAL_EDF_EOF'"), script.index("preflight 1 "))
 
     def test_image_inputs_are_the_paths_ci_builds_the_image_for(self) -> None:
