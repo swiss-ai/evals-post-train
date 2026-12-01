@@ -7,7 +7,7 @@ configs/suites/<name>.json holds two things:
               optionally sampling (a profile name that overrides the setup's) and task_args
               (inspect only: -T arguments of the task, e.g. {"cot": "true"}) and flags (launcher
               flags of this row under every setup, e.g. a sandbox or judge roles)
-  setups      named kinds of model setup: max_length, sampling (a profile name), flags (the
+  setups      named kinds of model setup: sampling (a profile name), flags (the
               launcher flags of each framework the suite uses: thinking, chat format, ...) and
               optionally serving (the arguments the server itself needs, e.g. a reasoning parser;
               nothing here runs them; scripts/direct_serving/job.py --suite appends them to the launch
@@ -27,7 +27,7 @@ run under it.
 Profiles are the ones of configs/sampling_defaults.json; a suite names one and holds no temperature.
 
 `repeats.via` says who repeats: "flag" (lm_eval gets --repeats n, inspect gets -- --epochs n) or
-"task" (the task already repeats n times, nothing is passed). max_length is the lm_eval --max-length;
+"task" (the task already repeats n times, nothing is passed). lm_eval's --max-length is a flag of the setup (flags.lm_eval);
 inspect has no such flag, the server's --max-model-len is the window. The code only reads the file and knows no model.
 
     python -m scripts.common.suites list            # names, e.g. apertus2/chonk_sft

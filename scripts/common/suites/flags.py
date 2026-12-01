@@ -59,7 +59,6 @@ def flags_for(suite, setup_name, task, fetch=False):
     if bench["framework"] == "lm_eval":
         if "tokenizer" in chosen:
             flags += ["--tokenizer", str(fetch_tokenizer(chosen["tokenizer"]) if fetch else tokenizer_dir(chosen["tokenizer"]))]
-        flags += ["--max-length", str(chosen["max_length"])]
         if repeat:
             flags += ["--repeats", str(bench["repeats"]["n"])]
     elif bench["framework"] == "inspect":
