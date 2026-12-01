@@ -306,7 +306,7 @@ class MainTests(unittest.TestCase):
 
     def _suite_argv(self, *extra: str) -> list[str]:
         return [
-            "--suite", "apertus2/chonk/sft", "--setup", "chonk-lc-16k-v0.2-sft", "--account", "infra01",
+            "--suite", "apertus2/chonk/posttrain/sft", "--setup", "chonk-lc-16k-v0.2-sft", "--account", "infra01",
             "--eval-image-commit", "abc123", "--eval", "echo hi", *extra,
         ]  # fmt: skip
 
@@ -321,12 +321,12 @@ class MainTests(unittest.TestCase):
 
     def test_the_suites_results_dir_is_mounted_in_the_eval_image(self) -> None:
         # Outside a mount the container writes to its own disk, and the results are gone when the job ends.
-        results_dir = job.suites.load("apertus2/chonk/sft")["results_dir"]
+        results_dir = job.suites.load("apertus2/chonk/posttrain/sft")["results_dir"]
         self.assertIn(f'"{results_dir}"', self._render_main(self._suite_argv()))
 
     def test_submitting_creates_the_results_dir_the_eval_image_mounts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            suite = {**job.suites.load("apertus2/chonk/sft"), "results_dir": f"{tmp}/results/chonk"}
+            suite = {**job.suites.load("apertus2/chonk/posttrain/sft"), "results_dir": f"{tmp}/results/chonk"}
             with (
                 contextlib.redirect_stdout(io.StringIO()),
                 patch.object(job.suites, "load", return_value=suite),
@@ -364,7 +364,7 @@ class MainTests(unittest.TestCase):
         self.assertLess(script.index("export RAY_TMPDIR="), script.index("echo prepare-the-node"))
 
     def test_a_setups_env_is_exported_before_the_users_pre_launch_cmds(self) -> None:
-        argv = ["--suite", "apertus2/chonk/sft", "--setup", "chonk-lc-16k-v0.2-sft", "--account", "infra01",
+        argv = ["--suite", "apertus2/chonk/posttrain/sft", "--setup", "chonk-lc-16k-v0.2-sft", "--account", "infra01",
                 "--eval-image-commit", "abc123", "--eval", "echo hi", "--pre-launch-cmds", "echo prepare-the-node"]  # fmt: skip
         script = self._render_main(argv)
 
@@ -375,9 +375,9 @@ class MainTests(unittest.TestCase):
 
     def test_suite_and_setup_go_together_and_a_model_is_needed_without_them(self) -> None:
         for argv in (
-            ["--suite", "apertus2/chonk/sft", "--eval", "x"],
+            ["--suite", "apertus2/chonk/posttrain/sft", "--eval", "x"],
             ["--setup", "chonk-lc-16k-v0.2-sft", "--eval", "x"],
-            ["--suite", "apertus2/chonk/sft", "--setup", "apertus-1.5-8b-thinking", "--eval", "x"],  # no launch block
+            ["--suite", "apertus2/chonk/posttrain/sft", "--setup", "apertus-1.5-8b-thinking", "--eval", "x"],  # no launch block
             ["--eval", "x"],
         ):
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()):

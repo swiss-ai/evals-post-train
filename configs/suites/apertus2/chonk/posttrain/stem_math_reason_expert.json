@@ -2,7 +2,7 @@
   "name": "apertus2-chonk-stem-math-reason-expert",
   "title": "Compare Chonk to other post-trained thinking models on STEM math reasoning",
   "results_dir": "/capstor/store/cscs/swissai/infra01/evals/evals-post-train_results/suites/apertus2/chonk/stem_math_reason_expert",
-  "description": "The Math benchmarks (GSM8K Platinum, MATH-500, AIME 24, AIME 25; mean@4) of apertus2/chonk/sft, in their own suite, for the models of models_serving.json (shared with sft).",
+  "description": "The Math benchmarks (GSM8K Platinum, MATH-500, AIME 24, AIME 25; mean@4) of apertus2/chonk/posttrain/sft, in their own suite, for the models of models_serving.json (shared with sft).",
   "groups": ["Math"],
   "benchmarks": [
     {"label": "GSM8K Platinum", "group": "Math", "task": "gsm8k_platinum_think", "framework": "lm_eval",

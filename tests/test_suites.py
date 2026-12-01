@@ -12,11 +12,12 @@ from unittest import mock
 from scripts.common import suites
 from scripts.common.suites import REPO_ROOT
 
-SUITE = "apertus2/chonk/sft"
-SWE_SUITE = "apertus2/chonk/swe_expert"
-TERMINAL_SUITE = "apertus2/chonk/terminal_expert"
-MATH_SUITE = "apertus2/chonk/stem_math_reason_expert"
+SUITE = "apertus2/chonk/posttrain/sft"
+SWE_SUITE = "apertus2/chonk/posttrain/swe_expert"
+TERMINAL_SUITE = "apertus2/chonk/posttrain/terminal_expert"
+MATH_SUITE = "apertus2/chonk/posttrain/stem_math_reason_expert"
 THINK = "apertus-1.5-70b-thinking"
+PRETRAIN_SUITE = "apertus2/chonk/pretrain/base_sft"
 
 
 def harbor_rows():
@@ -50,7 +51,7 @@ def with_inspect_row(suite):
 class SuiteTests(unittest.TestCase):
     def test_every_shipped_suite_is_valid(self):
         names = suites.suite_names()
-        self.assertIn("apertus2/chonk/sft", names)
+        self.assertIn("apertus2/chonk/posttrain/sft", names)
         self.assertNotIn("apertus2/chonk/models_serving", names)
         for name in names:
             suites.load(name)
@@ -72,7 +73,7 @@ class SuiteTests(unittest.TestCase):
 
     def test_models_picks_setups_and_refuses_unknown_or_repeated_ones(self):
         with tempfile.TemporaryDirectory() as tmp:
-            base = json.loads(Path(suites.SUITES_DIR / "apertus2/chonk/sft.json").read_text())
+            base = json.loads(Path(suites.SUITES_DIR / "apertus2/chonk/posttrain/sft.json").read_text())
             (Path(tmp) / "models.json").write_text(json.dumps(suites.load(SUITE)["setups"]))
             for models, message in ((["nope"], "not one of the setups"), ([], "non-empty list"),
                                     ([THINK, THINK], "unique"), ("x", "non-empty list")):
@@ -180,7 +181,7 @@ class SuiteTests(unittest.TestCase):
         self.assertNotIn("--api-request-timeout", suites.flags_for(suite, "apertus-1.5-8b-thinking", "gpqa_diamond_think"))
 
     def test_setup_sets_window_and_format(self):
-        suite = suites.load("apertus2/chonk/sft")
+        suite = suites.load("apertus2/chonk/posttrain/sft")
         flags = suites.flags_for(suite, "chonk-lc-16k-v0.2-sft", "ifbench_think")
         self.assertEqual(flags[:2], ["--chat-format", "apertus2"])
         self.assertIn("apertus2", suite["setups"]["chonk-lc-16k-v0.2-sft"]["serving"])
@@ -276,7 +277,7 @@ class SuiteTests(unittest.TestCase):
                 suites.validate(suite)
 
     def test_inspect_rows_get_their_own_flags_task_args_and_epochs(self):
-        suite = with_inspect_row(suites.load("apertus2/chonk/sft"))
+        suite = with_inspect_row(suites.load("apertus2/chonk/posttrain/sft"))
         # The probe repeats via the task; the epochs path is exercised with it set to the flag here.
         next(b for b in suite["benchmarks"] if b["task"] == "gpqa_diamond")["repeats"]["via"] = "flag"
         self.assertEqual(suites.flags_for(suite, "qwen3-32b-thinking", "gpqa_diamond"),
@@ -291,7 +292,7 @@ class SuiteTests(unittest.TestCase):
         self.assertNotIn("--epochs", lm_eval)
 
     def test_inspect_flags_may_not_hold_what_the_suite_produces(self):
-        suite = suites.load("apertus2/chonk/sft")
+        suite = suites.load("apertus2/chonk/posttrain/sft")
         suite["setups"]["qwen3-32b-thinking"]["flags"]["inspect"].append("--epochs")
         with self.assertRaisesRegex(ValueError, "--epochs"):
             suites.validate(suite)
@@ -306,6 +307,24 @@ class SuiteTests(unittest.TestCase):
         suite["setups"]["chonk-lc-16k-v0.2-sft"]["flags"]["lm_eval"] += ["--tokenizer", "x"]
         with self.assertRaisesRegex(ValueError, "--tokenizer"):
             suites.validate(suite)
+
+    def test_pretrain_setups_score_by_loglikelihood_without_chat_template_and_name_a_tokenizer(self):
+        # the pretrain benchmarks are loglikelihood tasks on raw prompts: no chat template or format, no thinking, and a
+        # tokenizer that is not the setup's name (the launcher's default, which is no tokenizer at all)
+        suite = suites.load(PRETRAIN_SUITE)
+        self.assertEqual(set(suite["setups"]), {"chonk_long_context_base", "chonk-lc-16k-v0.1-ep1",
+                                                "chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903"})
+        for setup in suite["setups"]:
+            for bench in suite["benchmarks"]:
+                flags = suites.flags_for(suite, setup, bench["task"])
+                self.assertIn("--no-chat-template", flags, setup)
+                for forbidden in ("--chat-template", "--chat-format", "--thinking", "--reasoning-effort"):
+                    self.assertNotIn(forbidden, flags, setup)
+                self.assertIn("--tokenizer", flags, setup)
+        # exactly one <s>, left to BOS=auto and the BOS probe: lm-eval sends text and the server tokenizes it, so a
+        # tokenizer that adds <s> itself (the base checkpoint's) must not get --bos (the probe saw two <s>)
+        for setup in suite["setups"]:
+            self.assertNotIn("--bos", suites.flags_for(suite, setup, "hellaswag"), setup)
 
     def test_malformed_tokenizer_pins_are_refused(self):
         base = suites.load(SUITE)
