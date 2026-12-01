@@ -425,7 +425,8 @@ class SuiteTests(unittest.TestCase):
     def test_a_setups_reasoning_effort_reaches_all_its_lm_eval_and_inspect_rows(self):
         suite = with_inspect_row(suites.load(SUITE))
         chonk = "chonk-lc-16k-v0.2-sft"
-        for name in (chonk, "chonk-lc-16k-v0.1-ep1"):
+        chonks = (chonk, "chonk-lc-16k-v0.1-ep1", "chonk-lc-131k-v0.3-iter_0017903")
+        for name in chonks:
             self.assertEqual(suite["setups"][name]["reasoning_effort"], "high")
             for bench in suite["benchmarks"]:
                 flags = suites.flags_for(suite, name, bench["task"])
@@ -433,7 +434,7 @@ class SuiteTests(unittest.TestCase):
                 self.assertEqual(flags[flags.index("--reasoning-effort") + 1], "high")
                 self.assertEqual(suites.sampling_for(suite, name, bench["task"]), "thinking")
         self.assertEqual(suites.flags_for(suite, chonk, "gpqa_diamond"), ["--reasoning-effort", "high"])
-        for other in set(suite["setups"]) - {chonk, "chonk-lc-16k-v0.1-ep1"}:
+        for other in set(suite["setups"]) - set(chonks):
             for bench in suite["benchmarks"]:
                 self.assertNotIn("--reasoning-effort", suites.flags_for(suite, other, bench["task"]))
 
