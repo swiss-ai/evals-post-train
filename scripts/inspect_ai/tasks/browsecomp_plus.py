@@ -14,6 +14,7 @@ import re
 from functools import cache
 
 import httpx
+import inspect_ai.model._openai as inspect_openai
 import numpy as np
 import pyarrow.parquet as pq
 from huggingface_hub import hf_hub_download
@@ -198,6 +199,31 @@ def search(retriever_url: str, retriever_model: str) -> Tool:
         return json.dumps(await _search(retriever_url, retriever_model, query), indent=2)
 
     return execute
+
+
+def _assistant_content(message, reasoning_handler=None):
+    """An earlier turn's text as the model wrote it, for Inspect's OpenAI-compatible providers. Inspect's own
+    version puts a newline before each text part, so a turn without text goes back as "\\n". The Apertus 2 server
+    makes that a reply, and Chonk lengthens it each turn until a reply is only newlines."""
+    if isinstance(message.content, str):
+        return message.content, {}
+    handler = reasoning_handler or inspect_openai.default_reasoning_handler
+    parts, extra_body = [], {}
+    for c in message.content:
+        if c.type == "reasoning":
+            reasoning = handler(c)
+            if isinstance(reasoning, dict):
+                extra_body |= reasoning
+            else:
+                parts.append(reasoning)
+        elif c.type == "text":
+            parts.append(c.text)
+            if c.internal is not None:
+                parts.append(f"<{inspect_openai.content_internal_tag(c.internal)}>")
+    return "\n".join(parts), extra_body
+
+
+inspect_openai.openai_assistant_content = _assistant_content
 
 
 @solver

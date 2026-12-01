@@ -185,6 +185,7 @@ python -m scripts.results.update_wandb_inspect --entity <entity> --project <proj
 - An episode that fills the context is wrong, so serve each model with its full context window (`--max-model-len`). The authors' OpenAI agents (o3, GPT-5, gpt-oss) let the server cut the conversation and go on: OpenAI's API drops turns from the middle, vLLM drops tokens from the start, the question first.
 - A reply without text is wrong. The authors' gpt-oss agent draws such a reply again.
 - A model call has no token limit of its own: a reply can use what is left of the context. The authors' agents stop each call at 10,000 tokens, which cuts the reasoning of models that think long before they search (a cut reply has no tool call and ends the episode).
+- An earlier turn goes back to the model as the model wrote it. Inspect's OpenAI-compatible providers put a newline before the text of each earlier turn, so a turn without text goes back as `"\n"`; the Apertus 2 server makes that a reply, and Chonk lengthens it turn by turn until a reply is only newlines. The task replaces that conversion (`inspect_ai.model._openai.openai_assistant_content`).
 
 Pass two model arguments after `--`, so that every server gets the same requests:
 

@@ -2,6 +2,7 @@
 authors' evaluate_run.py computes them, and the episode rules through inspect_ai's own eval() with mockllm and a fixed
 retriever."""
 
+import asyncio
 import tempfile
 import unittest
 from unittest import mock
@@ -9,7 +10,9 @@ from unittest import mock
 from inspect_ai import Task
 from inspect_ai import eval as inspect_eval
 from inspect_ai.dataset import Sample
-from inspect_ai.model import ModelOutput, get_model
+from inspect_ai.model import ChatMessageAssistant, ContentReasoning, ContentText, ModelOutput, get_model
+from inspect_ai.model._openai import openai_chat_message
+from inspect_ai.tool import ToolCall
 from inspect_ai.scorer import CORRECT, INCORRECT
 
 from scripts.inspect_ai.tasks import browsecomp_plus as bcp
@@ -52,6 +55,17 @@ def _reply(text: str = "Exact Answer: X") -> list[ModelOutput]:
 
 def _call() -> ModelOutput:
     return ModelOutput.for_tool_call("mockllm", "search", {"query": "x"})
+
+
+class ReplayTests(unittest.TestCase):
+    def test_an_earlier_turn_goes_back_as_the_model_wrote_it(self):
+        # Inspect's own conversion sends a turn without text back as "\n", which Chonk lengthens turn by turn
+        call = ToolCall(id="c1", function="search", arguments={"query": "x"})
+        for text in ("", "Let me search."):
+            message = ChatMessageAssistant(
+                content=[ContentReasoning(reasoning="r", internal="reasoning"), ContentText(text=text)], tool_calls=[call]
+            )
+            self.assertEqual(asyncio.run(openai_chat_message(message))["content"], text)
 
 
 class CalibrationErrorTests(unittest.TestCase):
