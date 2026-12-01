@@ -180,12 +180,12 @@ python -m scripts.results.update_wandb_inspect --entity <entity> --project <proj
 
 #### BrowseComp-Plus
 
-`scripts/inspect_ai/tasks/browsecomp_plus.py` runs [BrowseComp-Plus](https://github.com/texttron/BrowseComp-Plus) as its authors run their main table: the 830 BrowseComp questions over a fixed corpus of 100,195 documents, with one `search` tool that returns the top 5 documents for a query, each cut to its first 512 tokens. The episode ends at the first reply without a tool call, after 100 model calls, or when the conversation fills the model's context. The authors' agents differ from each other at the edges of an episode. This task applies one rule to all models:
+`scripts/inspect_ai/tasks/browsecomp_plus.py` runs [BrowseComp-Plus](https://github.com/texttron/BrowseComp-Plus) as its authors run their main table: the 830 BrowseComp questions over a fixed corpus of 100,195 documents, with one `search` tool that returns the top 5 documents for a query, each cut to its first 512 tokens. The episode ends at the first reply without a tool call or after 100 model calls. The authors' agents differ from each other at the edges of an episode. This task applies one rule to all models:
 
-- An episode that fills the context is wrong, so serve each model with its full context window (`--max-model-len`). The authors' OpenAI agents (o3, GPT-5, gpt-oss) let the server cut the conversation and go on: OpenAI's API drops turns from the middle, vLLM drops tokens from the start, the question first.
+- A long conversation goes on. The model sees the question and the newest search rounds (a reply and its results) that leave a quarter of its context for the reply; the log keeps every round. Serve each model with its full context window (`--max-model-len`): the task reads it from the server. The authors' agents also go on: OpenAI's API drops turns from the middle, vLLM drops tokens from the start (the question first), and their Qwen agent keeps the newest 58,000 tokens.
 - A reply without text is wrong. The authors' gpt-oss agent draws such a reply again.
-- A model call has no token limit of its own: a reply can use what is left of the context. The authors' agents stop each call at 10,000 tokens, which cuts the reasoning of models that think long before they search (a cut reply has no tool call and ends the episode).
-- An earlier turn goes back to the model as the model wrote it. Inspect's OpenAI-compatible providers put a newline before the text of each earlier turn, so a turn without text goes back as `"\n"`; the Apertus 2 server makes that a reply, and Chonk lengthens it turn by turn until a reply is only newlines. The task replaces that conversion (`inspect_ai.model._openai.openai_assistant_content`).
+- A model call has no token limit of its own. The authors' agents stop each call at 10,000 tokens, which cuts the reasoning of models that think long before they search.
+- An earlier turn goes back as the model wrote it. Inspect's OpenAI-compatible providers put a newline before the text of each earlier turn, which Chonk on the Apertus 2 server copies and lengthens until a reply is only newlines; the task replaces that conversion (`inspect_ai.model._openai.openai_assistant_content`).
 
 Pass two model arguments after `--`, so that every server gets the same requests:
 

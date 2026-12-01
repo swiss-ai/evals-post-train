@@ -202,9 +202,8 @@ def search(retriever_url: str, retriever_model: str) -> Tool:
 
 
 def _assistant_content(message, reasoning_handler=None):
-    """An earlier turn's text as the model wrote it, for Inspect's OpenAI-compatible providers. Inspect's own
-    version puts a newline before each text part, so a turn without text goes back as "\\n". The Apertus 2 server
-    makes that a reply, and Chonk lengthens it each turn until a reply is only newlines."""
+    """An earlier turn's text as the model wrote it. Inspect's own version puts "\\n" before each text part, which
+    Chonk copies and lengthens turn by turn until a reply is only newlines."""
     if isinstance(message.content, str):
         return message.content, {}
     handler = reasoning_handler or inspect_openai.default_reasoning_handler
@@ -226,25 +225,72 @@ def _assistant_content(message, reasoning_handler=None):
 inspect_openai.openai_assistant_content = _assistant_content
 
 
+def _prompt_tokens(output) -> int:
+    usage = output.usage
+    return usage.input_tokens + (usage.input_tokens_cache_read or 0) + (usage.input_tokens_cache_write or 0)
+
+
+async def _served_context(model) -> int | None:
+    """The served context length (vLLM's max_model_len in /models), or None."""
+    api = model.api
+    if not getattr(api, "base_url", None):
+        return None
+    name = api.service_model_name() if hasattr(api, "service_model_name") else api.model_name
+    headers = {"Authorization": f"Bearer {api.api_key}"} if getattr(api, "api_key", None) else {}
+    async with httpx.AsyncClient(timeout=60) as client:
+        response = await client.get(f"{api.base_url.rstrip('/')}/models", headers=headers)
+    response.raise_for_status()
+    return next((m.get("max_model_len") for m in response.json()["data"] if m["id"] == name), None)
+
+
 @solver
 def search_agent(retriever_url: str, retriever_model: str) -> Solver:
     """Up to MAX_CALLS model calls, each followed by its searches; the first reply without a tool call ends the episode.
-    A conversation that outgrows the served context ends without an answer."""
+    The model sees the question and the newest search rounds (a reply and its results) that leave a quarter of the
+    served context for its reply. Next prompt <= last prompt + last reply + largest round, as the server counted
+    them. The transcript keeps every round."""
 
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         tools = [search(retriever_url, retriever_model)]
-        for _ in range(MAX_CALLS):
+        model = get_model()
+        context = await _served_context(model)
+        head = len(state.messages)
+        rounds = []  # [messages, tokens]: a reply and its results; tokens unknown until the next prompt
+        hidden = 0  # oldest rounds the model no longer sees
+        last = None  # (prompt, reply) tokens of the last call
+        freed = 0  # tokens of the rounds hidden since the last call
+        calls = 0
+        while calls < MAX_CALLS:
+            if context and last and len(rounds) > 1:
+                largest = max(tokens for _, tokens in rounds[:-1])
+                while hidden < len(rounds) - 1 and sum(last) + largest - freed > context - context // 4:
+                    freed += rounds[hidden][1]
+                    hidden += 1
+            view = state.messages[:head] + [m for messages, _ in rounds[hidden:] for m in messages]
             try:
-                state.output = await get_model().generate(state.messages, tools)
+                state.output = await model.generate(view, tools)
             except Exception as ex:
                 if CONTEXT_FULL not in str(ex):
                     raise
-                break
+                if hidden >= len(rounds) - 1:
+                    break
+                # Refused before generating: no reply exists, so the call goes again without the oldest round
+                freed += rounds[hidden][1] or 0
+                hidden += 1
+                continue
+            calls += 1
+            if context:
+                prompt = _prompt_tokens(state.output)
+                if last and rounds:
+                    rounds[-1][1] = prompt - last[0] + freed
+                last, freed = (prompt, state.output.usage.output_tokens), 0
             state.messages.append(state.output.message)
             if not state.output.message.tool_calls:
                 break
             # max_output=0: the results reach the model whole, not cut at Inspect's 16 KiB
-            state.messages.extend((await execute_tools(state.messages, tools, max_output=0)).messages)
+            results = (await execute_tools(state.messages, tools, max_output=0)).messages
+            state.messages.extend(results)
+            rounds.append([[state.output.message, *results], None])
         return state
 
     return solve

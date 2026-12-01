@@ -10,7 +10,7 @@ from unittest import mock
 from inspect_ai import Task
 from inspect_ai import eval as inspect_eval
 from inspect_ai.dataset import Sample
-from inspect_ai.model import ChatMessageAssistant, ContentReasoning, ContentText, ModelOutput, get_model
+from inspect_ai.model import ChatMessageAssistant, ContentReasoning, ContentText, ModelOutput, ModelUsage, get_model
 from inspect_ai.model._openai import openai_chat_message
 from inspect_ai.tool import ToolCall
 from inspect_ai.scorer import CORRECT, INCORRECT
@@ -53,8 +53,12 @@ def _reply(text: str = "Exact Answer: X") -> list[ModelOutput]:
     return [ModelOutput.from_content("mockllm", text)]
 
 
-def _call() -> ModelOutput:
-    return ModelOutput.for_tool_call("mockllm", "search", {"query": "x"})
+def _call(prompt: int | None = None) -> ModelOutput:
+    """A search call; with `prompt`, the server's count of its prompt (and 50 tokens of reply)."""
+    output = ModelOutput.for_tool_call("mockllm", "search", {"query": "x"})
+    if prompt is not None:
+        output.usage = ModelUsage(input_tokens=prompt, output_tokens=50)
+    return output
 
 
 class ReplayTests(unittest.TestCase):
@@ -100,6 +104,62 @@ class EpisodeTests(unittest.TestCase):
     def test_an_empty_reply_is_wrong_and_not_judged(self):
         score = _episode(_reply(""))
         self.assertEqual((score.value, score.metadata["judged"]), (INCORRECT, False))
+
+
+def _sample(outputs: list[ModelOutput]):
+    """One question through the task; returns its logged sample."""
+    task = Task(
+        dataset=[Sample(id="0", input="q", target="X", metadata={"question": "q", "evidence": ["1"]})],
+        solver=bcp.search_agent("http://unused", "m"),
+        scorer=bcp.judge(),
+    )
+    grader = get_model("mockllm/grader", custom_outputs=[ModelOutput.from_content("mockllm", "correct: yes")])
+    with mock.patch.object(bcp, "_search", mock.AsyncMock(return_value=HITS)), tempfile.TemporaryDirectory() as logs:
+        log = inspect_eval(
+            task, model=get_model("mockllm/m", custom_outputs=outputs), model_roles={"grader": grader},
+            display="none", log_dir=logs,
+        )[0]
+        return log.samples[0]
+
+
+def _sent(sample) -> list[int]:
+    """How many messages each call of the model under test was sent."""
+    return [len(e.input) for e in sample.events if e.event == "model" and e.model == "mockllm/m"]
+
+
+class ContextTests(unittest.TestCase):
+    def test_the_model_sees_the_question_and_the_newest_rounds(self):
+        # Context 1000, so 250 stay free for the reply. Rounds of 300 tokens: before the 4th call the next prompt is
+        # at most 700 + 50 + 300 > 750, so the 1st round leaves the model's view, and the transcript keeps it
+        reply = ModelOutput.from_content("mockllm", "Exact Answer: X")
+        reply.usage = ModelUsage(input_tokens=760, output_tokens=10)
+        with mock.patch.object(bcp, "_served_context", mock.AsyncMock(return_value=1000)):
+            sample = _sample([_call(100), _call(400), _call(700), reply])
+        self.assertEqual(_sent(sample), [1, 3, 5, 5])
+        self.assertEqual(sample.scores["judge"].metadata["search_calls"], 3)
+
+    def test_a_refused_call_goes_again_without_the_oldest_round(self):
+        real = bcp.get_model
+        refused = []
+
+        class Refusing:
+            def __init__(self):
+                self.model = real()
+                self.api = self.model.api
+
+            async def generate(self, input, tools):
+                if len(input) == 5 and not refused:
+                    refused.append(True)
+                    raise RuntimeError("This model's maximum context length is 1000 tokens.")
+                return await self.model.generate(input, tools)
+
+        def get(*args, **kwargs):
+            return real(*args, **kwargs) if args or kwargs else Refusing()
+
+        with mock.patch.object(bcp, "get_model", side_effect=get):
+            sample = _sample([_call(), _call(), _call(), *_reply()])
+        self.assertEqual(_sent(sample), [1, 3, 3, 5])
+        self.assertEqual(sample.scores["judge"].metadata["search_calls"], 3)
 
 
 if __name__ == "__main__":
