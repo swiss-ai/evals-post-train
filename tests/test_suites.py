@@ -2,6 +2,7 @@ import copy
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -563,6 +564,59 @@ class SuiteTests(unittest.TestCase):
                      ["flags", SUITE, "--setup", THINK, "--task", "aime25_think"]):
             self.assertEqual(suites.main(argv), 0)
         self.assertEqual(suites.main(["flags", SUITE, "--setup", "x", "--task", "aime25_think"]), 1)
+
+    def _serve(self, *args):
+        import contextlib
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = suites.main(["serve", SUITE, "--setup", "chonk-lc-16k-v0.2-sft", *args])
+        return code, shlex.split(out.getvalue()) if out.getvalue() else [], err.getvalue()
+
+    def test_serve_makes_one_serving_job_with_a_row_per_eval(self):
+        suite = suites.load(SUITE)
+        code, argv, err = self._serve("--served-name", "chonk", "--parallel", "3", "--helper-url", "http://h:8080/v1",
+                                      "--limit", "2", "--no-wandb", "--partition", "debug", "--time", "01:00:00")
+
+        self.assertEqual(code, 0, err)
+        self.assertEqual(argv[:9], ["scripts/direct_serving/job.sh", "--suite", SUITE, "--setup", "chonk-lc-16k-v0.2-sft",
+                                    "--served-model-name", "chonk", "--parallel", "3"])
+        self.assertIn(["--partition", "debug"], [argv[i:i + 2] for i in range(len(argv) - 1)])
+        parallel = [argv[i + 1] for i, a in enumerate(argv) if a == "--eval"]
+        serial = [argv[i + 1] for i, a in enumerate(argv) if a == "--serial-eval"]
+        self.assertEqual(len(parallel) + len(serial), len(suite["benchmarks"]))  # every row, in one group or the other
+        for command in parallel + serial:
+            self.assertIn('--api-base-url "$EVAL_API_BASE_URL"', command)  # the job's server, expanded in the job
+            self.assertNotIn("__EVAL_API_BASE_URL__", command)
+            self.assertIn("--limit 2", command)
+        # lm_eval and inspect may run beside each other; the agentic ones (bfcl, tau2) one after another
+        self.assertTrue(all("launch_evaluations.sh" in c or "run_inspect_eval" in c for c in parallel))
+        self.assertTrue(all("run_bfcl" in c or "run_tau2_bench" in c for c in serial))
+        self.assertTrue(serial and parallel)
+        self.assertNotIn("--submit", argv)  # printed, not submitted
+
+    def test_serve_keeps_only_the_frameworks_and_tasks_asked_for(self):
+        _, argv, _ = self._serve("--framework", "inspect")
+        evals = [argv[i + 1] for i, a in enumerate(argv) if a == "--eval"]
+        self.assertEqual(len(evals), sum(b["framework"] == "inspect" for b in suites.load(SUITE)["benchmarks"]))
+        self.assertTrue(all("run_inspect_eval.sbatch" in c for c in evals))
+        self.assertNotIn("--serial-eval", argv)
+        _, argv, _ = self._serve("--task", "aime25_think", "--task", "aime24_think")
+        self.assertEqual(sum(a == "--eval" for a in argv), 2)
+        _, argv, _ = self._serve("--framework", "bfcl")  # an agentic row: one at a time
+        self.assertEqual((sum(a == "--eval" for a in argv), sum(a == "--serial-eval" for a in argv)), (0, 2))
+
+    def test_serve_refuses_what_cannot_run(self):
+        self.assertEqual(self._serve("--task", "nonsense")[0], 1)  # no row left
+        self.assertEqual(self._serve("--framework", "nonsense")[0], 1)
+        self.assertEqual(self._serve("--parallel", "0")[0], 1)
+        code, _, err = self._serve("--framework", "tau2")  # its simulated user needs --helper-url
+        self.assertEqual(code, 1)
+        self.assertIn("helper", err)
+
+    def test_serve_submit_adds_submit_to_the_job(self):
+        from scripts.common.suites.serve import job_argv
+        self.assertEqual(job_argv(SUITE, "s", "m", ["echo hi"], submit=True)[-1], "--submit")
+        self.assertNotIn("--submit", job_argv(SUITE, "s", "m", ["echo hi"]))
 
 
 if __name__ == "__main__":

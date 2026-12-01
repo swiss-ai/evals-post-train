@@ -18,14 +18,17 @@ class Runner:
       task_flag       how the benchmark is named there, and task_value what it is called;
       out_flag        where results go (lm_eval's logs already sit under the W&B project: none);
       wandb           whether it uploads to W&B (tau2 prints its summary instead);
+      parallel        whether a serving job may run this row beside others (`suites serve`): lm_eval and inspect do;
+                      the agentic and sandboxed ones run one after another, after those;
       sampling_profile, api_model_name   the flags only some runners take."""
 
     def __init__(self, script, task_flag, task_value=lambda task: task, out_flag="--out-dir", wandb=True,
-                 sampling_profile=False, api_model_name=False, sbatch=True, subcommand=()):
+                 sampling_profile=False, api_model_name=False, sbatch=True, subcommand=(), parallel=False):
         self.script, self.task_flag, self.task_value = script, task_flag, task_value
         self.out_flag, self.wandb = out_flag, wandb
         self.sampling_profile, self.api_model_name = sampling_profile, api_model_name
         self.sbatch, self.subcommand = sbatch, list(subcommand)
+        self.parallel = parallel
 
     def argv(self, scheduling, task, rest, sbatch_flags=()):
         """The command: the script, then the benchmark, then `rest`."""
@@ -37,8 +40,8 @@ class Runner:
 
 RUNNERS = {
     "lm_eval": Runner("scripts/lm_eval_harness/launch_evaluations.sh", "--task", out_flag=None, api_model_name=True,
-                      sbatch=False, subcommand=["single"]),
-    "inspect": Runner("scripts/inspect_ai/run_inspect_eval.sbatch", "--task"),
+                      sbatch=False, subcommand=["single"], parallel=True),
+    "inspect": Runner("scripts/inspect_ai/run_inspect_eval.sbatch", "--task", parallel=True),
     "harbor": Runner("scripts/harbor/run_harbor_eval.sbatch", "--benchmark"),
     "evalscope": Runner("scripts/evalscope/run_evalscope_eval.sbatch", "--benchmark"),
     "bfcl": Runner("scripts/custom/run_bfcl.sbatch", "--version", task_value=lambda task: task.removeprefix("bfcl_"),

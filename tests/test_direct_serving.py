@@ -117,11 +117,24 @@ class RenderTests(unittest.TestCase):
         self.assertIn("export EVAL_API_BASE_URL=http://127.0.0.1:8080/v1", script)
 
     def test_evals_run_one_at_a_time_unless_parallel_says_more(self) -> None:
-        self.assertIn("reap 1\n        run_eval", _render(self, ["echo one", "echo two"]))
+        self.assertIn("run_all 1 1 \\\n", _render(self, ["echo one", "echo two"]))
         script = _render(self, ["echo one", "echo two"], parallel=3)
 
-        self.assertIn("reap 3\n        run_eval", script)
-        self.assertEqual(script.count("run_all \\\n"), 1)  # one call with every command, numbered in order
+        self.assertIn("run_all 3 1 \\\n", script)
+        self.assertEqual(script.count("run_all 3 1 "), 1)  # one call with every command, numbered in order
+
+    def test_serial_evals_follow_the_parallel_ones_one_at_a_time_and_are_numbered_after_them(self) -> None:
+        script = _render(self, ["echo p1", "echo p2"], parallel=4, serial_evals=["echo s1", "echo s2"])
+
+        self.assertLess(script.index("run_all 4 1 "), script.index("run_all 1 3 "))
+        self.assertLess(script.rindex("echo p2"), script.index("run_all 1 3 "))  # the last mention: its call, not its preflight
+        self.assertLess(script.index("run_all 1 3 "), script.rindex("echo s1"))
+        for number in (1, 2, 3, 4):
+            self.assertIn(f"preflight {number} ", script)  # every command is preflighted, in the order they run
+        self.assertIn("echo s2", script.split("preflight 4 ")[1].split("\n")[0])
+        only_serial = _render(self, [], serial_evals=["echo s1"])
+        self.assertIn("run_all 1 1 \\\n", only_serial)
+        self.assertNotIn("run_all 1 2", only_serial)
 
     def test_schedule_never_runs_more_than_parallel_evals_at_once_and_reports_a_failure(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -134,9 +147,9 @@ run_eval() {{
     sleep 1; rm {tmp}/running/$1
     [ "$1" != 3 ] || return 7
 }}
-{job._fill(job._SCHEDULE, PARALLEL="2")}
+{job._SCHEDULE}
 mkdir -p {tmp}/running
-run_all a b c d e
+run_all 2 1 a b c d e
 echo "failed=$failed"
 """
             result = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=False, timeout=60)
@@ -146,6 +159,17 @@ echo "failed=$failed"
         self.assertEqual(result.stdout.strip().splitlines()[-1], "failed=1", result.stderr)
         self.assertEqual(started, ["1", "2", "3", "4", "5"])  # in order
         self.assertEqual(max(seen), 2)  # two ran at once, never three
+
+    def test_schedule_numbers_from_the_first_number_it_is_given(self) -> None:
+        body = f"""
+failed=0
+run_eval() {{ echo "ran $1 $2"; }}
+{job._SCHEDULE}
+run_all 1 4 a b
+"""
+        result = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=False, timeout=60)
+
+        self.assertEqual(result.stdout.splitlines(), ["ran 4 a", "ran 5 b"])
 
     def test_run_eval_prefixes_both_streams_and_prints_every_line_before_finished(self) -> None:
         function = re.search(r"^run_eval\(\) \{\n.*?^\}\n", job._FOOTER, re.MULTILINE | re.DOTALL).group(0)
@@ -165,6 +189,10 @@ echo "rc=$?"
         self.assertEqual(lines[1:3], ["[eval 7] out", "[eval 7] last"])
         self.assertTrue(lines[3].startswith("== eval 7 finished with code 4 "), lines)  # after every output line
         self.assertEqual((lines[4], result.stderr), ("rc=4", "[eval 7] err\n"))
+
+    def test_the_job_needs_an_eval_or_a_serial_eval(self) -> None:
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            job.main(["--suite", "apertus2/chonk/posttrain/sft", "--setup", "chonk-lc-16k-v0.2-sft"])
 
     def test_parallel_must_be_at_least_one(self) -> None:
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
