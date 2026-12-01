@@ -526,7 +526,7 @@ class SuiteTests(unittest.TestCase):
 
     def test_groups_are_validated_and_shown_in_plan(self):
         suite = suites.load(SUITE)
-        self.assertEqual(suite["groups"][:3], ["Math", "IF", "Knowledge"])
+        self.assertEqual(suite["groups"][:3], ["Math", "Chat IF", "Knowledge"])
         by_label = {r["label"]: r["group"] for r in suites.plan(suite, THINK)}
         self.assertEqual(by_label["AIME 24"], "Math")
         self.assertEqual(by_label["HarmBench"], "Safety")
