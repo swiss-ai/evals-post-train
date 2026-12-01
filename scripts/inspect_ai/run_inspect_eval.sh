@@ -59,7 +59,7 @@
 #                              .out/.err logs read like lm-eval-harness's; pass `-- --display
 #                              <mode>` to override (e.g. --display none).
 #   --name <name>              Run name, used for the log directory (default: derived from --model).
-#   --out-dir <path>          Where Inspect writes .eval log files (default: logs/inspect/<name>).
+#   --out-dir <path>          Where Inspect writes .eval log files (default: $LOGS_ROOT/inspect/<name>).
 #   --sandbox <type>           Override the tasks' sandbox (Inspect's --sandbox): docker, local or
 #                              opensandbox. opensandbox runs each sample's sandbox as a Kata
 #                              microVM through an OpenSandbox server
@@ -201,7 +201,9 @@ fi
 
 API_MODEL_NAME=${API_MODEL_NAME:-$MODEL}
 NAME=${NAME:-$(echo "$MODEL" | tr '/: ' '---')}
-LOGS_DIR=${LOGS_DIR:-"logs/inspect/$NAME"}
+# shellcheck source=scripts/common/log_dirs.sh
+source scripts/common/log_dirs.sh
+LOGS_DIR=${LOGS_DIR:-"$LOGS_ROOT/inspect/$NAME"}
 
 if [[ -n "$API_BASE_URL" ]]; then
     PROVIDER_ENV_NAME=$(echo "$PROVIDER_NAME" | tr '[:lower:]-' '[:upper:]_')

@@ -1,5 +1,7 @@
 """How a suite row becomes one command of a framework's runner: the table of what differs between them."""
 
+import os
+
 from scripts.common.suites.flags import flags_for, sampling_for
 
 HELPER_URL = "{helper_url}"
@@ -53,10 +55,10 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
     one `single` launch of the login-node launcher; the other frameworks: one sbatch), described by its Runner.
     api_model_name only applies to lm_eval, which takes the served name separately from the model; qos and
     partition go to the launcher or to sbatch. Every launch but tau2's uploads to the W&B project named after the
-    suite (the tau2 runner has no upload), and all but lm_eval's write to logs/<framework>/<suite>/<served name>/<task>
-    (lm_eval's logs already sit under the project). If the suite has a `results_dir`, results go to
-    <results_dir>/<framework>/<served name>/<task> (lm_eval: --logs-root <results_dir>/lm_eval) and the sbatch
-    runners' Slurm files to <results_dir>/slurm/%x_%j.{out,err}; the caller creates that directory.
+    suite (the tau2 runner has no upload), and all but lm_eval's write to
+    $LOGS_ROOT/<framework>/<suite>/<served name>/<task> (LOGS_ROOT defaults to logs; lm_eval's logs already sit under the
+    project). If the suite has a `results_dir`, results go to <results_dir>/<framework>/<served name>/<task>
+    (lm_eval: --logs-root <results_dir>, which it writes to lm_eval/) and the sbatch runners' Slurm files to <results_dir>/slurm/%x_%j.{out,err}; the caller creates that directory.
     A flag may carry `{helper_url}`: the endpoint of a helper model launched alongside (tau2's simulated user
     and judge), which the caller names with helper_url.
     Returns [{"setup", "label", "framework", "argv"}]."""
@@ -91,10 +93,10 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
                 if runner.out_flag:
                     rest += [runner.out_flag, f"{results_dir}/{framework}/{served}/{bench['task']}"]
                 else:
-                    rest += ["--logs-root", f"{results_dir}/{framework}"]
+                    rest += ["--logs-root", results_dir]
                 sbatch_flags = [f"--output={results_dir}/slurm/%x_%j.out", f"--error={results_dir}/slurm/%x_%j.err"]
             elif runner.out_flag:
-                rest += [runner.out_flag, f"logs/{framework}/{suite['name']}/{served}/{bench['task']}"]
+                rest += [runner.out_flag, f"{os.environ.get('LOGS_ROOT') or 'logs'}/{framework}/{suite['name']}/{served}/{bench['task']}"]
             argv = runner.argv(scheduling, bench["task"], [*rest, *flags], sbatch_flags)
             rows.append({"setup": setup_name, "label": bench["label"], "framework": framework, "argv": argv})
     return rows

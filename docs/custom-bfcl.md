@@ -4,7 +4,7 @@
 
 ```bash
 scripts/custom/run_bfcl.sh --version v3 --model <served name> --api-base-url https://api.swissai.svc.cscs.ch/v1 \
-  --out-dir logs/bfcl/<name>-v3 --reasoning-effort high
+  --reasoning-effort high
 ```
 
 ## What runs

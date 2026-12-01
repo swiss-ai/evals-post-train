@@ -21,7 +21,7 @@
 #
 # Options:
 #   --out-dir <path>           Results (<workdir>/result), scores (<workdir>/score) and summary.json
-#                               (default: logs/bfcl/<model>-<version>). Rerunning with the same workdir resumes:
+#                               (default: $LOGS_ROOT/bfcl/<model>-<version>). Rerunning with the same workdir resumes:
 #                               bfcl-eval skips the entries it already has.
 #   --num-threads <n>          Parallel requests (default: 32).
 #   --request-timeout <s>      Seconds per request (default: 3600; the OpenAI SDK's own 600 cuts off a few long
@@ -105,7 +105,9 @@ done
 [[ -n "$MODEL" ]] || die "Missing --model. See --help."
 [[ -n "$API_BASE_URL" ]] || die "Missing --api-base-url. See --help."
 [[ "$API_BASE_URL" == */v1 || "$API_BASE_URL" == */v1/ ]] || API_BASE_URL="${API_BASE_URL%/}/v1"
-WORKDIR=${WORKDIR:-"logs/bfcl/$(tr '/' '_' <<<"$MODEL")-$VERSION"}
+# shellcheck source=scripts/common/log_dirs.sh
+source scripts/common/log_dirs.sh
+WORKDIR=${WORKDIR:-"$LOGS_ROOT/bfcl/$(tr '/' '_' <<<"$MODEL")-$VERSION"}
 
 # shellcheck source=scripts/common/secrets.sh
 source scripts/common/secrets.sh

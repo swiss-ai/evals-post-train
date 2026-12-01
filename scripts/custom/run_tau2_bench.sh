@@ -78,8 +78,8 @@
 #   --save-to <name>           tau2's run name, the results subdirectory (default: <domain>-<date and time>, a new
 #                               run each time). Giving the name of an earlier run resumes it (--auto-resume):
 #                               only with the same domain, model and options, else tau2 refuses.
-#   --out-dir <path>           Where the run's data view and results go (default: a temp dir under /tmp, which
-#                               a job's container loses: give a path on storage you keep).
+#   --out-dir <path>           Where the run's data view and results go (default:
+#                               $LOGS_ROOT/tau2/<job id, or the date and time>).
 #   --cache-dir <path>         Outside the image: where checkouts live (default:
 #                               ${EVAL_ENV_CACHE_ROOT:-$SCRATCH/eval-envs}/tau2-upstream,
 #                               ~/.cache/evals-post-train/eval-envs/tau2-upstream without $SCRATCH).
@@ -321,7 +321,9 @@ fi
 
 # tau2 reads its data from TAU2_DATA_DIR and writes its results next to it: a writable view of the checkout's
 # data in the workdir (the image is read-only), the same way for both sources.
-WORKDIR=${WORKDIR:-"$(mktemp -d /tmp/tau2-custom.XXXXXX)"}
+# shellcheck source=scripts/common/log_dirs.sh
+source scripts/common/log_dirs.sh
+WORKDIR=${WORKDIR:-"$LOGS_ROOT/tau2/${SLURM_JOB_ID:-$(date +%Y%m%d-%H%M%S)}"}
 VIEW="$WORKDIR/tau2-data"
 mkdir -p "$VIEW"
 VIEW=$(cd "$VIEW" && pwd)  # absolute: tau2 runs from the checkout, so a relative --out-dir would point elsewhere
