@@ -75,8 +75,9 @@
 #   --temperature V, --top-p V, --top-k V, --min-p V, --repetition-penalty V
 #                              Sampling of the model under test (defaults: configs/sampling_defaults.json,
 #                              0.6 / 0.95; 'none' leaves one out). Passed as Inspect's own --temperature,
-#                              --top-p and --top-k; min-p and repetition-penalty go in --extra-body, which
-#                              an OpenAI-compatible server reads. A literal `-- --temperature ...` still wins.
+#                              --top-p and --top-k. Top-k also goes in --extra-body with min-p and
+#                              repetition-penalty, which an OpenAI-compatible server reads: Inspect's
+#                              openai-api provider does not send top_k. A literal `-- --temperature ...` still wins.
 #   --sampling-profile <name>  A profile of the sampling config (e.g. greedy); --sampling-config <file>
 #                              reads another file instead of configs/sampling_defaults.json.
 #   --enable-thinking, --no-enable-thinking
@@ -318,7 +319,8 @@ fi
 
 # Sampling of the model under test (scripts/common/sampling.py; defaults in configs/sampling_defaults.json).
 # It goes before EXTRA_ARGS, so a literal `-- --temperature ...` still wins (Inspect keeps the last
-# occurrence). Inspect has no --min-p or --repetition-penalty: those travel in --extra-body.
+# occurrence). Inspect has no --min-p or --repetition-penalty: those travel in --extra-body. So does top-k:
+# Inspect's openai-api provider (the --api-base-url path) leaves its --top-k out of the request.
 SAMPLING_ARGS=(--framework inspect --format shell)
 [[ -n "$SAMPLING_CONFIG_FLAG"             ]] && SAMPLING_ARGS+=(--config "$SAMPLING_CONFIG_FLAG")
 [[ -n "$SAMPLING_PROFILE_FLAG"            ]] && SAMPLING_ARGS+=(--profile "$SAMPLING_PROFILE_FLAG")
@@ -347,7 +349,9 @@ THINKING_OUT=$(python3 -m scripts.common.thinking "${THINKING_ARGS[@]}") || exit
 eval "$THINKING_OUT"
 [[ -n "$THINKING_EFFORT" ]] && COMMON_ARGS+=(--reasoning-effort "$THINKING_EFFORT")
 SAMPLING_EXTRA_BODY=""
-[[ -n "$SAMPLING_MIN_P" ]] && SAMPLING_EXTRA_BODY="\"min_p\": $SAMPLING_MIN_P"
+[[ -n "$SAMPLING_TOP_K" ]] && SAMPLING_EXTRA_BODY="\"top_k\": $SAMPLING_TOP_K"
+[[ -n "$SAMPLING_MIN_P" ]] &&
+    SAMPLING_EXTRA_BODY="${SAMPLING_EXTRA_BODY:+$SAMPLING_EXTRA_BODY, }\"min_p\": $SAMPLING_MIN_P"
 [[ -n "$SAMPLING_REPETITION_PENALTY" ]] &&
     SAMPLING_EXTRA_BODY="${SAMPLING_EXTRA_BODY:+$SAMPLING_EXTRA_BODY, }\"repetition_penalty\": $SAMPLING_REPETITION_PENALTY"
 [[ -n "$THINKING_EXTRA_BODY" ]] &&
@@ -355,7 +359,7 @@ SAMPLING_EXTRA_BODY=""
 if [[ -n "$SAMPLING_EXTRA_BODY" ]]; then
     COMMON_ARGS+=(--extra-body "{$SAMPLING_EXTRA_BODY}")
     for arg in ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}; do
-        [[ "$arg" == --extra-body* ]] && echo "WARNING: your --extra-body replaces the min-p/repetition-penalty/thinking settings." >&2
+        [[ "$arg" == --extra-body* ]] && echo "WARNING: your --extra-body replaces the top-k/min-p/repetition-penalty/thinking settings." >&2
     done
 fi
 
