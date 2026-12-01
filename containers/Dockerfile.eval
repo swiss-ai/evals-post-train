@@ -167,6 +167,17 @@ RUN python -m venv /opt/gdpval-venv \
     && /opt/gdpval-venv/bin/pip install --no-cache-dir -r /tmp/requirements/gdpval-runtime.lock \
     && /opt/gdpval-venv/bin/python -c "import stirrup.tools.code_backends.e2b"
 
+# The chisel client of --model-tunnel (run_harbor_eval.sh): the node's end of the reverse tunnel to the
+# sandboxes, fetched by the script that pins its version and checksums (the version must match the chisel
+# the OpenSandbox server mounts in every sandbox, CHISEL_VERSION in scripts/harbor/model_tunnel.py).
+FROM base AS chisel-env
+RUN apt-get update -qq \
+    && apt-get install -y -qq --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/harbor/fetch_chisel.sh /tmp/fetch_chisel.sh
+RUN CHISEL_DIR=/opt/chisel bash /tmp/fetch_chisel.sh \
+    && /opt/chisel/chisel_*_linux_$(dpkg --print-architecture) --version
+
 # The image: the environments above, copied to the paths they were built at.
 FROM base
 COPY --from=lm-eval-env /opt/python /opt/python
@@ -185,6 +196,7 @@ COPY --from=tau2-env /opt/tau2-bench.commit /opt/tau2-bench.commit
 COPY --from=tau2-upstream-env /opt/tau2-upstream /opt/tau2-upstream
 COPY --from=tau2-upstream-env /opt/tau2-upstream.ref /opt/tau2-upstream.ref
 COPY --from=gdpval-env /opt/gdpval-venv /opt/gdpval-venv
+COPY --from=chisel-env /opt/chisel /opt/chisel
 
 ENV PATH=/opt/lm-eval-venv/bin:$PATH \
     LM_EVAL_VENV=/opt/lm-eval-venv \
@@ -201,6 +213,7 @@ ENV PATH=/opt/lm-eval-venv/bin:$PATH \
     TAU2_COMMIT_FILE=/opt/tau2-bench.commit \
     TAU2_UPSTREAM_DIR=/opt/tau2-upstream \
     TAU2_UPSTREAM_REF_FILE=/opt/tau2-upstream.ref \
-    GDPVAL_VENV=/opt/gdpval-venv
+    GDPVAL_VENV=/opt/gdpval-venv \
+    CHISEL_DIR=/opt/chisel
 
 WORKDIR /work

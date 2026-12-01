@@ -16,6 +16,7 @@ on:
     paths:
       - containers/Dockerfile.eval
       - requirements/**
+      - scripts/harbor/fetch_chisel.sh
       - .github/workflows/eval-image.yml
   workflow_dispatch:
 

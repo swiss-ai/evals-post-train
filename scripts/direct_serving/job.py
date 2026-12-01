@@ -70,7 +70,7 @@ IMAGE_REPOSITORY = "swiss-ai/evals-post-train-eval"
 REGISTRY = endpoint("ghcr")["registry"]  # configs/endpoints.json
 # What the image is built from: the paths of .github/workflows/eval-image.yml. A commit
 # that changes none of them runs in the image of the last one that did.
-IMAGE_INPUTS = ("containers/Dockerfile.eval", "requirements", ".github/workflows/eval-image.yml")
+IMAGE_INPUTS = ("containers/Dockerfile.eval", "requirements", "scripts/harbor/fetch_chisel.sh", ".github/workflows/eval-image.yml")
 # sbatch/srun that run in place, so lm-eval's launcher (which submits Slurm jobs) runs inline.
 INLINE_SLURM_DIR = REPO_ROOT / "scripts" / "direct_serving" / "inline_slurm"
 # Ray keeps the address of the cluster it started in `<temp dir>/ray/ray_current_cluster`, and vLLM finds its cluster
