@@ -529,7 +529,11 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(suite["groups"][:3], ["Math", "IF", "Knowledge"])
         by_label = {r["label"]: r["group"] for r in suites.plan(suite, THINK)}
         self.assertEqual(by_label["AIME 24"], "Math")
-        self.assertEqual(by_label["HarmBench"], "")  # a benchmark may have no group
+        self.assertEqual(by_label["HarmBench"], "Safety")
+        for bench in suite["benchmarks"]:
+            bench.pop("group", None)  # a benchmark may have no group
+        self.assertEqual({r["group"] for r in suites.plan(suite, THINK)}, {""})
+        suite = suites.load(SUITE)
         suite["benchmarks"][0]["group"] = "Nonsense"
         with self.assertRaisesRegex(ValueError, "group 'Nonsense'"):
             suites.validate(suite)
