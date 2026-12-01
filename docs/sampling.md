@@ -31,9 +31,10 @@ The on/off switch wins over an effort given with it. `non_thinking` is greedy fo
 default, but a thinking flag gives it the mode's profile. Base models have no thinking tokens and are
 not covered: lm-eval's base-model and pretrain suites keep the task yaml's own setting.
 
-A sampler that is not set stays out of the request, so the server's own default applies (top-k,
-min-p and the repetition penalty are unset by default). The sampling applies to the model under
-test only, not to judges, graders or user simulators.
+A sampler that is not set stays out of the request, so the server's own default applies: vLLM takes
+it from the model's `generation_config.json` (for example top-k 20 for Qwen3.8-27B) and otherwise
+leaves top-k, min-p and the repetition penalty off. The sampling applies to the model under test
+only, not to judges, graders or user simulators.
 
 ## Flags
 
@@ -58,7 +59,7 @@ on a thinking run prints a warning: reasoning models loop and truncate under gre
 | Framework | Default | How the values reach the model |
 |---|---|---|
 | lm-eval | Thinking runs (`--thinking`, `--enable-thinking`, `--chat-format apertus2`): `thinking`. Other runs stay greedy (task yaml), so the base-model and pretrain suites do not change. `--temperature` turns sampling on for them. | `--gen_kwargs`; flags are exported as `THINK_*` (`NOTHINK_*`) and recorded in the run configuration |
-| Inspect | `thinking` | `--temperature`, `--top-p`, `--top-k`; min-p and repetition penalty in `--extra-body` (a literal `-- --temperature ...` still wins) |
+| Inspect | `thinking` | `--temperature`, `--top-p`, `--top-k`; top-k again, min-p and repetition penalty in `--extra-body`, since Inspect's `openai-api` provider does not send top-k (a literal `-- --temperature ...` still wins) |
 | EvalScope | `thinking` (EvalScope's own default is greedy) | `generation_config`: `--generation-config` over the defaults, the flags over both; min-p in `extra_body` |
 | Harbor | `thinking`, terminus-2 only | `--ak temperature=...` and `--ak llm_kwargs=...` (`extra_body`); your own `--agent-kwarg` wins over the defaults, the flags win over both. Other agents get no defaults and refuse the flags |
 | BFCL | none: bfcl-eval's own temperature of 0.001 and no other setting unless you pass one | `temperature` goes to the handler; `top_p` and the thinking settings are request arguments, the rest in `extra_body` (`scripts/custom/run_bfcl.sh`) |
