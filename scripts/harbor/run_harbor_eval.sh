@@ -62,7 +62,7 @@
 #                               its reasoning_effort kwarg; they win over your own --agent-kwarg of the same name.
 #                               so terminus-2 knows a served model's context window.
 #   --name <name>              Run name (default: derived from --model).
-#   --out-dir <path>          Output dir (default: logs/harbor/<name>): jobs/<benchmark>/ (Harbor's
+#   --out-dir <path>          Output dir (default: $LOGS_ROOT/harbor/<name>): jobs/<benchmark>/ (Harbor's
 #                               trials) and summary.json.
 #   --sandbox docker|k8s|opensandbox  See above.
 #   --limit <n>                 A random subset of n tasks per benchmark (seeded, 42); a fraction < 1 is a
@@ -187,7 +187,9 @@ fi
     die "--sandbox must be docker, k8s or opensandbox, got: $SANDBOX"
 
 NAME=${NAME:-$(echo "${MODEL:-gold}" | tr '/: ' '---')}
-WORK_DIR=${WORK_DIR:-"logs/harbor/$NAME"}
+# shellcheck source=scripts/common/log_dirs.sh
+source scripts/common/log_dirs.sh
+WORK_DIR=${WORK_DIR:-"$LOGS_ROOT/harbor/$NAME"}
 
 if [[ "$SANDBOX" == opensandbox && -n "${OPENSANDBOX_API_KEY:-}" ]]; then
     export OPENSANDBOX_API_KEY

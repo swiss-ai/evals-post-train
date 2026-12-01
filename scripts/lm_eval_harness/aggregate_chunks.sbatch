@@ -42,7 +42,7 @@ if [ -f "$TABLE_METRICS" ]; then
     TABLE_METRICS=$(grep -v '^\s*#' "$TABLE_METRICS" | grep -v '^\s*$' | paste -sd' ' -)
 fi
 
-RUN_ROOT=$LOGS_ROOT/$WANDB_ENTITY/$WANDB_PROJECT/$NAME
+RUN_ROOT=$LOGS_ROOT/lm_eval/$WANDB_ENTITY/$WANDB_PROJECT/$NAME
 HARNESS_DIR=$RUN_ROOT/harness
 mapfile -t SPLIT_DIRS < <(sed '/^[[:space:]]*$/d' "$EVAL_DIRS_FILE")
 (( ${#SPLIT_DIRS[@]} > 0 )) || { echo "ERROR: no evaluation directories" >&2; exit 1; }

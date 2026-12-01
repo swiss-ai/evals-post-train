@@ -56,7 +56,7 @@ bash scripts/lm_eval_harness/launch_evaluations.sh <mode> --api-base-url <url> -
 | `--failure-policy <resume\|fail-fast>` | `resume` scans existing results, runs missing tasks, retries, and aggregates (default); `fail-fast` runs the full suite once |
 | `--force-tasks <patterns>` | Comma-separated task substrings to evaluate again even when results exist |
 | `--task-file <path>` / `--table-metrics <path>` | Task and main-metric files for `custom` mode |
-| `--logs-root <path>` | Override the evaluation output root |
+| `--logs-root <path>` | Override `LOGS_ROOT` (the parent of every framework's output) for this run; lm-eval writes to `<path>/lm_eval/` |
 | `--wandb-entity <name>` / `--wandb-project <name>` | Override the W&B destination |
 | `--no-wandb` | Don't upload the results to W&B (exports `WANDB_MODE=disabled`; also skipped without a W&B key) |
 | `--account <name>` | Override the Slurm account used by submitted jobs |
@@ -581,7 +581,7 @@ Each module prints shell assignments and is run as `OUT=$(python3 -m ...) || die
 | `EVAL_PREBUILT_ENV` | (unset) | `1` in the prebuilt image: no environment preparation or installs; the launcher writes the manifest (see [Prebuilt evaluation image](#prebuilt-evaluation-image-no-installs-at-run-time)) |
 | `EVAL_RUN_CONFIG` | required | Launcher-generated normalized provenance used to exclude incompatible results during resume |
 | `EVAL_CHUNKS_FILE` | (unset) | One comma-separated task chunk per line; indexed by `SLURM_ARRAY_TASK_ID` |
-| `LOGS_ROOT` | `<repo>/logs/lm_eval` | Root directory for evaluation logs |
+| `LOGS_ROOT` | `<repo>/logs` | Parent of every framework's output (`$LOGS_ROOT/<framework>/<run>`); lm-eval writes to `$LOGS_ROOT/lm_eval/` |
 | `WANDB_ENTITY` | `apertus` | W&B entity |
 | `WANDB_PROJECT` | `swissai-evals-test` | W&B project. This is `run_lm_eval.sbatch`'s own default when invoked directly; `launch_evaluations.sh` sets its own default of `e-p-t-pool` before the sbatch script ever runs (see [The Launch Script](#the-launch-script)), so export `WANDB_PROJECT` explicitly to keep test/smoke runs out of the production project. |
 | `ENABLE_THINKING` | *(unset)* | Chat-template argument: whether the model reasons. Emitted **only when set explicitly**; unset leaves the template's default. |

@@ -49,6 +49,12 @@ def with_inspect_row(suite):
 
 
 class SuiteTests(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("LOGS_ROOT", None)  # the default paths are the repo's, whatever the caller exported
+
     def test_every_shipped_suite_is_valid(self):
         names = suites.suite_names()
         self.assertIn("apertus2/chonk/posttrain/sft", names)
@@ -427,6 +433,16 @@ class SuiteTests(unittest.TestCase):
             seen.add(expected)
         self.assertIn(f"logs/bfcl/{suite['name']}/chonk/bfcl_v4", seen)
 
+    def test_logs_root_moves_the_default_output_of_every_launch(self):
+        suite = suites.load(SUITE)
+        suite.pop("results_dir", None)
+        os.environ["LOGS_ROOT"] = "/scratch/logs"
+        for row in suites.commands(suite, {"chonk-lc-16k-v0.2-sft": "chonk"}, helper_url=JUDGE_BASE):
+            argv = row["argv"]
+            for flag in ("--out-dir", "--logs-root"):
+                if flag in argv:
+                    self.assertTrue(argv[argv.index(flag) + 1].startswith("/scratch/logs/"), argv)
+
     def test_every_runner_takes_the_flags_the_suite_passes_it(self):
         # suites.RUNNERS is the one place the runners differ; the scripts must agree with it.
         repo = Path(__file__).resolve().parents[1]
@@ -446,7 +462,7 @@ class SuiteTests(unittest.TestCase):
         for row in suites.commands(suite, {"chonk-lc-16k-v0.2-sft": "chonk"}, helper_url=JUDGE_BASE):
             argv = row["argv"]
             if row["framework"] == "lm_eval":
-                self.assertEqual(argv[argv.index("--logs-root") + 1], f"{root}/lm_eval")
+                self.assertEqual(argv[argv.index("--logs-root") + 1], root)
                 continue
             self.assertIn(f"--output={root}/slurm/%x_%j.out", argv)
             self.assertIn(f"--error={root}/slurm/%x_%j.err", argv)

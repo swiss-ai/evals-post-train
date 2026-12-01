@@ -42,7 +42,7 @@
 #
 # Options:
 #   --name <name>              Run name for the work dir (default: derived from --model).
-#   --out-dir <path>          Output dir (default: logs/evalscope/<name>). Holds EvalScope's own
+#   --out-dir <path>          Output dir (default: $LOGS_ROOT/evalscope/<name>). Holds EvalScope's own
 #                               outputs (predictions/, reviews/, reports/, logs/) plus summary.json.
 #   --sandbox docker|k8s|opensandbox  See above.
 #   --sandbox-config <json>    Merged into every sandbox's config, e.g.
@@ -207,7 +207,9 @@ if [[ "$SANDBOX" == opensandbox ]]; then
 fi
 
 NAME=${NAME:-$(echo "${MODEL:-gold}" | tr '/: ' '---')}
-WORK_DIR=${WORK_DIR:-"logs/evalscope/$NAME"}
+# shellcheck source=scripts/common/log_dirs.sh
+source scripts/common/log_dirs.sh
+WORK_DIR=${WORK_DIR:-"$LOGS_ROOT/evalscope/$NAME"}
 
 if [[ "$GOLD" != "1" ]]; then
     # Same /v1 normalization as run_inspect_eval.sh.
