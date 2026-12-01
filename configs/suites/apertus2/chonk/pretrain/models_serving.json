@@ -1,6 +1,6 @@
 {
   "chonk_long_context_base": {
-    "description": "Chonk long-context pretraining checkpoint long-context-iter-0003576 (base model, no post-training). Plain loglikelihood benchmarks (completions endpoint, --no-chat-template): no chat format, no thinking, no tool-call or reasoning parser, no pinned instruct tokenizer (the checkpoint's own is passed with --tokenizer; it adds <s> itself, but lm-eval sends token ids without special tokens, so --bos makes the client write the one <s>, never two). Serving options as chonk-lc-16k-v0.2-sft.",
+    "description": "Chonk long-context pretraining checkpoint long-context-iter-0003576 (base model, no post-training). Plain loglikelihood benchmarks (completions endpoint, --no-chat-template): no chat format, no thinking, no tool-call or reasoning parser, no pinned instruct tokenizer (the checkpoint's own is passed with --tokenizer; it adds <s> itself and the server tokenizes the text lm-eval sends, so no --bos: the client writing one too gives two, as the BOS probe showed on 2026-12-01). Serving options as chonk-lc-16k-v0.2-sft.",
     "sampling": "greedy",
     "launch": {
       "model_path": "/capstor/store/cscs/swissai/infra01/apertus_checkpoints/v2/hf/chonk/pretraining/long_context/long-context-iter-0003576",
@@ -11,7 +11,7 @@
       "env": {"VLLM_ALLOW_LONG_MAX_MODEL_LEN": "1"},
       "framework_args": ["--trust-remote-code", "--dtype", "bfloat16", "--max-model-len", "262144", "--tensor-parallel-size", "1", "--data-parallel-size", "8", "--data-parallel-size-local", "4", "--data-parallel-backend", "ray", "--enable-expert-parallel", "--all2all-backend", "allgather_reducescatter", "--moe-backend", "triton", "--numa-bind", "--load-format", "runai_streamer", "--gpu-memory-utilization", "0.95", "--max-num-seqs", "32", "--max-num-batched-tokens", "4096", "--api-server-count", "4"]
     },
-    "flags": {"lm_eval": ["--no-chat-template", "--bos", "--tokenizer", "/capstor/store/cscs/swissai/infra01/apertus_checkpoints/v2/hf/chonk/pretraining/long_context/long-context-iter-0003576"], "inspect": [], "bfcl": [], "tau2": [], "harbor": []}
+    "flags": {"lm_eval": ["--no-chat-template", "--tokenizer", "/capstor/store/cscs/swissai/infra01/apertus_checkpoints/v2/hf/chonk/pretraining/long_context/long-context-iter-0003576"], "inspect": [], "bfcl": [], "tau2": [], "harbor": []}
   },
   "chonk-lc-16k-v0.1-ep1": {
     "description": "Chonk v0.1 SFT (chonk-lc-16k-v0.1-ep1, iter_0019374) on the base benchmarks: same serving as the post-train setup (8 sequences and 512 batched tokens per replica), but no chat format, no thinking and greedy sampling, as for chonk_long_context_base.",

@@ -321,11 +321,10 @@ class SuiteTests(unittest.TestCase):
                 for forbidden in ("--chat-template", "--chat-format", "--thinking", "--reasoning-effort"):
                     self.assertNotIn(forbidden, flags, setup)
                 self.assertIn("--tokenizer", flags, setup)
-        # exactly one <s>: the Apertus_2_instruct tokenizer never adds it (BOS=auto prepends it), the base checkpoint's
-        # tokenizer does but lm-eval sends token ids encoded without special tokens, so auto would send none: --bos
-        for setup, spec in suite["setups"].items():
-            flags = suites.flags_for(suite, setup, "hellaswag")
-            self.assertEqual("--bos" in flags, "tokenizer" not in spec, setup)
+        # exactly one <s>, left to BOS=auto and the BOS probe: lm-eval sends text and the server tokenizes it, so a
+        # tokenizer that adds <s> itself (the base checkpoint's) must not get --bos (the probe saw two <s>)
+        for setup in suite["setups"]:
+            self.assertNotIn("--bos", suites.flags_for(suite, setup, "hellaswag"), setup)
 
     def test_malformed_tokenizer_pins_are_refused(self):
         base = suites.load(SUITE)
