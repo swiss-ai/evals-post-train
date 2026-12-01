@@ -129,13 +129,13 @@ def _sent(sample) -> list[int]:
 
 class ContextTests(unittest.TestCase):
     def test_the_model_sees_the_question_and_the_newest_rounds(self):
-        # Context 1000, so 250 stay free for the reply. Rounds of 300 tokens: before the 4th call the next prompt is
-        # at most 700 + 50 + 300 > 750, so the 1st round leaves the model's view, and the transcript keeps it
+        # Context 1000: before the 4th call the next prompt is at most 700 + 50 + 300 > 750, so the oldest rounds of
+        # 300 tokens leave the model's view until it is at most 500: both the 1st and the 2nd. The transcript keeps them
         reply = ModelOutput.from_content("mockllm", "Exact Answer: X")
         reply.usage = ModelUsage(input_tokens=760, output_tokens=10)
         with mock.patch.object(bcp, "_served_context", mock.AsyncMock(return_value=1000)):
             sample = _sample([_call(100), _call(400), _call(700), reply])
-        self.assertEqual(_sent(sample), [1, 3, 5, 5])
+        self.assertEqual(_sent(sample), [1, 3, 5, 3])
         self.assertEqual(sample.scores["judge"].metadata["search_calls"], 3)
 
     def test_a_refused_call_goes_again_without_the_oldest_round(self):

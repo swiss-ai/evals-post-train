@@ -246,9 +246,10 @@ async def _served_context(model) -> int | None:
 @solver
 def search_agent(retriever_url: str, retriever_model: str) -> Solver:
     """Up to MAX_CALLS model calls, each followed by its searches; the first reply without a tool call ends the episode.
-    The model sees the question and the newest search rounds (a reply and its results) that leave a quarter of the
-    served context for its reply. Next prompt <= last prompt + last reply + largest round, as the server counted
-    them. The transcript keeps every round."""
+    Before a call that would leave less than a quarter of the served context for its reply, the oldest search rounds
+    (a reply and its results) leave the model's view until the conversation takes at most half of it, so that the
+    calls after reuse the server's prompt cache. The question and the newest round stay, and the transcript keeps
+    every round. Next prompt <= last prompt + last reply + largest round, as the server counted them."""
 
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         tools = [search(retriever_url, retriever_model)]
@@ -263,9 +264,10 @@ def search_agent(retriever_url: str, retriever_model: str) -> Solver:
         while calls < MAX_CALLS:
             if context and last and len(rounds) > 1:
                 largest = max(tokens for _, tokens in rounds[:-1])
-                while hidden < len(rounds) - 1 and sum(last) + largest - freed > context - context // 4:
-                    freed += rounds[hidden][1]
-                    hidden += 1
+                if sum(last) + largest - freed > context - context // 4:
+                    while hidden < len(rounds) - 1 and sum(last) + largest - freed > context // 2:
+                        freed += rounds[hidden][1]
+                        hidden += 1
             view = state.messages[:head] + [m for messages, _ in rounds[hidden:] for m in messages]
             try:
                 state.output = await model.generate(view, tools)
