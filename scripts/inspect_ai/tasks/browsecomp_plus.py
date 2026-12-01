@@ -320,5 +320,4 @@ def browsecomp_plus(retriever_url: str, retriever_model: str = "Qwen/Qwen3-Embed
         dataset=_dataset(),
         solver=search_agent(retriever_url, retriever_model),
         scorer=judge(),
-        config=GenerateConfig(max_tokens=10000),  # per model call, as the authors' agents generate
     )

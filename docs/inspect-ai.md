@@ -183,7 +183,13 @@ python -m scripts.results.update_wandb_inspect --entity <entity> --project <proj
 `scripts/inspect_ai/tasks/browsecomp_plus.py` runs [BrowseComp-Plus](https://github.com/texttron/BrowseComp-Plus) as its authors run their main table: the 830 BrowseComp questions over a fixed corpus of 100,195 documents, with one `search` tool that returns the top 5 documents for a query, each cut to its first 512 tokens. The episode ends at the first reply without a tool call, after 100 model calls, or when the conversation fills the model's context. The authors' agents differ from each other at the edges of an episode. This task applies one rule to all models:
 
 - An episode that fills the context is wrong, so serve each model with its full context window (`--max-model-len`). The authors' OpenAI agents (o3, GPT-5, gpt-oss) let the server cut the conversation and go on: OpenAI's API drops turns from the middle, vLLM drops tokens from the start, the question first.
-- A reply without text is wrong, also when its reasoning reached `max_tokens` (10,000 for each model call). The authors' gpt-oss agent draws such a reply again.
+- A reply without text is wrong. The authors' gpt-oss agent draws such a reply again.
+- A model call has no token limit of its own: a reply can use what is left of the context. The authors' agents stop each call at 10,000 tokens, which cuts the reasoning of models that think long before they search (a cut reply has no tool call and ends the episode).
+
+Pass two model arguments after `--`, so that every server gets the same requests:
+
+- `-M strict_tools=false`. Inspect marks each tool `strict` on an OpenAI-compatible server. vLLM then forces the tool calls of some models through a grammar (for example with the `qwen3_coder` and `openai` tool parsers), and the Apertus 2 server refuses strict tools.
+- `-M client_timeout=86400`. Inspect's HTTP client gives up on a call after 600 seconds and draws the reply again; a long reply takes longer than that.
 
 The task needs two more servers:
 
@@ -195,7 +201,8 @@ vllm serve Qwen/Qwen3-Embedding-8B --revision 1d8ad4ca9b3dd8059ad90a75d4983776a2
 vllm serve Qwen/Qwen3-32B --served-model-name qwen3-32b --port 8002
 JUDGE_BASE_URL=http://<node>:8002/v1 JUDGE_API_KEY=local scripts/inspect_ai/run_inspect_eval.sh \
   --task scripts/inspect_ai/tasks/browsecomp_plus.py --model <model> --api-base-url <url> \
-  --task-arg retriever_url=http://<node>:8001/v1 --model-role grader=openai-api/judge/qwen3-32b
+  --task-arg retriever_url=http://<node>:8001/v1 --model-role grader=openai-api/judge/qwen3-32b \
+  -- -M strict_tools=false -M client_timeout=86400
 ```
 
 On Beverin (MI300A, `containers/env_vllm_rocm_0.30.0.toml`), start the retriever with `TORCH_BLAS_PREFER_HIPBLASLT=0`. Its float16 matrix products then use rocBLAS: with hipBLASLt, PyTorch's default on ROCm, one embedding request takes more than a minute.
