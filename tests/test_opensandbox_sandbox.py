@@ -30,9 +30,9 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(opensandbox_sandbox.joined_lines(_lines("a", "\n", "b")), "a\n\nb\n")
         self.assertEqual(opensandbox_sandbox.joined_lines([]), "")
 
-    def test_domain_defaults_to_the_proxy(self):
+    def test_domain_defaults_to_breithorns_kata_endpoint(self):
         with mock.patch.dict(os.environ, {}, clear=True):
-            self.assertEqual(opensandbox_sandbox.domain(), "osb-gw-ka.swissai.svc.cscs.ch")
+            self.assertEqual(opensandbox_sandbox.domain(), "opensandbox-kata.breithorn.svc.cscs.ch")
         with mock.patch.dict(os.environ, {"OPENSANDBOX_DOMAIN": "other"}, clear=True):
             self.assertEqual(opensandbox_sandbox.domain(), "other")
 

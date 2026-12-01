@@ -105,7 +105,7 @@
 #                    (pods are labelled sandbox-run=<label>), pull secret, ready timeout. See
 #                    scripts/common/k8s_sandbox.py.
 #   OPENSANDBOX_API_KEY  --sandbox opensandbox: key for the OpenSandbox server.
-#   OPENSANDBOX_DOMAIN   --sandbox opensandbox: the server (default: the OpenSandbox proxy of configs/endpoints.json).
+#   OPENSANDBOX_DOMAIN   --sandbox opensandbox: the server (default: Breithorn's Kata endpoint).
 #
 # The run exits non-zero when any trial ended without a verifier reward (an infrastructure
 # failure, listed under evaluation_errors in summary.json): its benchmark's score is incomplete.
