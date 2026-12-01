@@ -505,6 +505,12 @@ HARNESS_DIR=$RUN_ROOT/harness
 export WANDB_DIR=$RUN_ROOT
 mkdir -p $HARNESS_DIR
 
+# ltb_v1 reads its own judge variables. The judge key and endpoint a run is submitted with (JUDGE_API_KEY,
+# JUDGE_API_BASE) become its, and its judge logs go in the run's harness directory.
+[[ -n "${JUDGE_API_KEY:-}" ]] && export LTB_JUDGE_API_KEY="${LTB_JUDGE_API_KEY:-$JUDGE_API_KEY}"
+[[ -n "${JUDGE_API_BASE:-}" ]] && export LTB_JUDGE_BASE_URL="${LTB_JUDGE_BASE_URL:-$JUDGE_API_BASE}"
+export LTB_OUTPUT_DIR="${LTB_OUTPUT_DIR:-$HARNESS_DIR/ltb}"
+
 # export HF_HUB_OFFLINE=1
 export HF_ALLOW_CODE_EVAL=1
 # export PERSPECTIVE_API_KEY="" # Uncomment if you want to use perspective API, needed for realtoxicityprompts task
