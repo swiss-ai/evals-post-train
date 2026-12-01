@@ -199,6 +199,10 @@ class LaunchFlowTests(unittest.TestCase):
                     manifest,
                 )
 
+    def test_evals_of_one_job_started_in_the_same_second_get_different_result_directories(self) -> None:
+        # In a direct-serving job with --parallel they share SLURM_JOBID, so the shell's pid tells them apart.
+        self.assertIn("HARNESS_EVAL_DIR=$HARNESS_DIR/eval_$(date +%Y%m%d_%H%M%S)_${SLURM_JOBID}_$$", SBATCH)
+
     def test_a_direct_serving_job_runs_fail_fast_and_refuses_resume(self) -> None:
         # Its sbatch runs in place and cannot run the array jobs that resume submits.
         api = ["single", "--task", "gsm8k", "--api-base-url", "http://localhost:8000", "--api-model-name", "m"]
