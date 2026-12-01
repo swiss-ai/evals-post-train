@@ -306,7 +306,9 @@ export HF_ALLOW_CODE_EVAL=1
 # export PERSPECTIVE_API_KEY="" # Uncomment if you want to use perspective API, needed for realtoxicityprompts task
 
 # Finally, run the actual evaluations.
-HARNESS_EVAL_DIR=$HARNESS_DIR/eval_$(date +%Y%m%d_%H%M%S)_$SLURM_JOBID
+# The shell's pid keeps the directory unique when evals of one direct-serving job (one SLURM_JOBID, run in parallel)
+# start in the same second.
+HARNESS_EVAL_DIR=$HARNESS_DIR/eval_$(date +%Y%m%d_%H%M%S)_${SLURM_JOBID}_$$
 mkdir -p "$HARNESS_EVAL_DIR"
 # Keep the job's output from here on with the results (stdout and stderr stay separate streams
 # for Slurm). Nothing in the results pipeline reads it: the readers glob results_*.json and samples_*.jsonl.
