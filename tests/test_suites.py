@@ -40,7 +40,7 @@ def without_results_dir(suite):
 
 
 def with_inspect_row(suite):
-    """A copy of `suite` with one inspect row first: the shipped chonk_sft has none (GPQA Diamond runs in lm-eval now),
+    """A copy of `suite` with one inspect row first: the shipped apertus2/chonk/posttrain/sft has none (GPQA Diamond runs in lm-eval now),
     so the inspect paths of suites/flags.py are exercised with this probe."""
     suite = copy.deepcopy(suite)
     suite["benchmarks"].insert(0, {"label": "Inspect probe", "task": "gpqa_diamond", "framework": "inspect",
