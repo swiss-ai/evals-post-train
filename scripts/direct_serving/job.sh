@@ -5,7 +5,7 @@
 # from (Python >= 3.11, which uv finds or fetches; see scripts/common/locked_venv.sh).
 # Every argument goes to job.py. Run it on a Clariden login node:
 #
-#   scripts/direct_serving/job.sh --suite apertus2/chonk/sft --setup <setup> --eval '<command>' --submit
+#   scripts/direct_serving/job.sh --suite apertus2/chonk/posttrain/sft --setup <setup> --eval '<command>' --submit
 #
 # DIRECT_SERVING_VENV  a venv to use instead (e.g. one with another model-launch); nothing is installed.
 

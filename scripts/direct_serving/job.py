@@ -395,7 +395,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Serve a model and run evals against it in one Slurm job.",
     )
-    parser.add_argument("--suite", help="A suite (e.g. apertus2/chonk/sft): with --setup, how its model is served.")
+    parser.add_argument("--suite", help="A suite (e.g. apertus2/chonk/posttrain/sft): with --setup, how its model is served.")
     parser.add_argument("--setup", help="The suite's setup to serve. What the command line names wins over it.")
     parser.add_argument("--model", help="Checkpoint directory or model path the server loads.")
     parser.add_argument("--served-model-name", help="Name the server answers to (default: the setup's name, else the model's basename).")
