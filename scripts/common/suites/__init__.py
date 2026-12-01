@@ -38,6 +38,8 @@ inspect has no such flag, the server's --max-model-len is the window. The code o
     python -m scripts.common.suites flags apertus2/chonk/posttrain/sft --setup apertus-1.5-70b-thinking --task ifbench
     python -m scripts.common.suites run apertus2/chonk/posttrain/sft --api-base-url <url> --helper-url <url> \\
         --model chonk-lc-16k-v0.2-sft=<served name> --model qwen3-32b-thinking=<served name> [--submit]
+    python -m scripts.common.suites serve apertus2/chonk/posttrain/sft --setup chonk-lc-16k-v0.2-sft --parallel 4 [--submit]
+    # one direct-serving job: serve the setup's model, run the rows against it, up to 4 at once
 """
 
 # Split by concern: schema.py reads and validates the file, flags.py says what a setup means for one

@@ -46,6 +46,18 @@ Every (model, benchmark) pair is its own launch and Slurm job: 16 benchmarks and
 
 Whoever launches decides where and how a model runs beyond its `launch` block (partition, account). To add a comparison, copy `apertus2/chonk/posttrain/sft.json` (its `setups` names `models_serving.json`, the models of every suite in `chonk/posttrain/`: keep that to share them, or write the setups inline); to add a kind of model, add a setup there, once for all the suites that use it. The `tasks_*.txt` lists the launcher modes read are separate and unchanged.
 
+### One serving job per model: `serve`
+
+`run` submits a Slurm job per row against an endpoint that already exists. `serve` instead makes **one** [direct-serving job](direct-serving.md) for a setup: the setup's `launch` block says how its model is served, and the suite's rows (or the ones `--framework` and `--task` keep, both repeatable) are its `--eval` commands, run against the job's own server. The model loads once, and `--parallel N` runs up to N rows at once against it (default 1: one after another).
+
+```bash
+python -m scripts.common.suites serve apertus2/chonk/posttrain/sft --setup chonk-lc-131k-v0.3-iter_0017903 \
+    --served-name chonk-v03 --parallel 4 --framework lm_eval --framework inspect --limit 2 --no-wandb \
+    --partition normal --time 12:00:00 --job-name mzueri-sft-lmeval-chonkv0.3-smoke [--submit]
+```
+
+Without `--submit` it prints the `job.sh` command. The rows' output directories are the ones `run` gives them (one per row, so rows in parallel do not share one). A tau2 row needs `--helper-url` as under `run`; the agentic and judged rows may be better in a job of their own with `--parallel 1` (`--framework tau2`, `--framework bfcl`), as they are slow and tau2's helper and the Swiss AI judge API are shared and rate-limited. `--time` overrides the launch block's (24 hours, longer than the normal partition allows).
+
 ## Every succeeded run is uploaded to W&B
 
 The scores of each run that succeeded go to the suite's W&B project (`apertus/<wandb_project>`: the suite file's `wandb_project` key, `apertus2-chonk-posttrain-sft` for `apertus2/chonk/posttrain/sft`; the suite `name` when the key is absent): every metric of the run, plus a stratified handful of samples (a few correct and a few incorrect per task). The launchers do it themselves at the end of a run when a `WANDB_API_KEY` is set (every framework but tau2, whose launcher has no upload) (environment or `scripts/secrets.env`), and a launch that asks for the upload without a key fails in its [preflight](direct-serving.md#preflight). The full per-sample outputs and traces are not uploaded: they stay in the run's folder (lm-eval's `samples_<task>_<time>.jsonl`, BFCL's `result/` and `score/`, tau2's `results.json`, Harbor's trial folders).

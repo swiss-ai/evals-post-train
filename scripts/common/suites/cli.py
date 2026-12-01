@@ -1,4 +1,4 @@
-"""`python -m scripts.common.suites`: list, show, plan, flags and run."""
+"""`python -m scripts.common.suites`: list, show, plan, flags, run and serve."""
 
 import argparse
 import os
@@ -8,6 +8,7 @@ import sys
 
 from scripts.common.suites.flags import flags_for, sampling_for
 from scripts.common.suites.runners import commands
+from scripts.common.suites.serve import check_frameworks, eval_commands, job_argv
 from scripts.common.suites.schema import REPO_ROOT, load, setup, suite_names
 
 
@@ -50,6 +51,21 @@ def main(argv=None):
     run_p.add_argument("--qos")
     run_p.add_argument("--partition")
     run_p.add_argument("--submit", action="store_true", help="run the commands (default: print them)")
+    serve_p = sub.add_parser("serve", help="one direct-serving job: serve a setup's model and run its rows against it")
+    serve_p.add_argument("suite")
+    serve_p.add_argument("--setup", required=True)
+    serve_p.add_argument("--served-name", help="the name the model is served under (default: the setup's name)")
+    serve_p.add_argument("--parallel", type=int, default=1, metavar="N", help="run up to N rows at once (default 1)")
+    serve_p.add_argument("--framework", action="append", default=[], help="only the rows of this framework, repeatable")
+    serve_p.add_argument("--task", action="append", default=[], help="only the rows of this task, repeatable")
+    serve_p.add_argument("--helper-url", help="endpoint of the helper model (tau2's simulated user and judge)")
+    serve_p.add_argument("--limit", type=int)
+    serve_p.add_argument("--no-wandb", action="store_true")
+    serve_p.add_argument("--partition")
+    serve_p.add_argument("--qos")
+    serve_p.add_argument("--time", help="the job's time limit (default: the setup's launch block)")
+    serve_p.add_argument("--job-name")
+    serve_p.add_argument("--submit", action="store_true", help="submit the job (default: print the command)")
     args = parser.parse_args(argv)
     try:
         if args.command == "list":
@@ -96,6 +112,23 @@ def main(argv=None):
                     done = subprocess.run(row["argv"], cwd=REPO_ROOT)
                     if done.returncode:
                         raise ValueError(f"{row['setup']} / {row['label']} failed ({done.returncode}); the later launches were not started")
+        elif args.command == "serve":
+            suite = load(args.suite)
+            setup(suite, args.setup)
+            check_frameworks(args.framework)
+            if args.parallel < 1:
+                raise ValueError("--parallel must be at least 1")
+            served = args.served_name or args.setup
+            evals = eval_commands(suite, args.setup, served, args.framework, args.task, args.limit, args.no_wandb,
+                                  args.helper_url, fetch=args.submit)
+            job = job_argv(args.suite, args.setup, served, evals, args.parallel, args.partition, args.qos, args.time,
+                           args.job_name, args.submit)
+            print(f"1 job serving {args.setup}: {len(evals)} evals, up to {args.parallel} at once", file=sys.stderr)
+            print(shlex.join(job))
+            if args.submit:
+                done = subprocess.run(job, cwd=REPO_ROOT)
+                if done.returncode:
+                    raise ValueError(f"the serving job was not submitted ({done.returncode})")
         else:
             print(shlex.join(flags_for(load(args.suite), args.setup, args.task, fetch=True)))
     except (ValueError, OSError) as exc:
