@@ -335,14 +335,14 @@ fi
 # one evaluation job, fail-fast, is the only policy that runs there.
 if [[ -n "${EVAL_INLINE_SLURM:-}" ]]; then
     EVAL_FAILURE_POLICY=${EVAL_FAILURE_POLICY:-fail-fast}
-    if [[ "$EVAL_FAILURE_POLICY" != "fail-fast" ]]; then
-        echo "Error: --failure-policy $EVAL_FAILURE_POLICY submits Slurm array jobs, which a direct-serving job runs in place; use fail-fast"
-        exit 1
-    fi
 fi
 EVAL_FAILURE_POLICY=${EVAL_FAILURE_POLICY:-resume}
 if [[ "$EVAL_FAILURE_POLICY" != "resume" && "$EVAL_FAILURE_POLICY" != "fail-fast" ]]; then
     echo "Error: --failure-policy must be 'resume' or 'fail-fast'"
+    exit 1
+fi
+if [[ -n "${EVAL_INLINE_SLURM:-}" && "$EVAL_FAILURE_POLICY" != "fail-fast" ]]; then
+    echo "Error: --failure-policy $EVAL_FAILURE_POLICY submits Slurm array jobs, which a direct-serving job runs in place; use fail-fast"
     exit 1
 fi
 
