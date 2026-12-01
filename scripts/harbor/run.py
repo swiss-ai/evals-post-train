@@ -55,8 +55,8 @@ K8S_ENVIRONMENT = "scripts.harbor.k8s_environment:K8sPodEnvironment"
 DOCKER_ENVIRONMENT = "scripts.harbor.docker_environment:PlatformDockerEnvironment"
 OPENSANDBOX_ENVIRONMENT = "scripts.harbor.opensandbox_environment:KataSandboxEnvironment"
 ENVIRONMENTS = {"docker": DOCKER_ENVIRONMENT, "k8s": K8S_ENVIRONMENT, "opensandbox": OPENSANDBOX_ENVIRONMENT}
-# The OpenSandbox proxy (configs/endpoints.json), in front of a Kata server; a gVisor one cannot enforce network policies.
-OPENSANDBOX_DEFAULT_DOMAIN = endpoint("opensandbox_proxy")["domain"]
+# Breithorn's Kata endpoint (configs/endpoints.json); the default (gVisor) one cannot enforce network policies.
+OPENSANDBOX_KATA_DOMAIN = endpoint("opensandbox_kata")["domain"]
 
 # Our benchmark names -> the Harbor dataset. Registry datasets are pinned: legacy-registry
 # ones by version, Harbor Hub packages by content digest (what @latest resolved to when pinned).
@@ -536,7 +536,7 @@ def harbor_env(args: argparse.Namespace) -> Dict[str, str]:
         env[CHISEL_DIR_ENV] = str(Path(args.chisel_dir).resolve())
         env[POD_PORT_ENV] = str(DEFAULT_POD_PORT)
     if args.sandbox == "opensandbox":
-        env.setdefault("OPENSANDBOX_DOMAIN", OPENSANDBOX_DEFAULT_DOMAIN)
+        env.setdefault("OPENSANDBOX_DOMAIN", OPENSANDBOX_KATA_DOMAIN)
         # Unique to this run: the cleanup after it must not touch another run's sandboxes. A
         # label the caller set (one per run of theirs) is kept.
         env.setdefault("OPENSANDBOX_RUN_LABEL", f"harbor-{uuid.uuid4().hex[:12]}")
