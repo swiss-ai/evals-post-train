@@ -8,7 +8,7 @@ import sys
 
 from scripts.common.suites.flags import flags_for, sampling_for
 from scripts.common.suites.runners import commands
-from scripts.common.suites.schema import REPO_ROOT, SUITES_DIR, load, setup
+from scripts.common.suites.schema import REPO_ROOT, load, setup, suite_names
 
 
 def plan(suite, setup_name):
@@ -53,8 +53,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "list":
-            for path in sorted(SUITES_DIR.rglob("*.json")):
-                print(path.relative_to(SUITES_DIR).with_suffix(""))
+            print("\n".join(suite_names()))
         elif args.command == "show":
             suite = load(args.suite)
             print(f"{suite['name']}: {suite['title']}\n{suite['description']}\n")

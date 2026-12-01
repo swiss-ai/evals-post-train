@@ -166,11 +166,38 @@ def validate(suite):
 
 
 def load(name_or_path):
+    """A suite's file. Its "setups" is the object itself or the name of a file next to it that holds it (models shared
+    by several suites); an optional "models" (a list of setup names) keeps only those of them, in that order."""
     path = Path(name_or_path)
     if not path.suffix:
         path = SUITES_DIR / f"{name_or_path}.json"
     with open(path) as f:
-        return validate(json.load(f))
+        suite = json.load(f)
+    if isinstance(suite.get("setups"), str):
+        ref = Path(suite["setups"])
+        if ref.is_absolute() or ".." in ref.parts or ref.suffix != ".json":
+            raise ValueError("setups: a file name must be a relative .json path inside the suite's directory")
+        with open(path.parent / ref) as f:
+            suite["setups"] = json.load(f)
+    if "models" in suite:
+        models = suite["models"]
+        if not isinstance(models, list) or not models or not all(isinstance(m, str) for m in models) or len(set(models)) != len(models):
+            raise ValueError("models: must be a non-empty list of unique setup names")
+        unknown = [m for m in models if m not in suite["setups"]]
+        if unknown:
+            raise ValueError(f"models: {unknown[0]!r} is not one of the setups ({', '.join(suite['setups'])})")
+        suite["setups"] = {m: suite["setups"][m] for m in models}
+    return validate(suite)
+
+
+def suite_names():
+    """The suites under configs/suites, by name (a file with benchmarks; a file of shared setups is not one)."""
+    names = []
+    for path in sorted(SUITES_DIR.rglob("*.json")):
+        with open(path) as f:
+            if "benchmarks" in json.load(f):
+                names.append(str(path.relative_to(SUITES_DIR).with_suffix("")))
+    return names
 
 
 def benchmark(suite, task):

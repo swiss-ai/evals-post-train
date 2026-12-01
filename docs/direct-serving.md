@@ -53,7 +53,7 @@ Use each framework's own launcher with `--api-base-url "$EVAL_API_BASE_URL"` and
 A [suite](suites.md) setup with a `launch` block says how its model is served: `--suite` and `--setup` fill in the checkpoint, the serving EDF, the nodes, the time and the framework arguments (the launch block's, then the setup's `serving` arguments, then `--framework-args`). The model is served under the setup's name unless `--served-model-name` says otherwise. What the command line names wins.
 
 ```bash
-scripts/direct_serving/job.sh --suite apertus2/chonk_sft --setup chonk-lc-16k-v0.2-sft \
+scripts/direct_serving/job.sh --suite apertus2/chonk/sft --setup chonk-lc-16k-v0.2-sft \
   --eval 'scripts/inspect_ai/run_inspect_eval.sh --task gsm8k --model chonk-lc-16k-v0.2-sft --api-base-url "$EVAL_API_BASE_URL" --limit 5' \
   --submit
 ```

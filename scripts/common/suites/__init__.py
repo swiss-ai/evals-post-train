@@ -7,7 +7,9 @@ configs/suites/<name>.json holds two things:
               optionally sampling (a profile name that overrides the setup's) and task_args
               (inspect only: -T arguments of the task, e.g. {"cot": "true"}) and flags (launcher
               flags of this row under every setup, e.g. a sandbox or judge roles)
-  setups      named kinds of model setup: sampling (a profile name), flags (the
+  models      optional list of setup names: the suite keeps only those of its setups, in that order
+  setups      (the object, or the name of a .json file next to the suite that holds it, so suites share their models)
+              named kinds of model setup: sampling (a profile name), flags (the
               launcher flags of each framework the suite uses: thinking, chat format, ...) and
               optionally serving (the arguments the server itself needs, e.g. a reasoning parser;
               nothing here runs them; scripts/direct_serving/job.py --suite appends them to the launch
@@ -30,11 +32,11 @@ Profiles are the ones of configs/sampling_defaults.json; a suite names one and h
 "task" (the task already repeats n times, nothing is passed). lm_eval's --max-length is a flag of the setup (flags.lm_eval);
 inspect has no such flag, the server's --max-model-len is the window. The code only reads the file and knows no model.
 
-    python -m scripts.common.suites list            # names, e.g. apertus2/chonk_sft
-    python -m scripts.common.suites show apertus2/chonk_sft    # title and setups
-    python -m scripts.common.suites plan apertus2/chonk_sft --setup apertus-1.5-70b-thinking
-    python -m scripts.common.suites flags apertus2/chonk_sft --setup apertus-1.5-70b-thinking --task ifbench
-    python -m scripts.common.suites run apertus2/chonk_sft --api-base-url <url> --helper-url <url> \\
+    python -m scripts.common.suites list            # names, e.g. apertus2/chonk/sft
+    python -m scripts.common.suites show apertus2/chonk/sft    # title and setups
+    python -m scripts.common.suites plan apertus2/chonk/sft --setup apertus-1.5-70b-thinking
+    python -m scripts.common.suites flags apertus2/chonk/sft --setup apertus-1.5-70b-thinking --task ifbench
+    python -m scripts.common.suites run apertus2/chonk/sft --api-base-url <url> --helper-url <url> \\
         --model chonk-lc-16k-v0.2-sft=<served name> --model qwen3-32b-thinking=<served name> [--submit]
 """
 
@@ -45,10 +47,11 @@ from scripts.common.suites.cli import main, plan
 from scripts.common.suites.flags import fetch_tokenizer, flags_for, sampling_for, tokenizer_dir
 from scripts.common.suites.runners import RUNNERS, Runner, commands
 from scripts.common.suites.schema import (
-    FRAMEWORKS, REPO_ROOT, SUITES_DIR, benchmark, install_command, launch_for, load, setup, validate,
+    FRAMEWORKS, REPO_ROOT, SUITES_DIR, benchmark, install_command, launch_for, load, setup, suite_names, validate,
 )
 
 __all__ = [
     "FRAMEWORKS", "REPO_ROOT", "RUNNERS", "Runner", "SUITES_DIR", "benchmark", "commands", "fetch_tokenizer",
-    "flags_for", "install_command", "launch_for", "load", "main", "plan", "sampling_for", "setup", "tokenizer_dir", "validate",
+    "flags_for", "install_command", "launch_for", "load", "main", "plan", "sampling_for", "setup", "suite_names", "tokenizer_dir",
+    "validate",
 ]

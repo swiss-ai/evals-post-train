@@ -12,9 +12,16 @@ from unittest import mock
 from scripts.common import suites
 from scripts.common.suites import REPO_ROOT
 
-SUITE = "apertus2/chonk_sft"
-SWE_TERMINAL_SUITE = "apertus2/chonk_swe_terminal_experts"
+SUITE = "apertus2/chonk/sft"
+SWE_SUITE = "apertus2/chonk/swe_expert"
+TERMINAL_SUITE = "apertus2/chonk/terminal_expert"
+MATH_SUITE = "apertus2/chonk/stem_math_reason_expert"
 THINK = "apertus-1.5-70b-thinking"
+
+
+def harbor_rows():
+    """The Harbor rows of the SWE and Terminal suites by task."""
+    return {b["task"]: b for name in (SWE_SUITE, TERMINAL_SUITE) for b in suites.load(name)["benchmarks"] if b["framework"] == "harbor"}
 
 
 USER_LLM_ARGS = '{"reasoning_effort": "low", "max_tokens": 4096, "temperature": 0.6, "top_p": 0.95}'  # the tau2 user and judge, pinned on the suite's rows
@@ -42,10 +49,47 @@ def with_inspect_row(suite):
 
 class SuiteTests(unittest.TestCase):
     def test_every_shipped_suite_is_valid(self):
-        names = [str(p.relative_to(suites.SUITES_DIR).with_suffix("")) for p in suites.SUITES_DIR.rglob("*.json")]
-        self.assertIn("apertus2/chonk_sft", names)
+        names = suites.suite_names()
+        self.assertIn("apertus2/chonk/sft", names)
+        self.assertNotIn("apertus2/chonk/models_serving", names)
         for name in names:
             suites.load(name)
+
+    def test_the_chonk_suites_share_their_models(self):
+        # one models_serving.json: a model is added or changed once for every suite
+        full = suites.load(SUITE)["setups"]
+        for name in ("chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"):
+            self.assertIn(name, full)
+        # the expert suites pick Chonk v0.2 and v0.3 from it, as the same setups
+        for name in (SWE_SUITE, TERMINAL_SUITE, MATH_SUITE):
+            picked = suites.load(name)["setups"]
+            expected = ["chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903"]
+            if name != MATH_SUITE:
+                expected.append("r1-2026-11-18")  # the RL expert checkpoint, for the SWE and Terminal suites
+            self.assertEqual(list(picked), expected, name)
+            for model, setup in picked.items():
+                self.assertEqual(setup, full[model])
+
+    def test_models_picks_setups_and_refuses_unknown_or_repeated_ones(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = json.loads(Path(suites.SUITES_DIR / "apertus2/chonk/sft.json").read_text())
+            (Path(tmp) / "models.json").write_text(json.dumps(suites.load(SUITE)["setups"]))
+            for models, message in ((["nope"], "not one of the setups"), ([], "non-empty list"),
+                                    ([THINK, THINK], "unique"), ("x", "non-empty list")):
+                path = Path(tmp) / "suite.json"
+                path.write_text(json.dumps({**base, "setups": "models.json", "models": models}))
+                with self.assertRaisesRegex(ValueError, message):
+                    suites.load(str(path))
+            path.write_text(json.dumps({**base, "setups": "models.json", "models": ["qwen3-32b-thinking", THINK]}))
+            self.assertEqual(list(suites.load(str(path))["setups"]), ["qwen3-32b-thinking", THINK])
+
+    def test_setups_file_must_stay_inside_the_suites_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for ref in ("../models.json", "/etc/models.json", "models.txt"):
+                path = Path(tmp) / "suite.json"
+                path.write_text(json.dumps({"setups": ref}))
+                with self.assertRaisesRegex(ValueError, "relative .json path"):
+                    suites.load(str(path))
 
     def test_repeats_flag_only_where_the_task_has_no_repeats_of_its_own(self):
         suite = suites.load(SUITE)
@@ -58,7 +102,7 @@ class SuiteTests(unittest.TestCase):
     def test_swe_bench_agent_network_is_pinned_to_the_allowlist(self):
         # The default of the runner, written down: the agent reaches package indexes only, not the
         # code hosts that have the fix. The flag exists for SWE-bench Verified and Pro only.
-        rows = {b["task"]: b for b in suites.load(SWE_TERMINAL_SUITE)["benchmarks"] if b["framework"] == "harbor"}
+        rows = harbor_rows()
         flags = rows["swe_bench"]["flags"]
         self.assertEqual(flags[flags.index("--agent-network") + 1], "allowlist")
         for task, row in rows.items():
@@ -68,7 +112,7 @@ class SuiteTests(unittest.TestCase):
     def test_openhands_rows_differ_from_their_terminus_rows_only_in_the_agent(self):
         # Comparable by construction: the same sandbox, concurrency, attempts, repeats, metric and network policy;
         # the agent, its pinned version, the tunnel to the model and the install's dependency date are what differ.
-        rows = {b["task"]: b for b in suites.load(SWE_TERMINAL_SUITE)["benchmarks"] if b["framework"] == "harbor"}
+        rows = harbor_rows()
         agent_only = {"--agent", "--model-tunnel", "--agent-kwarg", "--agent-env"}
 
         def common(flags):
@@ -92,12 +136,12 @@ class SuiteTests(unittest.TestCase):
             self.assertRegex(flags[flags.index("--agent-kwarg") + 1], r"^version=\d+\.\d+\.\d+$")
         # the setup's own window and effort reach both agents through the same flags
         for task in ("swe_bench", "swe_bench_openhands", "swe_bench_opencode"):
-            composed = suites.flags_for(suites.load(SWE_TERMINAL_SUITE), "chonk-lc-16k-v0.2-sft", task)
+            composed = suites.flags_for(suites.load(SWE_SUITE), "chonk-lc-16k-v0.2-sft", task)
             self.assertIn("--reasoning-effort", composed, task)
             self.assertIn('model_info={"max_input_tokens": 32768}', composed, task)
 
     def test_opencode_rows_differ_from_their_terminus_rows_only_in_the_agent_and_run_without_compaction(self):
-        rows = {b["task"]: b for b in suites.load(SWE_TERMINAL_SUITE)["benchmarks"] if b["framework"] == "harbor"}
+        rows = harbor_rows()
         for plain in ("terminal_bench_2", "swe_bench"):
             row, oc = rows[plain], rows[f"{plain}_opencode"]
             self.assertEqual((oc["repeats"], oc["metric"]), (row["repeats"], row["metric"]), plain)
@@ -114,12 +158,12 @@ class SuiteTests(unittest.TestCase):
         # Qwen3 (native 32k) and Chonk (trained to 16k) get 32768, GLM-4.5-Air its native 128K,
         # the long-context models 262144.
         window = {"qwen3-32b-thinking": 32768, "chonk-lc-16k-v0.2-sft": 32768, "chonk-lc-16k-v0.1-ep1": 32768, "r1-2026-11-18": 32768,
-                  "glm-4.5-air-thinking": 131072}
-        suite = suites.load(SWE_TERMINAL_SUITE)
-        for name, setup in suite["setups"].items():
-            windows = [json.loads(f.split("=", 1)[1])["max_input_tokens"]
-                       for f in setup["flags"].get("harbor", []) if "max_input_tokens" in f]
-            self.assertEqual(windows, [window.get(name, 262144)], name)
+                  "chonk-lc-131k-v0.3-iter_0017903": 131072, "glm-4.5-air-thinking": 131072}
+        for suite in (suites.load(SWE_SUITE), suites.load(TERMINAL_SUITE)):
+            for name, setup in suite["setups"].items():
+                windows = [json.loads(f.split("=", 1)[1])["max_input_tokens"]
+                           for f in setup["flags"].get("harbor", []) if "max_input_tokens" in f]
+                self.assertEqual(windows, [window.get(name, 262144)], name)
 
     def test_apertus_15_70b_runs_with_high_client_concurrency_on_every_lm_eval_row(self):
         # Its two replicas sit idle at the launcher's default of 8; 256 overflowed their KV cache on GPQA.
@@ -136,7 +180,7 @@ class SuiteTests(unittest.TestCase):
         self.assertNotIn("--api-request-timeout", suites.flags_for(suite, "apertus-1.5-8b-thinking", "gpqa_diamond_think"))
 
     def test_setup_sets_window_and_format(self):
-        suite = suites.load("apertus2/chonk_sft")
+        suite = suites.load("apertus2/chonk/sft")
         flags = suites.flags_for(suite, "chonk-lc-16k-v0.2-sft", "ifbench_think")
         self.assertEqual(flags[:2], ["--chat-format", "apertus2"])
         self.assertIn("apertus2", suite["setups"]["chonk-lc-16k-v0.2-sft"]["serving"])
@@ -232,7 +276,7 @@ class SuiteTests(unittest.TestCase):
                 suites.validate(suite)
 
     def test_inspect_rows_get_their_own_flags_task_args_and_epochs(self):
-        suite = with_inspect_row(suites.load("apertus2/chonk_sft"))
+        suite = with_inspect_row(suites.load("apertus2/chonk/sft"))
         # The probe repeats via the task; the epochs path is exercised with it set to the flag here.
         next(b for b in suite["benchmarks"] if b["task"] == "gpqa_diamond")["repeats"]["via"] = "flag"
         self.assertEqual(suites.flags_for(suite, "qwen3-32b-thinking", "gpqa_diamond"),
@@ -247,7 +291,7 @@ class SuiteTests(unittest.TestCase):
         self.assertNotIn("--epochs", lm_eval)
 
     def test_inspect_flags_may_not_hold_what_the_suite_produces(self):
-        suite = suites.load("apertus2/chonk_sft")
+        suite = suites.load("apertus2/chonk/sft")
         suite["setups"]["qwen3-32b-thinking"]["flags"]["inspect"].append("--epochs")
         with self.assertRaisesRegex(ValueError, "--epochs"):
             suites.validate(suite)
@@ -424,7 +468,7 @@ class SuiteTests(unittest.TestCase):
     def test_a_setups_reasoning_effort_reaches_all_its_lm_eval_and_inspect_rows(self):
         suite = with_inspect_row(suites.load(SUITE))
         chonk = "chonk-lc-16k-v0.2-sft"
-        chonks = (chonk, "chonk-lc-16k-v0.1-ep1", "chonk-lc-131k-v0.3-iter_0017903")
+        chonks = (chonk, "chonk-lc-16k-v0.1-ep1", "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18")
         for name in chonks:
             self.assertEqual(suite["setups"][name]["reasoning_effort"], "high")
             for bench in suite["benchmarks"]:

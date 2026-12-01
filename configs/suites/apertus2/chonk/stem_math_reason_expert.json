@@ -1,0 +1,19 @@
+{
+  "name": "apertus2-chonk-stem-math-reason-expert",
+  "title": "Compare Chonk to other post-trained thinking models on STEM math reasoning",
+  "results_dir": "/capstor/store/cscs/swissai/infra01/evals/evals-post-train_results/suites/apertus2/chonk/stem_math_reason_expert",
+  "description": "The Math benchmarks (GSM8K Platinum, MATH-500, AIME 24, AIME 25; mean@4) of apertus2/chonk/sft, in their own suite, for the models of models_serving.json (shared with sft).",
+  "groups": ["Math"],
+  "benchmarks": [
+    {"label": "GSM8K Platinum", "group": "Math", "task": "gsm8k_platinum_think", "framework": "lm_eval",
+     "repeats": {"n": 4, "via": "task"}, "metric": {"label": "mean@4", "key": "exact_match,mean@4"}},
+    {"label": "MATH-500", "group": "Math", "task": "minerva_math500_think", "framework": "lm_eval",
+     "repeats": {"n": 4, "via": "task"}, "metric": {"label": "mean@4", "key": "math_verify,mean@4"}},
+    {"label": "AIME 24", "group": "Math", "task": "aime24_think", "framework": "lm_eval",
+     "repeats": {"n": 4, "via": "flag"}, "metric": {"label": "mean@4", "key": "exact_match_mean_repeats,score-first"}},
+    {"label": "AIME 25", "group": "Math", "task": "aime25_think", "framework": "lm_eval",
+     "repeats": {"n": 4, "via": "flag"}, "metric": {"label": "mean@4", "key": "exact_match_mean_repeats,score-first"}}
+  ],
+  "setups": "models_serving.json",
+  "models": ["chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903"]
+}
