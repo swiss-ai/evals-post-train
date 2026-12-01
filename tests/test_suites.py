@@ -599,6 +599,8 @@ class SuiteTests(unittest.TestCase):
     def test_serve_runs_as_many_rows_at_once_as_the_setups_launch_block_says(self):
         _, argv, _ = self._serve("--framework", "inspect")
         self.assertEqual(argv[argv.index("--parallel") + 1], "4")  # chonk-lc-16k-v0.2-sft: launch.parallel
+        _, _, err = self._serve("--framework", "inspect")
+        self.assertIn("up to 4 at a time", err)  # the message says the number used, not None
         _, argv, _ = self._serve("--framework", "inspect", "--parallel", "2")
         self.assertEqual(argv[argv.index("--parallel") + 1], "2")  # the command line wins
         import contextlib

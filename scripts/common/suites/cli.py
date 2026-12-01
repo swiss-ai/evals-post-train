@@ -124,7 +124,7 @@ def main(argv=None):
                                           args.no_wandb, args.helper_url, fetch=args.submit)
             job = job_argv(args.suite, args.setup, served, evals, parallel, args.partition, args.qos, args.time,
                            args.job_name, args.submit, serial)
-            print(f"1 job serving {args.setup}: {len(evals)} evals up to {args.parallel} at a time, then "
+            print(f"1 job serving {args.setup}: {len(evals)} evals up to {parallel} at a time, then "
                   f"{len(serial)} one at a time", file=sys.stderr)
             print(shlex.join(job))
             if args.submit:
