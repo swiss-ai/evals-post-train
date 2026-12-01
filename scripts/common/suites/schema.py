@@ -26,7 +26,7 @@ THINKING_FLAGS = ("--thinking", "--enable-thinking")
 
 
 # Flags the suite itself produces, so a setup may not list them.
-RESERVED = {"lm_eval": {"--max-length", "--repeats", "--reasoning-effort"},
+RESERVED = {"lm_eval": {"--repeats", "--reasoning-effort"},
             "inspect": {"--task-arg", "--epochs", "--", "--reasoning-effort"},
             "evalscope": set(), "harbor": {"--reasoning-effort"}, "tau2": {"--reasoning-effort", "--sampling-profile"},
             "bfcl": {"--reasoning-effort", "--version", "--sampling-profile"}}
@@ -81,7 +81,7 @@ def _tokenizer(where, spec):
 def _no_reserved(where, framework, setup, items):
     reserved = (RESERVED[framework] | ({"--tokenizer"} if framework == "lm_eval" and "tokenizer" in setup else set())) & set(items)
     if reserved:
-        raise ValueError(f"{where} may not contain {sorted(reserved)[0]}: it comes from max_length, the benchmark's repeats or task_args")
+        raise ValueError(f"{where} may not contain {sorted(reserved)[0]}: it comes from the setup's reasoning_effort, the benchmark's repeats or task_args")
 
 
 def validate(suite):
@@ -138,7 +138,6 @@ def validate(suite):
     if not suite["setups"]:
         raise ValueError("setups: must not be empty")
     for name, setup in suite["setups"].items():
-        _positive_int(f"setup {name} max_length", setup.get("max_length"))
         _profile(f"setup {name} sampling", setup.get("sampling"), profiles)
         if "reasoning_effort" in setup and setup["reasoning_effort"] not in thinking.EFFORTS:
             raise ValueError(f"setup {name}: reasoning_effort must be one of {thinking.EFFORTS} (got {setup['reasoning_effort']!r})")

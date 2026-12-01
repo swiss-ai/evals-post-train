@@ -60,7 +60,7 @@ def main(argv=None):
             print(f"{suite['name']}: {suite['title']}\n{suite['description']}\n")
             for name, s in suite["setups"].items():
                 effort = f", reasoning effort {s['reasoning_effort']}" if "reasoning_effort" in s else ""
-                print(f"{name}: window {s['max_length']}, sampling {s['sampling']}{effort}\n  {s.get('description', '')}")
+                print(f"{name}: sampling {s['sampling']}{effort}\n  {s.get('description', '')}")
                 for framework, items in s["flags"].items():
                     print(f"  {framework}: {shlex.join(items) or '(none)'}")
                 if s.get("tokenizer"):
