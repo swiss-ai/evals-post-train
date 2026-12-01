@@ -768,6 +768,10 @@ if echo "$TASKS" | grep -q "ruler"; then
 
             BACKEND_MAX_LENGTH=$(( CONTEXT_LEN + 600 ))
             echo "Detected ruler context length: $CONTEXT_LEN (backend context limit=$BACKEND_MAX_LENGTH and lm-eval metadata)"
+            # ruler_8192 / ruler-8192 / ruler/8192 name a length, not a harness task: lm-eval gets the real
+            # group, `ruler` (niah likewise), and the length as the metadata above.
+            TASKS=$(sed -E "s#(^|,)(ruler|niah)[_/-]${CONTEXT_LEN}(,|$)#\1\2\3#g" <<<"$TASKS")
+            echo "Tasks for lm-eval: $TASKS"
         else
             echo "Warning: Ruler detected but no numeric context length found; skipping metadata and automatic context limit."
         fi
