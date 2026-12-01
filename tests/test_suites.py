@@ -581,12 +581,17 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(argv[:9], ["scripts/direct_serving/job.sh", "--suite", SUITE, "--setup", "chonk-lc-16k-v0.2-sft",
                                     "--served-model-name", "chonk", "--parallel", "3"])
         self.assertIn(["--partition", "debug"], [argv[i:i + 2] for i in range(len(argv) - 1)])
-        evals = [argv[i + 1] for i, a in enumerate(argv) if a == "--eval"]
-        self.assertEqual(len(evals), len(suite["benchmarks"]))  # every row, in table order
-        for command in evals:
+        parallel = [argv[i + 1] for i, a in enumerate(argv) if a == "--eval"]
+        serial = [argv[i + 1] for i, a in enumerate(argv) if a == "--serial-eval"]
+        self.assertEqual(len(parallel) + len(serial), len(suite["benchmarks"]))  # every row, in one group or the other
+        for command in parallel + serial:
             self.assertIn('--api-base-url "$EVAL_API_BASE_URL"', command)  # the job's server, expanded in the job
             self.assertNotIn("__EVAL_API_BASE_URL__", command)
             self.assertIn("--limit 2", command)
+        # lm_eval and inspect may run beside each other; the agentic ones (bfcl, tau2) one after another
+        self.assertTrue(all("launch_evaluations.sh" in c or "run_inspect_eval" in c for c in parallel))
+        self.assertTrue(all("run_bfcl" in c or "run_tau2_bench" in c for c in serial))
+        self.assertTrue(serial and parallel)
         self.assertNotIn("--submit", argv)  # printed, not submitted
 
     def test_serve_keeps_only_the_frameworks_and_tasks_asked_for(self):
@@ -594,8 +599,11 @@ class SuiteTests(unittest.TestCase):
         evals = [argv[i + 1] for i, a in enumerate(argv) if a == "--eval"]
         self.assertEqual(len(evals), sum(b["framework"] == "inspect" for b in suites.load(SUITE)["benchmarks"]))
         self.assertTrue(all("run_inspect_eval.sbatch" in c for c in evals))
+        self.assertNotIn("--serial-eval", argv)
         _, argv, _ = self._serve("--task", "aime25_think", "--task", "aime24_think")
         self.assertEqual(sum(a == "--eval" for a in argv), 2)
+        _, argv, _ = self._serve("--framework", "bfcl")  # an agentic row: one at a time
+        self.assertEqual((sum(a == "--eval" for a in argv), sum(a == "--serial-eval" for a in argv)), (0, 2))
 
     def test_serve_refuses_what_cannot_run(self):
         self.assertEqual(self._serve("--task", "nonsense")[0], 1)  # no row left

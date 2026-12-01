@@ -349,8 +349,9 @@ fi
 """
 
 
-# run_all <command>...: run_eval on each command, numbered from 1 in order, at most @@PARALLEL@@ at a time (their
-# output lines carry [eval N]). Waits by polling the evals' own pids: `wait -n` would also return for the server's.
+# run_all <limit> <first number> <command>...: run_eval on each command, numbered from <first number> in order, at most
+# <limit> at a time (their output lines carry [eval N]). Waits by polling the evals' own pids: `wait -n` would also
+# return for the server's.
 _SCHEDULE = r"""
 eval_pids=()
 # reap <limit>: wait until fewer than <limit> evals are running, recording the failures.
@@ -367,10 +368,11 @@ reap() {
     done
 }
 run_all() {
-    local number=0 command
+    local limit=$1 number=$(($2 - 1)) command
+    shift 2
     for command in "$@"; do
         number=$((number + 1))
-        reap @@PARALLEL@@
+        reap "$limit"
         run_eval "$number" "$command" &
         eval_pids+=($!)
     done
@@ -399,15 +401,22 @@ def preamble(edf: str, evals: list[str]) -> str:
     )
 
 
-def footer(evals: list[str], ready_timeout: int, parallel: int = 1) -> str:
-    calls = "run_all \\\n" + " \\\n".join(f"    {shlex.quote(eval_command(command))}" for command in evals)
+def footer(evals: list[str], ready_timeout: int, parallel: int = 1, serial_evals: list[str] = ()) -> str:
+    """`evals` run up to `parallel` at a time, then `serial_evals` one after another; numbered in that order."""
+
+    def call(limit: int, first: int, commands: list[str]) -> str:
+        return f"run_all {limit} {first} \\\n" + " \\\n".join(f"    {shlex.quote(eval_command(c))}" for c in commands)
+
+    calls = [call(parallel, 1, evals)] if evals else []
+    if serial_evals:
+        calls.append(call(1, len(evals) + 1, list(serial_evals)))
     return _fill(
         _FOOTER,
         HEALTH_URL=HEALTH_URL,
         READY_TIMEOUT=str(ready_timeout),
         POLL=str(HEALTH_POLL_SECONDS),
-        SCHEDULE=_fill(_SCHEDULE, PARALLEL=str(parallel)),
-        EVALS=calls,
+        SCHEDULE=_SCHEDULE,
+        EVALS="\n".join(calls),
     )
 
 
@@ -419,6 +428,7 @@ def render(
     evals: list[str],
     ready_timeout: int,
     parallel: int = 1,
+    serial_evals: list[str] = (),
     reservation: str | None = None,
     qos: str | None = None,
 ) -> str:
@@ -430,9 +440,9 @@ def render(
     return (
         "\n".join(["#!/bin/bash", *header])
         + "\n"
-        + preamble(eval_edf(image_commit, mounts), evals)
+        + preamble(eval_edf(image_commit, mounts), [*evals, *serial_evals])
         + serving_half(launch_args)
-        + footer(evals, ready_timeout, parallel)
+        + footer(evals, ready_timeout, parallel, serial_evals)
     )
 
 
@@ -464,10 +474,19 @@ def _parser() -> argparse.ArgumentParser:
         "--eval",
         dest="evals",
         action="append",
-        required=True,
+        default=[],
         metavar="COMMAND",
-        help="A command to run against the server, repeatable (started in order). "
+        help="A command to run against the server, repeatable (started in order, up to --parallel at a time). "
         "The server's URL is $EVAL_API_BASE_URL.",
+    )
+    parser.add_argument(
+        "--serial-eval",
+        dest="serial_evals",
+        action="append",
+        default=[],
+        metavar="COMMAND",
+        help="Like --eval, but run one at a time, after every --eval has finished (the heavy agentic or "
+        "sandboxed ones, which are not run beside others).",
     )
     parser.add_argument(
         "--parallel",
@@ -534,6 +553,8 @@ def main(argv: list[str] | None = None) -> int:
     _apply_suite(args, parser)
     if args.parallel < 1:
         parser.error("--parallel must be at least 1")
+    if not args.evals and not args.serial_evals:
+        parser.error("give at least one --eval or --serial-eval")
     args.pre_launch_cmds = "; ".join(filter(None, [RAY_TMPDIR_EXPORT, args.pre_launch_cmds]))
     user = getpass.getuser()
     launch_args = build_launch_args(
@@ -564,6 +585,7 @@ def main(argv: list[str] | None = None) -> int:
             *args.mount,
         ],
         evals=args.evals,
+        serial_evals=args.serial_evals,
         ready_timeout=args.ready_timeout,
         parallel=args.parallel,
         reservation=args.reservation,

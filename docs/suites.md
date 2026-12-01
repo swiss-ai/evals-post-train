@@ -48,7 +48,7 @@ Whoever launches decides where and how a model runs beyond its `launch` block (p
 
 ### One serving job per model: `serve`
 
-`run` submits a Slurm job per row against an endpoint that already exists. `serve` instead makes **one** [direct-serving job](direct-serving.md) for a setup: the setup's `launch` block says how its model is served, and the suite's rows (or the ones `--framework` and `--task` keep, both repeatable) are its `--eval` commands, run against the job's own server. The model loads once, and `--parallel N` runs up to N rows at once against it (default 1: one after another).
+`run` submits a Slurm job per row against an endpoint that already exists. `serve` instead makes **one** [direct-serving job](direct-serving.md) for a setup: the setup's `launch` block says how its model is served, and the suite's rows (or the ones `--framework` and `--task` keep, both repeatable) are its `--eval` commands, run against the job's own server. The model loads once, and The rows go in two stages, by framework (the `parallel` flag of the runner table in `scripts/common/suites/runners.py`): lm-eval and Inspect rows run up to `--parallel N` at once (default 1: one after another), then the others (tau2, BFCL, Harbor, EvalScope) follow one at a time (`--serial-eval`).
 
 ```bash
 python -m scripts.common.suites serve apertus2/chonk/posttrain/sft --setup chonk-lc-131k-v0.3-iter_0017903 \
@@ -56,7 +56,7 @@ python -m scripts.common.suites serve apertus2/chonk/posttrain/sft --setup chonk
     --partition normal --time 12:00:00 --job-name mzueri-sft-lmeval-chonkv0.3-smoke [--submit]
 ```
 
-Without `--submit` it prints the `job.sh` command. The rows' output directories are the ones `run` gives them (one per row, so rows in parallel do not share one). A tau2 row needs `--helper-url` as under `run`; the agentic and judged rows may be better in a job of their own with `--parallel 1` (`--framework tau2`, `--framework bfcl`), as they are slow and tau2's helper and the Swiss AI judge API are shared and rate-limited. `--time` overrides the launch block's (24 hours, longer than the normal partition allows).
+Without `--submit` it prints the `job.sh` command. The rows' output directories are the ones `run` gives them (one per row, so rows in parallel do not share one). A tau2 row needs `--helper-url` as under `run`. The Swiss AI judge API is shared and rate-limited (15 requests a minute), so judged rows in parallel mostly queue. `--time` overrides the launch block's (24 hours, longer than the normal partition allows).
 
 ## Every succeeded run is uploaded to W&B
 
