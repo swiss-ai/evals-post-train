@@ -402,7 +402,7 @@ class SuiteTests(unittest.TestCase):
             if row["framework"] == "tau2":
                 self.assertNotIn("--wandb-project", argv)  # its runner has no W&B upload
                 continue
-            self.assertEqual(argv[argv.index("--wandb-project") + 1], suite["name"], row["label"])
+            self.assertEqual(argv[argv.index("--wandb-project") + 1], suite.get("wandb_project", suite["name"]), row["label"])
         for row in suites.commands(suite, {"chonk-lc-16k-v0.2-sft": "chonk"}, no_wandb=True, helper_url=JUDGE_BASE):
             self.assertNotIn("--wandb-project", row["argv"])
 
@@ -465,7 +465,7 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual(argv[argv.index("--limit") + 1], "2")
             self.assertEqual(argv[argv.index("--sampling-profile") + 1], "thinking")
             self.assertEqual(argv[argv.index("--reasoning-effort") + 1], "high")
-            self.assertEqual(argv[argv.index("--wandb-project") + 1], suite["name"])
+            self.assertEqual(argv[argv.index("--wandb-project") + 1], suite.get("wandb_project", suite["name"]))
 
     def test_run_prints_by_default_and_checks_its_arguments(self):
         with mock.patch.object(subprocess, "run", side_effect=AssertionError("submitted")), \

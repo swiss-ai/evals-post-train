@@ -80,7 +80,7 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
             if limit:
                 rest += ["--limit", str(limit)]
             if runner.wandb:
-                rest += ["--no-wandb"] if no_wandb else ["--wandb-project", suite["name"]]
+                rest += ["--no-wandb"] if no_wandb else ["--wandb-project", suite.get("wandb_project", suite["name"])]
             if runner.api_model_name and api_base_url:
                 rest += ["--api-model-name", api_model_name or served]
             if runner.sampling_profile:

@@ -1,5 +1,6 @@
 {
-  "name": "apertus2-chonk-base-sft",
+  "name": "base-sft",
+  "wandb_project": "apertus2-chonk-pretrain-base-sft",
   "title": "Chonk long-context pretraining checkpoint on base benchmarks",
   "results_dir": "/capstor/store/cscs/swissai/infra01/evals/evals-post-train_results/suites/apertus2/chonk/pretrain/base_sft",
   "description": "Loglikelihood benchmarks for the Chonk long-context pretraining checkpoint (base model, no chat template, no thinking). LAMBADA reports accuracy and perplexity from the one lambada_openai run.",
