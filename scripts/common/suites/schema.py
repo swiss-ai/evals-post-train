@@ -11,7 +11,7 @@ SUITES_DIR = Path(__file__).resolve().parents[3] / "configs" / "suites"
 FRAMEWORKS = ("lm_eval", "inspect", "evalscope", "harbor", "tau2", "bfcl")
 VIA = ("flag", "task")
 LAUNCH_KEYS = ("model_path", "environment", "nodes", "time", "framework_args")
-LAUNCH_OPTIONAL = ("env", "install")
+LAUNCH_OPTIONAL = ("env", "install", "parallel")
 # What scripts/direct_serving/job.py sets itself on the serving command.
 LAUNCH_OWN_FLAGS = ("--model", "--served-model-name", "--host", "--port")
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -56,6 +56,8 @@ def _launch(where, launch):
         if path.is_absolute() or ".." in path.parts or path.parent != Path("requirements") or not (REPO_ROOT / path).is_file():
             raise ValueError(f"{where}: launch.install {name!r} must be a file directly in requirements/")
     _positive_int(f"{where} launch.nodes", launch["nodes"])
+    if "parallel" in launch:
+        _positive_int(f"{where} launch.parallel", launch["parallel"])
     if not isinstance(launch["time"], str) or not re.fullmatch(r"\d+:[0-5]\d:[0-5]\d", launch["time"]):
         raise ValueError(f"{where}: launch.time must be HH:MM:SS (got {launch['time']!r})")
     args = launch["framework_args"]

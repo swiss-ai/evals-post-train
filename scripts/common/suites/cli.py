@@ -55,7 +55,7 @@ def main(argv=None):
     serve_p.add_argument("suite")
     serve_p.add_argument("--setup", required=True)
     serve_p.add_argument("--served-name", help="the name the model is served under (default: the setup's name)")
-    serve_p.add_argument("--parallel", type=int, default=1, metavar="N", help="run up to N of the parallel-safe rows (lm_eval, inspect) at once (default 1); the others follow one at a time")
+    serve_p.add_argument("--parallel", type=int, metavar="N", help="run up to N of the parallel-safe rows (lm_eval, inspect) at once (default: the setup's launch.parallel, else 1); the others follow one at a time")
     serve_p.add_argument("--framework", action="append", default=[], help="only the rows of this framework, repeatable")
     serve_p.add_argument("--task", action="append", default=[], help="only the rows of this task, repeatable")
     serve_p.add_argument("--helper-url", help="endpoint of the helper model (tau2's simulated user and judge)")
@@ -116,14 +116,15 @@ def main(argv=None):
             suite = load(args.suite)
             setup(suite, args.setup)
             check_frameworks(args.framework)
-            if args.parallel < 1:
+            if args.parallel is not None and args.parallel < 1:
                 raise ValueError("--parallel must be at least 1")
+            parallel = args.parallel or setup(suite, args.setup).get("launch", {}).get("parallel", 1)
             served = args.served_name or args.setup
             evals, serial = eval_commands(suite, args.setup, served, args.framework, args.task, args.limit,
                                           args.no_wandb, args.helper_url, fetch=args.submit)
-            job = job_argv(args.suite, args.setup, served, evals, args.parallel, args.partition, args.qos, args.time,
+            job = job_argv(args.suite, args.setup, served, evals, parallel, args.partition, args.qos, args.time,
                            args.job_name, args.submit, serial)
-            print(f"1 job serving {args.setup}: {len(evals)} evals up to {args.parallel} at a time, then "
+            print(f"1 job serving {args.setup}: {len(evals)} evals up to {parallel} at a time, then "
                   f"{len(serial)} one at a time", file=sys.stderr)
             print(shlex.join(job))
             if args.submit:

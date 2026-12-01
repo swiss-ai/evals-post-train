@@ -491,10 +491,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--parallel",
         type=int,
-        default=1,
         metavar="N",
-        help="Run up to N of the --eval commands at once against the server (default 1: one after another). "
-        "They must not write to the same output directory.",
+        help="Run up to N of the --eval commands at once against the server (default: the setup's launch.parallel, "
+        "else 1: one after another). They must not write to the same output directory.",
     )
     parser.add_argument("--account", help="Slurm account (default: your primary group).")
     parser.add_argument("--partition", default="normal")
@@ -537,6 +536,7 @@ def _apply_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> N
         args.environment = args.environment or launch["environment"]
         args.nodes = args.nodes or launch["nodes"]
         args.time = args.time or launch["time"]
+        args.parallel = args.parallel or launch.get("parallel")
         args.served_model_name = args.served_model_name or args.setup
         args.framework_args = " ".join(filter(None, [launch["framework_args"], args.framework_args]))
         exports = "; ".join(f"export {name}={shlex.quote(value)}" for name, value in launch.get("env", {}).items())
@@ -545,14 +545,15 @@ def _apply_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> N
         parser.error("--model and --environment are required without --suite and --setup")
     args.nodes = args.nodes or 1
     args.time = args.time or "04:00:00"
+    args.parallel = args.parallel or 1
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
-    _apply_suite(args, parser)
-    if args.parallel < 1:
+    if args.parallel is not None and args.parallel < 1:
         parser.error("--parallel must be at least 1")
+    _apply_suite(args, parser)
     if not args.evals and not args.serial_evals:
         parser.error("give at least one --eval or --serial-eval")
     args.pre_launch_cmds = "; ".join(filter(None, [RAY_TMPDIR_EXPORT, args.pre_launch_cmds]))
