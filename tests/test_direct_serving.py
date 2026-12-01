@@ -147,6 +147,25 @@ echo "failed=$failed"
         self.assertEqual(started, ["1", "2", "3", "4", "5"])  # in order
         self.assertEqual(max(seen), 2)  # two ran at once, never three
 
+    def test_run_eval_prefixes_both_streams_and_prints_every_line_before_finished(self) -> None:
+        function = re.search(r"^run_eval\(\) \{\n.*?^\}\n", job._FOOTER, re.MULTILINE | re.DOTALL).group(0)
+        body = f"""
+nodes=(n); eval_edf=x
+server_alive() {{ return 0; }}
+server_log_tail() {{ :; }}
+srun() {{ while [ "$1" != bash ]; do shift; done; "$@"; }}
+{function}
+run_eval 7 'echo out; echo err >&2; sleep 0.3; echo last; exit 4'
+echo "rc=$?"
+"""
+        result = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=False, timeout=60)
+        lines = result.stdout.splitlines()
+
+        self.assertEqual(lines[0].split(":")[0], "== eval 7")
+        self.assertEqual(lines[1:3], ["[eval 7] out", "[eval 7] last"])
+        self.assertTrue(lines[3].startswith("== eval 7 finished with code 4 "), lines)  # after every output line
+        self.assertEqual((lines[4], result.stderr), ("rc=4", "[eval 7] err\n"))
+
     def test_parallel_must_be_at_least_one(self) -> None:
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             job.main(["--suite", "apertus2/chonk/posttrain/sft", "--setup", "chonk-lc-16k-v0.2-sft", "--eval", "x", "--parallel", "0"])

@@ -276,12 +276,20 @@ failed=0
 
 # run_eval <number> <command>: the command in the eval image on the head node, beside
 # the server. Stopped if the server dies, which it would otherwise call until the time limit.
+# Its output lines carry [eval <number>]: each stream goes through its own sed on a fifo, and the
+# function waits for both seds, so no line comes after the "finished" line or is lost at the job's end.
 run_eval() {
     echo "== eval $1: $2"
+    local fifos eval_pid out_pid err_pid rc=0
+    fifos=$(mktemp -d)
+    mkfifo "$fifos/out" "$fifos/err"
+    sed -u "s/^/[eval $1] /" < "$fifos/out" &
+    out_pid=$!
+    sed -u "s/^/[eval $1] /" < "$fifos/err" >&2 &
+    err_pid=$!
     srun --overlap --nodes=1 --ntasks=1 --nodelist="${nodes[0]}" \
-        --environment="$eval_edf" bash -c "$2" \
-        > >(sed -u "s/^/[eval $1] /") 2> >(sed -u "s/^/[eval $1] /" >&2) &
-    local eval_pid=$! rc=0
+        --environment="$eval_edf" bash -c "$2" > "$fifos/out" 2> "$fifos/err" &
+    eval_pid=$!
     while kill -0 "$eval_pid" 2>/dev/null; do
         if ! server_alive; then
             echo "The model server exited during eval $1; stopping it" >&2
@@ -292,7 +300,11 @@ run_eval() {
         fi
         sleep 5
     done
-    wait "$eval_pid" || { (( rc )) || rc=$?; }
+    local status=0
+    wait "$eval_pid" || status=$?
+    (( rc )) || rc=$status
+    wait "$out_pid" "$err_pid" || true
+    rm -rf "$fifos"
     echo "== eval $1 finished with code $rc at $(date)"
     return "$rc"
 }
