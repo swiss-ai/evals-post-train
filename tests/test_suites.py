@@ -268,6 +268,8 @@ class SuiteTests(unittest.TestCase):
             (lambda launch: launch.pop("nodes"), "launch must be an object"),
             (lambda launch: launch.update(nodes=0), "launch.nodes"),
             (lambda launch: launch.update(time="1 day"), "launch.time"),
+            (lambda launch: launch.update(parallel=0), "launch.parallel"),
+            (lambda launch: launch.update(parallel="4"), "launch.parallel"),
             (lambda launch: launch.update(environment=""), "launch.environment"),
             (lambda launch: launch.update(framework_args="--x"), "list of strings"),
             (lambda launch: launch["framework_args"].extend(["--model", "x"]), "the launcher sets it"),
@@ -593,6 +595,18 @@ class SuiteTests(unittest.TestCase):
         self.assertTrue(all("run_bfcl" in c or "run_tau2_bench" in c for c in serial))
         self.assertTrue(serial and parallel)
         self.assertNotIn("--submit", argv)  # printed, not submitted
+
+    def test_serve_runs_as_many_rows_at_once_as_the_setups_launch_block_says(self):
+        _, argv, _ = self._serve("--framework", "inspect")
+        self.assertEqual(argv[argv.index("--parallel") + 1], "4")  # chonk-lc-16k-v0.2-sft: launch.parallel
+        _, argv, _ = self._serve("--framework", "inspect", "--parallel", "2")
+        self.assertEqual(argv[argv.index("--parallel") + 1], "2")  # the command line wins
+        import contextlib
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(suites.main(["serve", SUITE, "--setup", THINK, "--framework", "inspect"]), 0)
+        argv = shlex.split(out.getvalue())
+        self.assertEqual(argv[argv.index("--parallel") + 1], "1")  # a setup without launch.parallel: one after another
 
     def test_serve_keeps_only_the_frameworks_and_tasks_asked_for(self):
         _, argv, _ = self._serve("--framework", "inspect")

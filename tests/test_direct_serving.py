@@ -392,6 +392,10 @@ class MainTests(unittest.TestCase):
             "--eval-image-commit", "abc123", "--eval", "echo hi", *extra,
         ]  # fmt: skip
 
+    def test_parallel_defaults_to_the_setups_launch_block_and_the_command_line_wins(self) -> None:
+        self.assertIn("run_all 4 1 ", self._render_main(self._suite_argv()))  # chonk-lc-16k-v0.2-sft: launch.parallel 4
+        self.assertIn("run_all 2 1 ", self._render_main(self._suite_argv("--parallel", "2")))
+
     def test_suite_setup_fills_in_what_the_command_line_leaves_out(self) -> None:
         script = self._render_main(self._suite_argv("--framework-args", "--max-num-seqs 16"))
 
