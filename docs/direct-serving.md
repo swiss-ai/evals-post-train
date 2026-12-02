@@ -10,6 +10,40 @@ sbatch
 
 The serving half is model-launch's rendering of a serving job (head and follower scripts, Ray across the nodes of a replica) with OpenTela, metrics and telemetry off, so a model on several nodes works. Every serving node runs with `RAY_TMPDIR=/tmp/ray-$SLURM_JOB_ID` (before `--pre-launch-cmds`, which can override it): Ray records its cluster address in a file under its temp dir, and with a temp dir shared between jobs (`TMPDIR` on scratch) a second job overwrites the first one's address and the first one's vLLM fails with `Failed to connect to Ray cluster`. Only the end of that script is replaced: this job waits for `/health`, runs the commands, and ends, where model-launch waits for the server to exit. If the server dies before it is ready or during a command, the job stops that command and ends with status 1.
 
+## Several replicas
+
+`--replicas N` (or a setup's `launch.replicas`) serves N copies of the model in the one job, each on `--nodes` nodes, so the job takes N times as many. The evals then call `scripts/direct_serving/router.py` on the head node (port 8090; `$EVAL_API_BASE_URL` points at it, its log is `logs/<job>/router.log`). The job counts the server as ready once every replica's `/health` answers, and ends with status 1 if a replica or the router dies.
+
+The router pins each request to one data-parallel rank of one replica (vLLM's `X-data-parallel-rank` header). A chat that grows turn by turn goes back to the engine that answered the longest part of its message list, where its history is still in the prefix cache, unless that engine has more than 4 requests more than the idlest one. Anything else goes to the least busy engine. A caller that gives up on a request closes it on the engine too. Requests without a message list (`/v1/completions`) are only balanced.
+
+For agent traffic this is the fast layout. The Chonk setups of `configs/suites/apertus2/chonk/posttrain/agentic_models_serving.json` (the SWE and Terminal expert suites) are 20 replicas of one node, DP4 EP4: expert parallelism steps every rank of a replica together, so a replica inside one node never waits on the network, and one engine's long prefill stalls only the other three. Measured on Clariden (2026-12-02, chonk-lc-131k-v0.3, a synthetic load shaped on SWE-bench OpenCode trials with a quarter of the requests generating without end; per server):
+
+| Server | Requests in flight | Affinity | Turn p50 | Decode per request | Turns/s |
+|---|---|---|---|---|---|
+| 2 nodes, DP8 EP8 | 80 | no | 13.5 s | 4.7 tok/s | 2.4 |
+| 2 nodes, DP8 EP8 | 80 | yes | 5.8 s | 11.7 tok/s | 7.2 |
+| 1 node, DP4 EP4 | 20 | yes | 2.7 s | 25.6 tok/s | 3.7 |
+| 1 node, DP4 EP4 | 7 | yes | 1.5 s | 50.9 tok/s | 2.5 |
+
+The whole 20-node job (all replicas ready after 5 minutes, chat requests through the router, same shape of load; its replies came out shorter than asked, so compare decode and first token rather than turn time with the table above):
+
+| Requests in flight, all replicas | First token p50 | Turn p50 | Decode per request |
+|---|---|---|---|
+| 80 | 0.32 s | 0.8 s | 55 tok/s |
+| 200 | 0.38 s | 1.2 s | 30 tok/s |
+| 400 | 0.47 s | 1.9 s | 19 tok/s |
+
+No request failed, 93 to 97% of prompt tokens came from the prefix cache, and the engines were idle again once the callers gave up. For scale, a live 2-node server under 80 SWE-bench trials decoded about 11 tok/s per request and hit the cache for 79%. A Harbor run through the router, `--model-tunnel` included, has not been made yet.
+
+One row of a suite is one job, so each benchmark gets its own 20 nodes:
+
+```bash
+python -m scripts.common.suites serve apertus2/chonk/posttrain/swe_expert --setup chonk-lc-131k-v0.3-iter_0017903 \
+    --served-name chonk-v03 --framework harbor --task swe_bench_opencode --submit
+```
+
+The rows' `--max-concurrency` still decides how many requests are in flight: 80 trials leave a replica about 4.
+
 ## Preflight
 
 A model takes up to half an hour to load, and a missing key used to show only after that: the runner checks its keys when it starts. So the job starts by running every `--eval` command once with `EVAL_PREFLIGHT=1`, in the eval image (which it pulls there, on the first run), before the model loads. Each runner (`scripts/common/preflight.sh`: `preflight_done`) stops right after its own checks of arguments and keys, before it installs, downloads or submits anything, and exits 0 (`preflight ok: <runner>`). The checks that matter most: a W&B upload that was asked for (`--wandb-entity`/`--wandb-project`, which the suites give) needs `WANDB_API_KEY`, `--sandbox opensandbox` needs `OPENSANDBOX_API_KEY`, and an lm-eval task whose Hugging Face dataset is gated (`gpqa*`, `flores_plus*`, `bouquet*`, `harmbench`, listed in `GATED_TASKS_PATTERN` of `launch_evaluations.sh`: add a task when its dataset is gated) needs an `HF_TOKEN` (environment or `scripts/secrets.env`) or a logged-in Hugging Face token file (not needed with `HF_HUB_OFFLINE=1` or `HF_DATASETS_OFFLINE=1`). If any command fails, the job logs every failure, never loads the model and ends with status 1. There is no switch to skip it: it takes seconds once the image is on the node.
@@ -50,7 +84,7 @@ Use each framework's own launcher with `--api-base-url "$EVAL_API_BASE_URL"` and
 
 ## From a suite
 
-A [suite](suites.md) setup with a `launch` block says how its model is served: `--suite` and `--setup` fill in the checkpoint, the serving EDF, the nodes, the time and the framework arguments (the launch block's, then the setup's `serving` arguments, then `--framework-args`). The model is served under the setup's name unless `--served-model-name` says otherwise. What the command line names wins.
+A [suite](suites.md) setup with a `launch` block says how its model is served: `--suite` and `--setup` fill in the checkpoint, the serving EDF, the nodes, the replicas, the time and the framework arguments (the launch block's, then the setup's `serving` arguments, then `--framework-args`). The model is served under the setup's name unless `--served-model-name` says otherwise. What the command line names wins.
 
 ```bash
 scripts/direct_serving/job.sh --suite apertus2/chonk/posttrain/sft --setup chonk-lc-16k-v0.2-sft \
@@ -74,6 +108,7 @@ The Chonk setups' `serving` arguments need the `apertus-common` plugin, which th
 | `--parallel N` | Run up to N of the `--eval` commands at once against the server (default: the setup's `launch.parallel` with `--suite`/`--setup`, else 1: one after another, each starting when the one before it is done). A small command (a `--limit` smoke) uses a fraction of what the server can take, so this is the way to use it. They start in the order given, share the server and its settings, and must not write to the same output directory. Each output line carries `[eval N]`; `== eval N finished` marks the end. |
 | `--serial-eval COMMAND` | Like `--eval`, repeatable, but run one at a time **after** every `--eval` has finished (numbered after them). For the heavy agentic or sandboxed commands (tau2, BFCL, Harbor) that should not run beside others. At least one `--eval` or `--serial-eval` is needed. |
 | `--time` | The model's load plus every command: the job has no other limit. |
+| `--replicas` | Servers of the model, each on `--nodes` nodes ([above](#several-replicas); default: the setup's `launch.replicas`, else 1). |
 | `--ready-timeout` | Seconds to wait for the server (default 3600). |
 
 All commands share one server, so they share its `--max-model-len`, chat template and plugins. A benchmark that needs other server settings gets its own job.
