@@ -156,7 +156,10 @@ class SuiteTests(unittest.TestCase):
             flags = oc["flags"]
             self.assertEqual(flags[flags.index("--agent") + 1], "opencode")
             self.assertIn("--model-tunnel", flags)
-            self.assertEqual(json.loads(flags[flags.index("--agent-kwarg") + 1].partition("=")[2]), {"compaction": {"auto": False}})
+            kwargs = dict(flags[i + 1].split("=", 1) for i, f in enumerate(flags) if f == "--agent-kwarg")
+            self.assertEqual(json.loads(kwargs["opencode_config"]), {"compaction": {"auto": False}})
+            # Installed in every sandbox from npm: without a pin each trial takes whatever is @latest at that moment.
+            self.assertEqual(kwargs["version"], "1.19.6")
             self.assertEqual([f for f in flags if f in ("--sandbox", "--max-concurrency", "--attempts", "--agent-network")],
                              [f for f in row["flags"] if f in ("--sandbox", "--max-concurrency", "--attempts", "--agent-network")])
 
