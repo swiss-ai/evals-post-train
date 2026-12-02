@@ -898,7 +898,7 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
 
     def test_connection_and_run_label(self):
         env = self.environment()
-        self.assertTrue(env._use_server_proxy)
+        self.assertFalse(env._use_server_proxy)
         self.assertEqual(env._metadata, {"sandbox-run": "run-1"})
 
     def test_sandboxes_are_created_with_secure_access(self):
@@ -955,12 +955,12 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
             requests.append(request)
             return httpx.Response(200, json={"status": "ok"})
 
-        config = ConnectionConfig(domain="d", api_key="k", protocol="https", use_server_proxy=True, transport=httpx.MockTransport(handler))
+        config = ConnectionConfig(domain="d", api_key="k", protocol="https", use_server_proxy=False, transport=httpx.MockTransport(handler))
         env = self.environment()
         env._sandbox = mock.Mock(
             id="s1",
             connection_config=config,
-            get_endpoint=mock.AsyncMock(return_value=SandboxEndpoint(endpoint="d/sandboxes/s1/proxy/18080", headers={"X-Access": "t"})),
+            get_endpoint=mock.AsyncMock(return_value=SandboxEndpoint(endpoint="gateway", headers={"X-Access": "t"})),
             get_egress_policy=mock.AsyncMock(return_value=read_back),
         )
         policy = NetworkPolicy(network_mode=NetworkMode.ALLOWLIST, allowed_hosts=["pypi.org"])
@@ -974,10 +974,10 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
         self.assertTrue(env.capabilities.dynamic_network_policy)
         asyncio.run(env._apply_network_policy(policy))
         (request,) = requests
-        self.assertEqual((request.method, str(request.url)), ("PUT", "https://d/sandboxes/s1/proxy/18080/policy"))
+        self.assertEqual((request.method, str(request.url)), ("PUT", "https://gateway/policy"))
         self.assertEqual(json.loads(request.content), {"defaultAction": "deny", "egress": [{"action": "allow", "target": "pypi.org"}]})
-        # The endpoint's access header (secure_access) and the key (server proxy) go with it.
-        self.assertEqual((request.headers["X-Access"], request.headers["OPEN-SANDBOX-API-KEY"]), ("t", "k"))
+        # The endpoint's access header (secure_access) goes with it; the server's API key stays with the server.
+        self.assertEqual((request.headers["X-Access"], request.headers.get("OPEN-SANDBOX-API-KEY")), ("t", None))
 
     def test_network_policy_that_did_not_take_effect_fails(self):
         from harbor.models.task.config import NetworkPolicy

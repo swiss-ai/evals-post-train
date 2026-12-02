@@ -53,6 +53,7 @@ from scripts.common.opensandbox_sandbox import (  # noqa: F401
     RUN_LABEL_ENV,
     save_sandbox_logs,
     RUN_LABEL_KEY,
+    USE_SERVER_PROXY,
     delete_run_sandboxes,
     joined_lines,
     replace_egress_policy,
@@ -60,8 +61,6 @@ from scripts.common.opensandbox_sandbox import (  # noqa: F401
 from scripts.common.dockerfile_replay import DockerfileReplay, ImageConfig
 from scripts.harbor.model_tunnel import ModelTunnel, ModelTunnelConfig
 
-# Clients outside the cluster (a Clariden job, a laptop) reach sandboxes through the server.
-USE_SERVER_PROXY = True
 # Creating a sandbox can wait on a pull of a several-GB image (the SDK's default request is 30 s).
 REQUEST_TIMEOUT_SEC = 300
 READY_TIMEOUT_SEC = 1800
