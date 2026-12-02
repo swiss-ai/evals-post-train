@@ -40,7 +40,7 @@ class InspectSamplingTest(unittest.TestCase):
         self.assertEqual(
             done.stdout.splitlines(),
             ["--temperature", "1.0", "--top-k", "20", "--extra-body",
-             '{"min_p": 0.05, "repetition_penalty": 1.05}'],
+             '{"top_k": 20, "min_p": 0.05, "repetition_penalty": 1.05}'],
         )
 
     def test_profile_and_greedy_warning(self):
@@ -62,7 +62,7 @@ class InspectSamplingTest(unittest.TestCase):
 
     def test_a_literal_extra_body_is_called_out(self):
         done = _args(extra_args=("--extra-body", "{}"), min_p="0.1")
-        self.assertIn("replaces the min-p", done.stderr)
+        self.assertIn("replaces the top-k/min-p", done.stderr)
 
     def test_invalid_value_stops_the_run(self):
         done = _args(top_p="3")
