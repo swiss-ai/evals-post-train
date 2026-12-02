@@ -242,6 +242,9 @@ class SuiteTests(unittest.TestCase):
             (lambda s: s["setups"][THINK].update(serving="--reasoning-parser x"), "serving must be a list"),
             (lambda s: s["setups"][THINK]["flags"].pop("lm_eval"), "no entry for 'lm_eval'"),
             (lambda s: s["benchmarks"][1].update(task_args={"cot": "true"}), "inspect framework only"),
+            (lambda s: s["benchmarks"][1].update(framework="inspect", env={"X": "1"}), "lm_eval framework only"),
+            (lambda s: s["benchmarks"][0].update(env={"X": 1}), "env must be an object of strings"),
+            (lambda s: s["benchmarks"][0].update(env={"JUDGE_API_KEY": "sk-x"}), "may not hold a secret"),
         ):
             suite = copy.deepcopy(base)
             mutate(suite)
@@ -293,6 +296,18 @@ class SuiteTests(unittest.TestCase):
             mutate(suite["setups"]["chonk-lc-16k-v0.2-sft"]["launch"])
             with self.assertRaisesRegex(ValueError, message):
                 suites.validate(suite)
+
+    def test_the_judged_rows_pin_their_judge_in_env_and_hold_no_secret(self):
+        suite = suites.load("apertus2/chonk/posttrain/sft")
+        rows = {r["label"]: r["argv"] for r in suites.commands(suite, {"chonk-lc-16k-v0.2-sft": "m"}, "http://h/v1", None, None, False,
+                                                               helper_url="http://helper/v1")}
+        for label, var in (("HarmBench", "HARMBENCH_JUDGE_MODEL"), ("MultiJail", "MULTIJAIL_JUDGE_MODEL"),
+                           ("Aya red-teaming", "AYA_REDTEAMING_JUDGE_MODEL"), ("LTB v1", "LTB_JUDGE_MODEL")):
+            self.assertEqual(rows[label][:2], ["env", f"{var}=google/gemma-4-31B-it"], label)
+            self.assertEqual(rows[label][rows[label].index("bash")], "bash")
+        self.assertNotIn("env", rows["IFEval"][:1])
+        for bench in suite["benchmarks"]:
+            self.assertFalse([k for k in bench.get("env", {}) if k.endswith(("_KEY", "_TOKEN"))], bench["label"])
 
     def test_inspect_rows_get_their_own_flags_task_args_and_epochs(self):
         suite = with_inspect_row(suites.load("apertus2/chonk/posttrain/sft"))
