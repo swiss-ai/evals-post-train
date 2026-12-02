@@ -18,6 +18,8 @@ dependencies = [
 [project.optional-dependencies]
 ci = [
     "shellcheck-py>=0.10.0.1",
+    # scripts/direct_serving/router.py runs in the eval image, which has it; its tests here
+    "aiohttp>=3.9",
     "swiss-ai-model-launch @ git+https://github.com/swiss-ai/model-launch.git@fa000afd670f3ae95b2748b58113297279e86dc9",
     "huggingface_hub>=1.16.0",
     "inspect-evals",
