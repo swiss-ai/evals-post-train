@@ -180,6 +180,15 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], "64")
         self.assertNotIn("--api-num-concurrent", suites.flags_for(suite, "apertus-1.5-8b-thinking", "ifbench_think"))
 
+    def test_chonk_setups_run_lm_eval_with_high_client_concurrency_and_a_long_request_timeout(self):
+        # At the default of 8 requests a big row (MMLU-Pro: ~48k requests) leaves a Chonk server idle for days, and at
+        # 25 tokens/s per request under load a 100k-token thinking request outlasts the default hour.
+        suite = suites.load(SUITE)
+        for name in ("chonk-lc-16k-v0.2-sft", "chonk-lc-16k-v0.1-ep1", "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"):
+            flags = suites.flags_for(suite, name, "mmlu_pro")
+            self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], "64", name)
+            self.assertEqual(flags[flags.index("--api-request-timeout") + 1], "21600", name)
+
     def test_apertus_15_70b_waits_longer_than_an_hour_for_a_request(self):
         # Its generation budget is the 262144-token window: a request cut at 3600 s restarts from scratch and the run fails.
         suite = suites.load(SUITE)
