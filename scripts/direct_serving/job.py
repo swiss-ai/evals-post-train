@@ -72,6 +72,8 @@ REGISTRY = endpoint("ghcr")["registry"]  # configs/endpoints.json
 # What the image is built from: the paths of .github/workflows/eval-image.yml. A commit
 # that changes none of them runs in the image of the last one that did.
 IMAGE_INPUTS = ("containers/Dockerfile.eval", "requirements", "scripts/harbor/fetch_chisel.sh", ".github/workflows/eval-image.yml")
+# Runs an eval's command as its srun step: passes the step's SIGTERM on to all of its processes.
+FORWARD_TERM = REPO_ROOT / "scripts" / "direct_serving" / "forward_term.sh"
 # sbatch/srun that run in place, so lm-eval's launcher (which submits Slurm jobs) runs inline.
 INLINE_SLURM_DIR = REPO_ROOT / "scripts" / "direct_serving" / "inline_slurm"
 # Ray keeps the address of the cluster it started in `<temp dir>/ray/ray_current_cluster`, and vLLM finds its cluster
@@ -321,7 +323,7 @@ run_eval() {
     sed -u "s/^/[eval $1] /" < "$fifos/err" >&2 &
     err_pid=$!
     srun --overlap --nodes=1 --ntasks=1 --nodelist="${nodes[0]}" \
-        --environment="$eval_edf" bash -c "$2" > "$fifos/out" 2> "$fifos/err" &
+        --environment="$eval_edf" bash @@FORWARD_TERM@@ "$2" > "$fifos/out" 2> "$fifos/err" &
     eval_pid=$!
     while kill -0 "$eval_pid" 2>/dev/null; do
         if ! server_alive; then
@@ -449,6 +451,7 @@ def footer(
         _FOOTER,
         HEALTH_URL=f"http://127.0.0.1:{server_port(replicas)}/health",
         ROUTER=router_step(replicas, ranks),
+        FORWARD_TERM=shlex.quote(str(FORWARD_TERM)),
         READY_TIMEOUT=str(ready_timeout),
         POLL=str(HEALTH_POLL_SECONDS),
         SCHEDULE=_SCHEDULE,

@@ -561,6 +561,34 @@ class MainTest(unittest.TestCase):
         self.assertEqual(summary["terminal_bench_2"]["mean_reward"], 1.0)
 
 
+class StopTest(unittest.TestCase):
+    def test_a_harbor_that_ignores_sigterm_is_killed_and_sandboxes_are_deleted(self):
+        import signal
+        import threading
+
+        def fake_command(args, name, jobs_dir):
+            return ["bash", "-c", "trap '' TERM; exec sleep 30"]
+
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}),
+            mock.patch.object(run, "harbor_command", fake_command),
+            mock.patch.object(run, "HARBOR_STOP_SECONDS", 0.5),
+            mock.patch.object(run, "delete_leftover_sandboxes") as delete,
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            timer = threading.Timer(1.0, os.kill, (os.getpid(), signal.SIGTERM))
+            timer.start()
+            try:
+                code = run.main(["--benchmark", "swe_bench", "--gold", "--out-dir", d, "--sandbox", "opensandbox"])
+            finally:
+                timer.cancel()
+                signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        self.assertEqual(code, 128 + signal.SIGTERM)
+        delete.assert_called_once()
+
+
 class FakeEnvironment:
     """The parts of a Harbor environment the Dockerfile replay uses; records its commands."""
 
