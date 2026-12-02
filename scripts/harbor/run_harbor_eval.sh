@@ -242,6 +242,10 @@ wait "$RUN_PID" || STATUS=$?
 while kill -0 "$RUN_PID" 2>/dev/null; do wait "$RUN_PID" || STATUS=$?; done
 trap - TERM INT
 echo ""
+if (( STATUS == 143 )); then
+    echo "The run was stopped: not uploading its partial scores ($WORK_DIR)." >&2
+    exit $STATUS
+fi
 echo "Done. Scores and run metadata: $WORK_DIR/summary.json"
 
 if (( WANDB_UPLOAD )) && [[ -f "$WORK_DIR/summary.json" ]]; then

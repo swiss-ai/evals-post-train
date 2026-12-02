@@ -589,6 +589,34 @@ class StopTest(unittest.TestCase):
         delete.assert_called_once()
 
 
+@unittest.skipUnless(HAS_OPENSANDBOX, "needs Harbor's venv")
+class DeleteRunSandboxesTest(unittest.TestCase):
+    def test_a_failed_delete_does_not_stop_the_others(self):
+        import asyncio
+        import types
+
+        killed = []
+
+        class Manager:
+            async def list_sandbox_infos(self, sandbox_filter):
+                infos = [types.SimpleNamespace(id=i, status=types.SimpleNamespace(state="Running")) for i in range(3)]
+                return types.SimpleNamespace(sandbox_infos=infos, pagination=types.SimpleNamespace(has_next_page=False))
+
+            async def kill_sandbox(self, sandbox_id):
+                if sandbox_id == 0:
+                    raise RuntimeError("already gone")
+                await asyncio.sleep(0.05)
+                killed.append(sandbox_id)
+
+            async def close(self):
+                pass
+
+        with mock.patch("opensandbox.manager.SandboxManager.create", mock.AsyncMock(return_value=Manager())):
+            with self.assertRaisesRegex(RuntimeError, "1 of 3"):
+                asyncio.run(osb_env.delete_run_sandboxes("label", "server.example", "k"))
+        self.assertEqual(sorted(killed), [1, 2])
+
+
 class FakeEnvironment:
     """The parts of a Harbor environment the Dockerfile replay uses; records its commands."""
 
