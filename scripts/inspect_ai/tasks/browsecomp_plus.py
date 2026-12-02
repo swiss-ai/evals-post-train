@@ -1,7 +1,7 @@
 """BrowseComp-Plus (arXiv:2508.06600, https://github.com/texttron/BrowseComp-Plus): the 830 BrowseComp questions over a
-fixed corpus of 100,195 web documents, in the setup of the authors' main table. Run via `run_inspect_eval.sh --task
-scripts/inspect_ai/tasks/browsecomp_plus.py --task-arg retriever_url=<embeddings endpoint> --model-role grader=<Qwen3-32B>`;
-docs/inspect-ai.md has the full command.
+fixed corpus of 100,195 web documents, with the retriever, search tool and judge of the authors' main table. Run via
+`run_inspect_eval.sh --task scripts/inspect_ai/tasks/browsecomp_plus.py --task-arg retriever_url=<embeddings endpoint>
+--model-role grader=<Qwen3-32B>`; docs/inspect-ai.md has the full command.
 """
 
 import asyncio
@@ -250,9 +250,10 @@ def search_agent(retriever_url: str, retriever_model: str) -> Solver:
     Before a call that would leave less than a quarter of the served context for its reply, the oldest search rounds
     (a reply and its results) leave the model's view until the conversation takes at most half of it, so that the
     calls after reuse the server's prompt cache. The question and the newest round stay, and the transcript keeps
-    every round. Next prompt <= last prompt + last reply + largest round, as the server counted them. A reply the server
-    cannot parse (vLLM answers 500, as its gpt-oss parser does for some tool calls) ends the episode without an answer,
-    and Inspect does not send the call again (nor does the OpenAI client, with -M max_retries=0)."""
+    every round. The next prompt is estimated as the last prompt + the last reply + the largest earlier round, as the
+    server counted them. A reply the server cannot parse (vLLM answers 500, as its gpt-oss parser does for some tool
+    calls) ends the episode without an answer, and Inspect does not send the call again (nor does the OpenAI client,
+    with -M max_retries=0)."""
 
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         tools = [search(retriever_url, retriever_model)]
@@ -361,7 +362,7 @@ def calibration_error(beta: int = 100) -> Metric:
 @scorer(metrics=[accuracy(), stderr(), recall(), search_calls(), calibration_error()])
 def judge() -> Scorer:
     """The authors' Qwen3-32B judge of the final reply, which the `grader` role serves. An episode that ended without
-    a reply, or with an empty one, is wrong and is not judged."""
+    a reply, with an empty one, or with one longer than the judge's context, is wrong and is not judged."""
 
     async def score(state: TaskState, target: Target) -> Score:
         searches = [m for m in state.messages if m.role == "tool" and m.function == "search" and m.error is None]
@@ -374,11 +375,17 @@ def judge() -> Scorer:
             prompt = GRADER_TEMPLATE.format(
                 question=state.metadata["question"], response=reply, correct_answer=target.text
             )
-            output = await get_model(role="grader", required=True).generate(
-                [ChatMessageUser(content=prompt)], config=JUDGE
-            )
-            correct, confidence = _verdict(output.completion)
-            explanation = output.completion
+            try:
+                output = await get_model(role="grader", required=True).generate(
+                    [ChatMessageUser(content=prompt)], config=JUDGE
+                )
+            except Exception as ex:
+                if CONTEXT_FULL not in str(ex):
+                    raise
+                explanation = str(ex)
+            else:
+                correct, confidence = _verdict(output.completion)
+                explanation = output.completion
         return Score(
             value=CORRECT if correct else INCORRECT,
             answer=reply,

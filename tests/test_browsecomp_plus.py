@@ -107,15 +107,25 @@ class EpisodeTests(unittest.TestCase):
         score = _episode(_reply(""))
         self.assertEqual((score.value, score.metadata["judged"]), (INCORRECT, False))
 
+    def test_a_reply_longer_than_the_judges_context_is_wrong_and_not_judged(self):
+        grader = get_model("mockllm/grader")
+        response = httpx.Response(400, request=httpx.Request("POST", "http://judge/v1/chat/completions"))
+        refusal = "Input length (50000) exceeds model's maximum context length (40960)."
+        grader.api.generate = mock.AsyncMock(
+            side_effect=openai.BadRequestError(refusal, response=response, body=None)
+        )
+        score = _sample(_reply(), grader).scores["judge"]
+        self.assertEqual((score.value, score.metadata["judged"]), (INCORRECT, False))
 
-def _sample(outputs: list[ModelOutput]):
+
+def _sample(outputs: list[ModelOutput], grader=None):
     """One question through the task; returns its logged sample."""
     task = Task(
         dataset=[Sample(id="0", input="q", target="X", metadata={"question": "q", "evidence": ["1"]})],
         solver=bcp.search_agent("http://unused", "m"),
         scorer=bcp.judge(),
     )
-    grader = get_model("mockllm/grader", custom_outputs=[ModelOutput.from_content("mockllm", "correct: yes")])
+    grader = grader or get_model("mockllm/grader", custom_outputs=[ModelOutput.from_content("mockllm", "correct: yes")])
     with mock.patch.object(bcp, "_search", mock.AsyncMock(return_value=HITS)), tempfile.TemporaryDirectory() as logs:
         log = inspect_eval(
             task, model=get_model("mockllm/m", custom_outputs=outputs), model_roles={"grader": grader},
@@ -131,8 +141,8 @@ def _sent(sample) -> list[int]:
 
 class ContextTests(unittest.TestCase):
     def test_the_model_sees_the_question_and_the_newest_rounds(self):
-        # Context 1000: before the 4th call the next prompt is at most 700 + 50 + 300 > 750, so the oldest rounds of
-        # 300 tokens leave the model's view until it is at most 500: both the 1st and the 2nd. The transcript keeps them
+        # Context 1000: before the 4th call the next prompt is estimated as 700 + 50 + 300 > 750, so the oldest rounds
+        # of 300 tokens leave the model's view until it is at most 500: both the 1st and the 2nd. The transcript keeps them
         reply = ModelOutput.from_content("mockllm", "Exact Answer: X")
         reply.usage = ModelUsage(input_tokens=760, output_tokens=10)
         with mock.patch.object(bcp, "_served_context", mock.AsyncMock(return_value=1000)):

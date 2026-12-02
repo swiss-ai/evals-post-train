@@ -185,12 +185,12 @@ python -m scripts.results.update_wandb_inspect --entity <entity> --project <proj
 - A long conversation goes on. Before a call that would leave less than a quarter of the model's context for its reply, the oldest search rounds (a reply and its results) leave what the model sees until the conversation takes at most half of the context; the question and the newest round stay, and the log keeps every round. Serve each model with its full context window (`--max-model-len`): the task reads it from the server. The authors' agents also go on: OpenAI's API drops turns from the middle, vLLM drops tokens from the start (the question first), and their Qwen agent keeps the newest 58,000 tokens.
 - A reply without text is wrong. The authors' gpt-oss agent draws such a reply again.
 - A reply the server cannot parse is wrong. Without the tool grammar (see `strict_tools` below), vLLM's gpt-oss parser answers some tool calls with an HTTP 500. The task ends the question there and does not send the call again (see `max_retries` below).
-- A model call has no token limit of its own. The authors' agents stop each call at 10,000 tokens, which cuts the reasoning of models that think long before they search.
+- A model call has no token limit of its own. The authors' agents stop each call at 10,000 tokens, which cuts the reasoning of models that think long before they search. A final reply longer than the judge's context (40,960 tokens for Qwen3-32B) is wrong and is not judged.
 - An earlier turn goes back as the model wrote it. Inspect's OpenAI-compatible providers put a newline before the text of each earlier turn, which Chonk on the Apertus 2 server copies and lengthens until a reply is only newlines; the task replaces that conversion (`inspect_ai.model._openai.openai_assistant_content`).
 
 Pass three model arguments after `--`:
 
-- `-M strict_tools=false`. Inspect marks each tool `strict` on an OpenAI-compatible server. vLLM then forces the tool calls of some models through a grammar (for example with the `qwen3_coder` and `openai` tool parsers), and the Apertus 2 server refuses strict tools.
+- `-M strict_tools=false`. The authors' vLLM servers had no tool grammar. Inspect marks each tool `strict` on an OpenAI-compatible server. vLLM then forces the tool calls of some models through a grammar (for example with the `qwen3_coder` and `openai` tool parsers), and the Apertus 2 server refuses strict tools.
 - `-M client_timeout=86400`. Inspect's HTTP client gives up on a call after 600 seconds and draws the reply again; a long reply takes longer than that.
 - `-M max_retries=0`. The OpenAI client sends a call that failed with a server error twice more, and each time the model draws a new reply.
 
