@@ -3,8 +3,11 @@ authors' evaluate_run.py computes them, and the episode rules through inspect_ai
 retriever."""
 
 import asyncio
+import json
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
 import httpx
@@ -41,7 +44,7 @@ def _eval(episodes: list[list[ModelOutput]], grades: list[str]):
         Sample(id=str(i), input="q", target="X", metadata={"question": "q", "evidence": ["1", "3"]})
         for i in range(len(episodes))
     ]
-    task = Task(dataset=samples, solver=bcp.search_agent("http://unused", "m"), scorer=bcp.judge())
+    task = Task(dataset=samples, solver=bcp.search_agent("http://unused"), scorer=bcp.judge())
     model = get_model("mockllm/m", custom_outputs=[o for episode in episodes for o in episode])
     grader = get_model("mockllm/grader", custom_outputs=[ModelOutput.from_content("mockllm", g) for g in grades])
     with mock.patch.object(bcp, "_search", mock.AsyncMock(return_value=HITS)), tempfile.TemporaryDirectory() as logs:
@@ -122,7 +125,7 @@ def _sample(outputs: list[ModelOutput], grader=None):
     """One question through the task; returns its logged sample."""
     task = Task(
         dataset=[Sample(id="0", input="q", target="X", metadata={"question": "q", "evidence": ["1"]})],
-        solver=bcp.search_agent("http://unused", "m"),
+        solver=bcp.search_agent("http://unused"),
         scorer=bcp.judge(),
     )
     grader = grader or get_model("mockllm/grader", custom_outputs=[ModelOutput.from_content("mockllm", "correct: yes")])
@@ -200,6 +203,49 @@ class ContextTests(unittest.TestCase):
         score = sample.scores["judge"]
         self.assertEqual(len(attempts), 2)
         self.assertEqual((score.value, score.metadata["search_calls"], score.metadata["judged"]), (INCORRECT, 1, False))
+
+
+class RetrieverTests(unittest.TestCase):
+    def test_a_query_the_retriever_refuses_reaches_the_model_as_an_error(self):
+        bodies = []
+
+        class Retriever(BaseHTTPRequestHandler):
+            def do_POST(self):
+                bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                hits = [{"docid": "1", "score": 9.5}]
+                status, body = (400, {"error": "too many clauses"}) if len(bodies) == 1 else (200, hits)
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Retriever)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        task = Task(
+            dataset=[Sample(id="0", input="q", target="X", metadata={"question": "q", "evidence": ["1"]})],
+            solver=bcp.search_agent(f"http://127.0.0.1:{server.server_port}"),
+            scorer=bcp.judge(),
+        )
+        grader = get_model("mockllm/grader", custom_outputs=[ModelOutput.from_content("mockllm", "correct: yes")])
+        model = get_model("mockllm/m", custom_outputs=[_call(), _call(), *_reply()])
+        with (
+            mock.patch.object(bcp, "_corpus"),
+            mock.patch.object(bcp, "_snippet", side_effect=lambda docid: f"text of {docid}"),
+            tempfile.TemporaryDirectory() as logs,
+        ):
+            log = inspect_eval(task, model=model, model_roles={"grader": grader}, display="none", log_dir=logs)[0]
+            sample = log.samples[0]
+        server.shutdown()
+        results = [m for m in sample.messages if m.role == "tool"]
+        self.assertEqual(bodies, [{"query": "x", "k": 5}] * 2)
+        self.assertIn("too many clauses", results[0].error.message)
+        self.assertEqual(json.loads(results[1].text), [{"docid": "1", "score": 9.5, "snippet": "text of 1"}])
+        metadata = sample.scores["judge"].metadata
+        self.assertEqual((metadata["search_calls"], metadata["recall"]), (1, 1.0))
 
 
 if __name__ == "__main__":

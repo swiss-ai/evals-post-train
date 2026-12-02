@@ -196,21 +196,23 @@ Pass three model arguments after `--`:
 
 The task needs two more servers:
 
-- the retriever: Qwen3-Embedding-8B in float16, the model and precision of the authors' index, given with `--task-arg retriever_url=...`;
+- the retriever: BM25 over the authors' index (`scripts/inspect_ai/browsecomp_plus_bm25.py`), given with `--task-arg retriever_url=...`. It needs Java 21, `pyserini==1.2.0` and `openai==1.97.0`, the authors' versions. Pyserini 1.2.0 creates an OpenAI client without a key when it loads, and `openai` 3.62.2 refuses that.
 - the judge: Qwen3-32B, the authors' judge, as the `grader` role. The task sets the judge's prompt and sampling.
 
+The authors' main table pairs each model with two retrievers, BM25 and Qwen3-Embedding-8B. This task uses BM25, because its scores track live BrowseComp: with it, o3 and GPT-5 score within 3 points of their live results, while Qwen3-Embedding-8B adds about 16 points. A strong retriever also hides how well a model searches: two agents 19 points apart on the live web score the same with it ([DR Tulu 2](https://allenai.org/papers/dr-tulu2), Table 2).
+
 ```bash
-vllm serve Qwen/Qwen3-Embedding-8B --revision 1d8ad4ca9b3dd8059ad90a75d4983776a23d44af --runner pooling --dtype float16 --port 8001
+conda create -y -p bm25-env -c conda-forge python=3.12 openjdk=21
+bm25-env/bin/pip install pyserini==1.2.0 pyjnius==1.6.1 openai==1.97.0
+bm25-env/bin/python scripts/inspect_ai/browsecomp_plus_bm25.py --port 8001
 vllm serve Qwen/Qwen3-32B --served-model-name qwen3-32b --port 8002
 JUDGE_BASE_URL=http://<node>:8002/v1 JUDGE_API_KEY=local scripts/inspect_ai/run_inspect_eval.sh \
   --task scripts/inspect_ai/tasks/browsecomp_plus.py --model <model> --api-base-url <url> \
-  --task-arg retriever_url=http://<node>:8001/v1 --model-role grader=openai-api/judge/qwen3-32b \
+  --task-arg retriever_url=http://<node>:8001 --model-role grader=openai-api/judge/qwen3-32b \
   -- -M strict_tools=false -M client_timeout=86400 -M max_retries=0
 ```
 
-On Beverin (MI300A, `containers/env_vllm_rocm_0.30.0.toml`), start the retriever with `TORCH_BLAS_PREFER_HIPBLASLT=0`. Its float16 matrix products then use rocBLAS: with hipBLASLt, PyTorch's default on ROCm, one embedding request takes more than a minute.
-
-The metrics are those of the authors' `scripts_evaluation/evaluate_run.py`: `accuracy`, `recall` (the share of a question's evidence documents that its searches returned), `search_calls` and `calibration_error`. Accuracy, recall and calibration error are fractions; the authors give them in percent. The first run downloads about 6 GB into the Hugging Face cache: the questions, the corpus and the index.
+The metrics are those of the authors' `scripts_evaluation/evaluate_run.py`: `accuracy`, `recall` (the share of a question's evidence documents that its searches returned), `search_calls` and `calibration_error`. Accuracy, recall and calibration error are fractions; the authors give them in percent. The first run downloads about 4.5 GB into the Hugging Face cache: the questions and the corpus. The retriever downloads its index, 2.2 GB.
 
 An episode is long: dozens of model calls, with a conversation that grows to the model's context. Two settings keep a run fast:
 
