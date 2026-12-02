@@ -94,6 +94,36 @@ class RunArgsTest(unittest.TestCase):
                 other.assert_not_awaited()
         self.assertEqual(agent.name(), "opencode")  # results record it as opencode
 
+    @unittest.skipUnless(HAS_HARBOR, "needs harbor")
+    def test_a_failed_mounted_opencode_run_leaves_diagnostics_and_still_fails(self):
+        from scripts.harbor import mounted_opencode as mounted
+
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = mounted.MountedOpenCode(logs_dir=Path(tmp), model_name="local/m")
+            for failure, broken_diagnostics in ((None, False), (RuntimeError("exit 137"), False), (RuntimeError("exit 137"), True)):
+                commands = []
+
+                async def as_root(environment, command, **kwargs):
+                    commands.append(command)
+                    if broken_diagnostics:
+                        raise OSError("sandbox gone")
+
+                with mock.patch.object(mounted.OpenCode, "run", new=mock.AsyncMock(side_effect=failure)) as upstream, \
+                        mock.patch.object(agent, "exec_as_root", new=as_root):
+                    if failure:
+                        with self.assertRaisesRegex(RuntimeError, "exit 137"):  # the trial's own error, never the diagnostics'
+                            asyncio.run(agent.run("fix it", mock.Mock(), mock.Mock()))
+                    else:
+                        asyncio.run(agent.run("fix it", mock.Mock(), mock.Mock()))
+                upstream.assert_awaited_once()
+                self.assertIn("memory.log", commands[0])  # sampling starts before the agent does
+                self.assertEqual(len(commands), 2 if failure else 1)
+                if failure:
+                    for what in ("dmesg", "memory.events", "overcommit_memory", "diagnostics.txt"):
+                        self.assertIn(what, commands[1])
+        for command in (mounted.MEMORY_SAMPLER.replace("{log}", "/logs/agent"), mounted.DIAGNOSTICS.format(log="/logs/agent")):
+            self.assertEqual(subprocess.run(["bash", "-n", "-c", command]).returncode, 0, command)
+
     def test_model_tunnel_is_for_in_sandbox_agents_on_opensandbox(self):
         base = ["--benchmark", "swe_bench", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1", "--out-dir", "w",
                 "--chisel-dir", "/c"]

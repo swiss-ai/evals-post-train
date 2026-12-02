@@ -8,10 +8,28 @@ run.py uses this agent for `--agent opencode --sandbox opensandbox`; other sandb
 
 from harbor.agents.installed.opencode import OpenCode
 from harbor.environments.base import BaseEnvironment
+from harbor.models.agent.context import AgentContext
 
 # What the OpenSandbox server mounts (checked in a sandbox on 2026-12-02); bump together with the server's mount.
 OPENCODE_VERSION = "1.17.11"
 MOUNTED_BINARY = f"/opt/rl-tools/opencode/{OPENCODE_VERSION}/opencode"
+
+# What a failed run leaves behind, to tell why a process died (exit 137 is a kill: by the kernel, or by whoever ran it).
+# Both files go to the agent's log directory, which Harbor downloads with the trial.
+_RSS = "for p in /proc/[0-9]*; do awk '/^Name:/{n=$2} /^VmRSS:/{print $2, n}' $p/status 2>/dev/null; done | sort -rn | head -5"
+MEMORY_SAMPLER = (
+    "nohup sh -c 'while :; do echo \"== $(date -u +%T) $(grep MemAvailable /proc/meminfo)\"; "
+    + _RSS.replace("'", "'\\''")
+    + "; sleep 2; done' > {log}/memory.log 2>&1 &"
+)
+DIAGNOSTICS = (
+    "{{ date -u; echo '--- dmesg'; dmesg 2>&1 | tail -n 60; echo '--- cgroup'; "
+    "for f in /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.current; "
+    "do echo \"$f: $(cat $f 2>&1 | tr '\\n' ' ')\"; done; echo '--- meminfo'; head -n 5 /proc/meminfo; "
+    "echo \"overcommit_memory: $(cat /proc/sys/vm/overcommit_memory)\"; echo '--- biggest processes (kB)'; "
+    + _RSS.replace("{", "{{").replace("}", "}}")
+    + "; }} > {log}/diagnostics.txt 2>&1"
+)
 
 
 class MountedOpenCode(OpenCode):
@@ -27,3 +45,19 @@ class MountedOpenCode(OpenCode):
             command=f"if [ ! -x {MOUNTED_BINARY} ]; then echo 'no OpenCode mounted at {MOUNTED_BINARY}' >&2; exit 1; fi; "
             f"ln -sf {MOUNTED_BINARY} /usr/local/bin/opencode && opencode --version",
         )
+
+    async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
+        log = self.environment_logs_dir.as_posix()
+        await self._best_effort(environment, MEMORY_SAMPLER.replace("{log}", log), "start the memory sampler")
+        try:
+            await super().run(instruction, environment, context)
+        except Exception:
+            await self._best_effort(environment, DIAGNOSTICS.format(log=log), "save diagnostics")
+            raise
+
+    async def _best_effort(self, environment: BaseEnvironment, command: str, what: str) -> None:
+        """As root (dmesg needs it). Diagnostics must never change a trial's outcome."""
+        try:
+            await self.exec_as_root(environment, command=command, timeout_sec=60)
+        except Exception as exc:
+            self.logger.warning(f"could not {what}: {exc}")
