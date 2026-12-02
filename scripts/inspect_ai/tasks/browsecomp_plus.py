@@ -37,6 +37,7 @@ from inspect_ai.scorer import (
 )
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from inspect_ai.tool import Tool, tool
+from tenacity import RetryError
 from tokenizers import Tokenizer
 
 QUERIES = ("Tevatron/browsecomp-plus", "144cff8e35b5eaef7e526346aa60774a9deb941f", 6, "test")
@@ -249,7 +250,9 @@ def search_agent(retriever_url: str, retriever_model: str) -> Solver:
     Before a call that would leave less than a quarter of the served context for its reply, the oldest search rounds
     (a reply and its results) leave the model's view until the conversation takes at most half of it, so that the
     calls after reuse the server's prompt cache. The question and the newest round stay, and the transcript keeps
-    every round. Next prompt <= last prompt + last reply + largest round, as the server counted them."""
+    every round. Next prompt <= last prompt + last reply + largest round, as the server counted them. A reply the server
+    cannot parse (vLLM answers 500, as its gpt-oss parser does for some tool calls) ends the episode without an answer,
+    and Inspect does not send the call again (nor does the OpenAI client, with -M max_retries=0)."""
 
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         tools = [search(retriever_url, retriever_model)]
@@ -270,9 +273,14 @@ def search_agent(retriever_url: str, retriever_model: str) -> Solver:
                         hidden += 1
             view = state.messages[:head] + [m for messages, _ in rounds[hidden:] for m in messages]
             try:
-                state.output = await model.generate(view, tools)
+                # max_retries=0: Inspect would otherwise send a failed call again, drawing a new reply
+                state.output = await model.generate(view, tools, config=GenerateConfig(max_retries=0))
             except Exception as ex:
-                if CONTEXT_FULL not in str(ex):
+                # An error Inspect retries comes, once max_retries is used up, inside tenacity's RetryError
+                error = ex.last_attempt.exception() if isinstance(ex, RetryError) else ex
+                if getattr(error, "status_code", None) == 500:
+                    break
+                if CONTEXT_FULL not in str(error):
                     raise
                 if hidden >= len(rounds) - 1:
                     break

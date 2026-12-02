@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import httpx
+import openai
 from inspect_ai import Task
 from inspect_ai import eval as inspect_eval
 from inspect_ai.dataset import Sample
@@ -147,11 +149,11 @@ class ContextTests(unittest.TestCase):
                 self.model = real()
                 self.api = self.model.api
 
-            async def generate(self, input, tools):
+            async def generate(self, input, tools, config=None):
                 if len(input) == 5 and not refused:
                     refused.append(True)
                     raise RuntimeError("This model's maximum context length is 1000 tokens.")
-                return await self.model.generate(input, tools)
+                return await self.model.generate(input, tools, config=config)
 
         def get(*args, **kwargs):
             return real(*args, **kwargs) if args or kwargs else Refusing()
@@ -160,6 +162,34 @@ class ContextTests(unittest.TestCase):
             sample = _sample([_call(), _call(), _call(), *_reply()])
         self.assertEqual(_sent(sample), [1, 3, 3, 5])
         self.assertEqual(sample.scores["judge"].metadata["search_calls"], 3)
+
+    def test_a_reply_the_server_cannot_parse_ends_the_question(self):
+        # vLLM answers 500 when its parser cannot read a reply; Inspect's openai-api provider retries a 500
+        real = bcp.get_model
+        attempts = []
+
+        def get(*args, **kwargs):
+            model = real(*args, **kwargs)
+            if args or kwargs:
+                return model
+            api_generate = model.api.generate
+
+            async def generate(*a, **kw):
+                attempts.append(True)
+                if len(attempts) == 2:
+                    response = httpx.Response(500, request=httpx.Request("POST", "http://vllm/v1/chat/completions"))
+                    raise openai.InternalServerError("Internal Server Error", response=response, body=None)
+                return await api_generate(*a, **kw)
+
+            model.api.generate = generate
+            model.api.should_retry = lambda ex: True
+            return model
+
+        with mock.patch.object(bcp, "get_model", side_effect=get):
+            sample = _sample([_call(), _call(), *_reply()])
+        score = sample.scores["judge"]
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual((score.value, score.metadata["search_calls"], score.metadata["judged"]), (INCORRECT, 1, False))
 
 
 if __name__ == "__main__":
