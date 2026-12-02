@@ -101,5 +101,8 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
             elif runner.out_flag:
                 rest += [runner.out_flag, f"{os.environ.get('LOGS_ROOT') or 'logs'}/{framework}/{suite['name']}/{served}/{bench['task']}"]
             argv = runner.argv(scheduling, bench["task"], [*rest, *flags], sbatch_flags)
+            if bench.get("env"):
+                # The row's judge settings (not secrets): `env` sets them for the launcher, whose Slurm jobs inherit them.
+                argv = ["env", *(f"{k}={v}" for k, v in bench["env"].items()), *argv]
             rows.append({"setup": setup_name, "label": bench["label"], "framework": framework, "argv": argv})
     return rows

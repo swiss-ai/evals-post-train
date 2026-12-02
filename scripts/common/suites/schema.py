@@ -136,6 +136,15 @@ def validate(suite):
             if not isinstance(bench["flags"], list) or not all(isinstance(f, str) for f in bench["flags"]):
                 raise ValueError(f"{where}: flags must be a list of strings")
             _no_reserved(f"{where}: flags", bench["framework"], {}, bench["flags"])
+        if "env" in bench:
+            env = bench["env"]
+            if bench["framework"] != "lm_eval":
+                raise ValueError(f"{where}: env is for the lm_eval framework only (its judge settings)")
+            if not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
+                raise ValueError(f"{where}: env must be an object of strings")
+            secret = sorted(k for k in env if k.endswith(("_KEY", "_TOKEN")))
+            if secret:
+                raise ValueError(f"{where}: env may not hold a secret ({secret[0]}): export it in the shell that launches the run")
         if "key" not in bench["metric"]:
             raise ValueError(f"{where}: metric.key is required (null if not checked yet)")
     if not suite["setups"]:
