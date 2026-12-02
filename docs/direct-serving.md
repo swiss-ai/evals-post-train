@@ -16,24 +16,23 @@ The serving half is model-launch's rendering of a serving job (head and follower
 
 The router pins each request to one data-parallel rank of one replica (vLLM's `X-data-parallel-rank` header). A chat that grows turn by turn goes back to the engine that answered the longest part of its message list, where its history is still in the prefix cache, unless that engine has more than 4 requests more than the idlest one. Anything else goes to the least busy engine. A caller that gives up on a request closes it on the engine too. Requests without a message list (`/v1/completions`) are only balanced.
 
-For agent traffic this is the fast layout. The Chonk setups of `configs/suites/apertus2/chonk/posttrain/agentic_models_serving.json` (the SWE and Terminal expert suites) are 20 replicas of one node, DP4 EP4: expert parallelism steps every rank of a replica together, so a replica inside one node never waits on the network, and one engine's long prefill stalls only the other three. Measured on Clariden (2026-12-02, chonk-lc-131k-v0.3, a synthetic load shaped on SWE-bench OpenCode trials with a quarter of the requests generating without end; per server):
+For agent traffic this is the fast layout. The Chonk setups of `configs/suites/apertus2/chonk/posttrain/agentic_models_serving.json` (the SWE and Terminal expert suites) are 20 replicas of one node, DP4 EP4: expert parallelism steps every rank of a replica together, so a replica inside one node never waits on the network, and one engine's long prefill stalls only the other three. They use `--data-parallel-backend mp`: with Ray, one of about 69 one-node replica launches hung at start-up (another process answered an engine's rendezvous port), and the job then holds its nodes until `--ready-timeout`. Measured on Clariden (2026-12-02, chonk-lc-131k-v0.3, a synthetic load shaped on SWE-bench OpenCode trials with a quarter of the requests generating without end; per server):
 
 | Server | Requests in flight | Affinity | Turn p50 | Decode per request | Turns/s |
 |---|---|---|---|---|---|
 | 2 nodes, DP8 EP8 | 80 | no | 13.5 s | 4.7 tok/s | 2.4 |
-| 2 nodes, DP8 EP8 | 80 | yes | 5.8 s | 11.7 tok/s | 7.2 |
-| 1 node, DP4 EP4 | 20 | yes | 2.7 s | 25.6 tok/s | 3.7 |
+| 2 nodes, DP8 EP8 | 80 | yes | 5.4 s | 12.7 tok/s | 8.1 |
+| 1 node, DP4 EP4 | 20 | yes | 2.7 s | 23.9 tok/s | 3.7 |
 | 1 node, DP4 EP4 | 7 | yes | 1.5 s | 50.9 tok/s | 2.5 |
 
-The whole 20-node job (all replicas ready after 5 minutes, chat requests through the router, same shape of load; its replies came out shorter than asked, so compare decode and first token rather than turn time with the table above):
+The whole 20-node job (chat requests through the router, same shape of load; the model ends many replies before the length asked for, so compare decode and first token rather than turn time with the table above):
 
 | Requests in flight, all replicas | First token p50 | Turn p50 | Decode per request |
 |---|---|---|---|
-| 80 | 0.32 s | 0.8 s | 55 tok/s |
-| 200 | 0.38 s | 1.2 s | 30 tok/s |
-| 400 | 0.47 s | 1.9 s | 19 tok/s |
+| 80 | 0.29 s | 0.75 s | 56 tok/s |
+| 400 | 0.39 s | 1.7 s | 19 tok/s |
 
-No request failed, 93 to 97% of prompt tokens came from the prefix cache, and the engines were idle again once the callers gave up. For scale, a live 2-node server under 80 SWE-bench trials decoded about 11 tok/s per request and hit the cache for 79%. A Harbor run through the router, `--model-tunnel` included, has not been made yet.
+All replicas were ready after under 4 minutes and no request failed. In the same test with the Ray backend (200 requests in flight: 0.37 s, 1.3 s, 28 tok/s), 93 to 97% of prompt tokens came from the prefix cache, and the engines were idle again once the callers gave up. For scale, a live 2-node server under 80 SWE-bench trials decoded about 11 tok/s per request and hit the cache for 79%. A Harbor run through the router, `--model-tunnel` included, has not been made yet.
 
 One row of a suite is one job, so each benchmark gets its own 20 nodes:
 

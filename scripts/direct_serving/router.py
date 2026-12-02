@@ -28,18 +28,19 @@ RANK_HEADER = "X-data-parallel-rank"
 
 
 def prefix_keys(body: bytes) -> list[str]:
-    """A key for every prefix of the request's message list that is a conversation of its own:
-    two messages or more, since the system prompt alone is shared by every one of them."""
+    """A key for every prefix of the request's message list that is a conversation of its own: one that
+    holds more than the system prompt, which every conversation shares."""
     try:
         messages = json.loads(body)["messages"]
     except (ValueError, KeyError, TypeError):
         return []
     if not isinstance(messages, list):
         return []
-    digest, keys = hashlib.sha256(), []
-    for number, message in enumerate(messages, start=1):
+    digest, keys, own = hashlib.sha256(), [], False
+    for message in messages:
         digest.update(json.dumps(message, sort_keys=True).encode() + b"\n")
-        if number >= 2:
+        own = own or not (isinstance(message, dict) and message.get("role") in ("system", "developer"))
+        if own:
             keys.append(digest.hexdigest())
     return keys
 
@@ -77,7 +78,9 @@ def application(backends: list[str], ranks: int) -> web.Application:
         # No limit on connections or on how long a reply takes: the callers set their own.
         async with aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=None, sock_connect=30),
-            connector=aiohttp.TCPConnector(limit=0),
+            # A new connection per request: vLLM closes an idle one after 5 s, and a request sent into
+            # that moment would fail. Setting one up costs nothing next to generating a reply.
+            connector=aiohttp.TCPConnector(limit=0, force_close=True),
             auto_decompress=False,
         ) as session:
             app["session"] = session

@@ -87,8 +87,10 @@ class SuiteTests(unittest.TestCase):
                 self.assertEqual(own, shared, model)
                 self.assertEqual((launch.pop("nodes"), launch.pop("replicas")), (1, 20))
                 args, shared_args = launch.pop("framework_args"), shared_launch.pop("framework_args")
-                size = shared_args.index("--data-parallel-size") + 1
-                self.assertEqual(args, [*shared_args[:size], "4", *shared_args[size + 1:]])
+                # a replica is one node: 4 ranks, and no Ray
+                for flag, value in (("--data-parallel-size", "4"), ("--data-parallel-backend", "mp")):
+                    shared_args[shared_args.index(flag) + 1] = value
+                self.assertEqual(args, shared_args)
                 del shared_launch["nodes"]
                 self.assertEqual(launch, shared_launch)
 

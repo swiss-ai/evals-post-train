@@ -2,6 +2,7 @@ import asyncio
 import json
 import unittest
 
+import aiohttp
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
@@ -9,7 +10,9 @@ from scripts.direct_serving import router
 
 
 def _chat(*texts: str) -> bytes:
-    return json.dumps({"messages": [{"role": "user", "content": text} for text in texts]}).encode()
+    """A request whose messages hold `texts`; one that reads "system" is a system message."""
+    messages = [{"role": "system" if text == "system" else "user", "content": text} for text in texts]
+    return json.dumps({"messages": messages}).encode()
 
 
 class TargetTests(unittest.TestCase):
@@ -25,6 +28,13 @@ class TargetTests(unittest.TestCase):
         picked = {targets.pick(router.prefix_keys(_chat("system", f"task {number}"))) for number in range(4)}
 
         self.assertEqual(len(picked), 4)
+
+    def test_a_chat_without_a_system_prompt_keeps_its_engine_from_the_first_turn(self) -> None:
+        targets = router.Targets(["a", "b"], ranks=2)
+        first = targets.pick(router.prefix_keys(_chat("task")))
+        targets.pick(router.prefix_keys(_chat("another task")))
+
+        self.assertEqual(targets.pick(router.prefix_keys(_chat("task", "reply", "output"))), first)
 
     def test_a_busy_engine_loses_its_chat_to_an_idle_one(self) -> None:
         targets = router.Targets(["a", "b"], ranks=1, slack=2)
@@ -91,6 +101,38 @@ class ProxyTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_replica_that_cannot_be_reached_is_a_502(self) -> None:
         client = await self._client(["http://127.0.0.1:1"])
         self.assertEqual((await client.post("/v1/chat/completions", data=b"{}")).status, 502)
+
+    async def test_a_replica_that_closes_idle_connections_costs_no_request(self) -> None:
+        # vLLM does after 5 s. This one closes whenever a second request arrives on a connection.
+        async def answer_once(reader, writer):
+            await reader.read(65536)
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            await writer.drain()
+            await reader.read(65536)
+            writer.close()
+
+        server = await asyncio.start_server(answer_once, "127.0.0.1", 0)
+        self.addCleanup(server.close)
+        client = await self._client([f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"])
+
+        statuses = [(await client.post("/v1/chat/completions", data=b"{}")).status for _ in range(3)]
+
+        self.assertEqual(statuses, [200, 200, 200])
+
+    async def test_a_reply_that_breaks_off_is_not_passed_on_as_complete(self) -> None:
+        async def half(reader, writer):
+            await reader.read(65536)
+            writer.write(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\ndata\r\n")
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_server(half, "127.0.0.1", 0)
+        self.addCleanup(server.close)
+        client = await self._client([f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"])
+
+        reply = await client.post("/v1/chat/completions", data=b"{}")
+        with self.assertRaises(aiohttp.ClientPayloadError):
+            await reply.read()
 
     async def test_a_caller_that_gives_up_closes_the_replicas_request(self) -> None:
         closed = asyncio.Event()
