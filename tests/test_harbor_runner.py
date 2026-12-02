@@ -91,7 +91,14 @@ class RunArgsTest(unittest.TestCase):
                 self.assertIn(f"ln -sf {mounted.MOUNTED_BINARY} /usr/local/bin/opencode", command)
                 for download in ("npm", "curl", "apt", "nvm"):
                     self.assertNotIn(download, command)
-                other.assert_not_awaited()
+                other.assert_awaited_once()
+                self.assertEqual(other.await_args.kwargs["command"], mounted.SKIP_PLUGIN_INSTALL)
+            # What it writes is what OpenCode's check reads: node_modules, and the library in the lock file's root.
+            subprocess.run(["bash", "-c", mounted.SKIP_PLUGIN_INSTALL], env={**os.environ, "HOME": tmp}, check=True)
+            config = Path(tmp) / ".config" / "opencode"
+            self.assertTrue((config / "node_modules").is_dir())
+            lock = json.loads((config / "package-lock.json").read_text())
+            self.assertIn("@opencode-ai/plugin", lock["packages"][""]["dependencies"])
         self.assertEqual(agent.name(), "opencode")  # results record it as opencode
 
     @unittest.skipUnless(HAS_HARBOR, "needs harbor")

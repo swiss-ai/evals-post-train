@@ -14,6 +14,15 @@ from harbor.models.agent.context import AgentContext
 OPENCODE_VERSION = "1.17.11"
 MOUNTED_BINARY = f"/opt/rl-tools/opencode/{OPENCODE_VERSION}/opencode"
 
+# At startup OpenCode installs its plugin library into its config directory, in the background, with its built-in npm,
+# and that install's memory can outgrow the sandbox: the kernel then kills OpenCode (exit 137; reproduced with 1.17.11 in
+# 4 GB SWE-bench sandboxes). It skips the install when the directory has node_modules and a lock file listing the
+# library, so both are put there, empty: we use no plugins. Tied to 1.17.11's check (packages/core/src/npm.ts).
+SKIP_PLUGIN_INSTALL = (
+    "mkdir -p ~/.config/opencode/node_modules && "
+    """echo '{"packages":{"":{"dependencies":{"@opencode-ai/plugin":"*"}}}}' > ~/.config/opencode/package-lock.json"""
+)
+
 # What a failed run leaves behind, to tell why a process died (exit 137 is a kill: by the kernel, or by whoever ran it).
 # Both files go to the agent's log directory, which Harbor downloads with the trial.
 _RSS = "for p in /proc/[0-9]*; do awk '/^Name:/{n=$2} /^VmRSS:/{print $2, n}' $p/status 2>/dev/null; done | sort -rn | head -5"
@@ -45,6 +54,7 @@ class MountedOpenCode(OpenCode):
             command=f"if [ ! -x {MOUNTED_BINARY} ]; then echo 'no OpenCode mounted at {MOUNTED_BINARY}' >&2; exit 1; fi; "
             f"ln -sf {MOUNTED_BINARY} /usr/local/bin/opencode && opencode --version",
         )
+        await self.exec_as_agent(environment, command=SKIP_PLUGIN_INSTALL)  # in the home of the user who runs it
 
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         log = self.environment_logs_dir.as_posix()
