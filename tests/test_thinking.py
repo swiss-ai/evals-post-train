@@ -118,7 +118,7 @@ class InspectThinkingTest(unittest.TestCase):
 
     def test_a_literal_extra_body_is_called_out(self):
         done = _inspect(enable="--enable-thinking", extra_args=("--extra-body", "{}"))
-        self.assertIn("replaces the min-p/repetition-penalty/thinking", done.stderr)
+        self.assertIn("replaces the top-k/min-p/repetition-penalty/thinking", done.stderr)
 
     def test_invalid_effort_stops_the_run(self):
         done = _inspect(effort="extreme")

@@ -513,7 +513,7 @@ async def replace_egress_policy(sandbox: Any, policy: Any) -> None:
 
 async def delete_run_sandboxes(run_label: str, server: Optional[str] = None, api_key: Optional[str] = None) -> int:
     """Kills every sandbox of the run; returns how many. Lists all pages before the first kill,
-    which would shift them."""
+    which would shift them. A kill that fails does not stop the others; it raises after them."""
     from opensandbox.config import ConnectionConfig
     from opensandbox.manager import SandboxManager
     from opensandbox.models.sandboxes import SandboxFilter
@@ -536,7 +536,10 @@ async def delete_run_sandboxes(run_label: str, server: Optional[str] = None, api
             if not page.pagination.has_next_page:
                 break
             page_number += 1
-        await asyncio.gather(*(manager.kill_sandbox(sandbox_id) for sandbox_id in live))
+        results = await asyncio.gather(*(manager.kill_sandbox(i) for i in live), return_exceptions=True)
+        errors = [r for r in results if isinstance(r, BaseException)]
+        if errors:
+            raise RuntimeError(f"{len(errors)} of {len(live)} sandboxes could not be deleted, first: {errors[0]!r}")
         return len(live)
     finally:
         await manager.close()

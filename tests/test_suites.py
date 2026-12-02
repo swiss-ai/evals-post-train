@@ -68,15 +68,31 @@ class SuiteTests(unittest.TestCase):
         full = suites.load(SUITE)["setups"]
         for name in ("chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"):
             self.assertIn(name, full)
-        # the expert suites pick Chonk v0.2 and v0.3 from it, as the same setups
-        for name in (SWE_SUITE, TERMINAL_SUITE, MATH_SUITE):
+        # the math expert suite picks Chonk v0.2 and v0.3 from it, as the same setups
+        picked = suites.load(MATH_SUITE)["setups"]
+        self.assertEqual(list(picked), ["chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903"])
+        for model, setup in picked.items():
+            self.assertEqual(setup, full[model])
+
+    def test_the_agentic_suites_serve_the_same_models_on_20_nodes(self):
+        # agentic_models_serving.json may change how a model is served, nothing about how it is asked
+        full = suites.load(SUITE)["setups"]
+        for name in (SWE_SUITE, TERMINAL_SUITE):
             picked = suites.load(name)["setups"]
-            expected = ["chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903"]
-            if name != MATH_SUITE:
-                expected.append("r1-2026-11-18")  # the RL expert checkpoint, for the SWE and Terminal suites
-            self.assertEqual(list(picked), expected, name)
+            self.assertEqual(list(picked), ["chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"])
             for model, setup in picked.items():
-                self.assertEqual(setup, full[model])
+                shared, own = dict(full[model]), dict(setup)
+                shared_launch, launch = dict(shared.pop("launch")), dict(own.pop("launch"))
+                del shared["description"], own["description"]
+                self.assertEqual(own, shared, model)
+                self.assertEqual((launch.pop("nodes"), launch.pop("replicas")), (1, 20))
+                args, shared_args = launch.pop("framework_args"), shared_launch.pop("framework_args")
+                # a replica is one node: 4 ranks, and no Ray
+                for flag, value in (("--data-parallel-size", "4"), ("--data-parallel-backend", "mp")):
+                    shared_args[shared_args.index(flag) + 1] = value
+                self.assertEqual(args, shared_args)
+                del shared_launch["nodes"]
+                self.assertEqual(launch, shared_launch)
 
     def test_models_picks_setups_and_refuses_unknown_or_repeated_ones(self):
         with tempfile.TemporaryDirectory() as tmp:
