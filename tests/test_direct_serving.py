@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import tomllib
 import unittest
 import urllib.error
@@ -113,7 +114,7 @@ class RenderTests(unittest.TestCase):
         self.assertLess(script.index("&& echo one'"), script.index("two words"))  # started in the order given
         self.assertIn(f"cd {job.REPO_ROOT} && export EVAL_INLINE_SLURM=1 PATH={job.INLINE_SLURM_DIR}:$PATH && echo one'", script)
         self.assertIn("&& echo '\"'\"'two words'\"'\"''", script)  # the command's quoting survives
-        self.assertIn('--environment="$eval_edf" bash -c', script)
+        self.assertIn(f'--environment="$eval_edf" bash {job.FORWARD_TERM} "$2"', script)
         self.assertIn("export EVAL_API_BASE_URL=http://127.0.0.1:8080/v1", script)
 
     def test_evals_run_one_at_a_time_unless_parallel_says_more(self) -> None:
@@ -178,7 +179,7 @@ nodes=(n); eval_edf=x
 server_alive() {{ return 0; }}
 server_log_tail() {{ :; }}
 srun() {{ while [ "$1" != bash ]; do shift; done; "$@"; }}
-{function}
+{function.replace("@@FORWARD_TERM@@", str(job.FORWARD_TERM))}
 run_eval 7 'echo out; echo err >&2; sleep 0.3; echo last; exit 4'
 echo "rc=$?"
 """
@@ -189,6 +190,29 @@ echo "rc=$?"
         self.assertEqual(lines[1:3], ["[eval 7] out", "[eval 7] last"])
         self.assertTrue(lines[3].startswith("== eval 7 finished with code 4 "), lines)  # after every output line
         self.assertEqual((lines[4], result.stderr), ("rc=4", "[eval 7] err\n"))
+
+    def test_a_stopped_step_signals_every_process_and_waits_for_them(self) -> None:
+        """Slurm signals only the step's first process, and kills what is left once that one exits."""
+        with tempfile.TemporaryDirectory() as tmp:
+            # A grandchild that needs a moment to clean up, under a wrapper that dies on SIGTERM at once.
+            child = Path(tmp, "child.sh")
+            child.write_text(f"trap 'sleep 1; touch {tmp}/cleaned; exit 0' TERM\ntouch {tmp}/up\n"
+                             "while :; do sleep 0.1; done\n")
+            step = subprocess.Popen(["bash", str(job.FORWARD_TERM), f"bash {child}; echo done"])
+            deadline = time.monotonic() + 30
+            while not Path(tmp, "up").exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            step.terminate()
+            code = step.wait(timeout=30)
+
+            self.assertTrue(Path(tmp, "cleaned").exists())
+        self.assertEqual(code, 143)
+
+    def test_a_step_ends_with_its_commands_exit_code(self) -> None:
+        result = subprocess.run(["bash", str(job.FORWARD_TERM), "echo out; exit 4"], capture_output=True,
+                                text=True, check=False, timeout=60)
+
+        self.assertEqual((result.returncode, result.stdout), (4, "out\n"))
 
     def test_the_job_needs_an_eval_or_a_serial_eval(self) -> None:
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):

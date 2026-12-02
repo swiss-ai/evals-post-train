@@ -561,6 +561,62 @@ class MainTest(unittest.TestCase):
         self.assertEqual(summary["terminal_bench_2"]["mean_reward"], 1.0)
 
 
+class StopTest(unittest.TestCase):
+    def test_a_harbor_that_ignores_sigterm_is_killed_and_sandboxes_are_deleted(self):
+        import signal
+        import threading
+
+        def fake_command(args, name, jobs_dir):
+            return ["bash", "-c", "trap '' TERM; exec sleep 30"]
+
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}),
+            mock.patch.object(run, "harbor_command", fake_command),
+            mock.patch.object(run, "HARBOR_STOP_SECONDS", 0.5),
+            mock.patch.object(run, "delete_leftover_sandboxes") as delete,
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            timer = threading.Timer(1.0, os.kill, (os.getpid(), signal.SIGTERM))
+            timer.start()
+            try:
+                code = run.main(["--benchmark", "swe_bench", "--gold", "--out-dir", d, "--sandbox", "opensandbox"])
+            finally:
+                timer.cancel()
+                signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        self.assertEqual(code, 128 + signal.SIGTERM)
+        delete.assert_called_once()
+
+
+@unittest.skipUnless(HAS_OPENSANDBOX, "needs Harbor's venv")
+class DeleteRunSandboxesTest(unittest.TestCase):
+    def test_a_failed_delete_does_not_stop_the_others(self):
+        import asyncio
+        import types
+
+        killed = []
+
+        class Manager:
+            async def list_sandbox_infos(self, sandbox_filter):
+                infos = [types.SimpleNamespace(id=i, status=types.SimpleNamespace(state="Running")) for i in range(3)]
+                return types.SimpleNamespace(sandbox_infos=infos, pagination=types.SimpleNamespace(has_next_page=False))
+
+            async def kill_sandbox(self, sandbox_id):
+                if sandbox_id == 0:
+                    raise RuntimeError("already gone")
+                await asyncio.sleep(0.05)
+                killed.append(sandbox_id)
+
+            async def close(self):
+                pass
+
+        with mock.patch("opensandbox.manager.SandboxManager.create", mock.AsyncMock(return_value=Manager())):
+            with self.assertRaisesRegex(RuntimeError, "1 of 3"):
+                asyncio.run(osb_env.delete_run_sandboxes("label", "server.example", "k"))
+        self.assertEqual(sorted(killed), [1, 2])
+
+
 class FakeEnvironment:
     """The parts of a Harbor environment the Dockerfile replay uses; records its commands."""
 

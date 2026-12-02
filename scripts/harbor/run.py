@@ -6,7 +6,8 @@ tasks generated locally by Harbor's adapter at the pinned Harbor version. A data
 verifier problem is downloaded and patched first (scripts/harbor/task_patches.py). One `harbor
 run` job per benchmark, under <work-dir>/jobs/<benchmark>; <work-dir>/summary.json, rewritten
 after each benchmark, has each one's mean reward and the trials that could not be scored. On
-SIGTERM (e.g. a Slurm time limit) harbor is stopped and the current benchmark is summarized from
+SIGTERM (scancel, or a Slurm time limit) harbor is stopped, killed if it takes more than a few
+seconds, the run's OpenSandbox sandboxes are deleted, and the current benchmark is summarized from
 the trials that finished, marked interrupted.
 
 A trial that ends without a verifier reward (the sandbox failed to start, a pod was
@@ -33,6 +34,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -563,6 +565,25 @@ def delete_leftover_sandboxes(env: Dict[str, str]) -> None:
         print(f"Deleted {deleted} leftover sandboxes (sandbox-run={label})", flush=True)
 
 
+# What harbor gets to stop on SIGTERM. Short: after scancel, Slurm kills the whole job 30 s later
+# (KillWait on Clariden), and the run's sandboxes have to be deleted before that.
+HARBOR_STOP_SECONDS = 5.0
+
+
+def wait_for_harbor(proc: subprocess.Popen, stopped: Callable[[], bool]) -> int:
+    """harbor's exit code. Once the run is stopped, harbor is killed if it outlasts HARBOR_STOP_SECONDS."""
+    deadline: Optional[float] = None
+    while True:
+        try:
+            return proc.wait(timeout=0.2)
+        except subprocess.TimeoutExpired:
+            if not stopped():
+                continue
+            deadline = deadline or time.monotonic() + HARBOR_STOP_SECONDS
+            if time.monotonic() >= deadline:
+                proc.kill()
+
+
 def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False) -> Dict[str, Any]:
     """Mean reward over the trials that were scored, and the trials that were not.
 
@@ -657,6 +678,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     # SIGTERM (e.g. a Slurm time limit): stop harbor, but keep the scores of the trials that
     # finished.
     stopped = False
+    cleaned = False
     proc: Optional[subprocess.Popen] = None
 
     def stop(signum: int, frame: Any) -> None:
@@ -674,7 +696,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         proc = subprocess.Popen(cmd, env=env, cwd=REPO_ROOT)
         if stopped:  # the signal came between the check above and the start
             proc.terminate()
-        code = proc.wait()
+        code = wait_for_harbor(proc, lambda: stopped)
+        # First on a stopped run: there may be only seconds left.
+        if stopped and args.sandbox == "opensandbox":
+            delete_leftover_sandboxes(env)
+            cleaned = True
         results[name] = {"dataset": BENCHMARKS[name].get("dataset") or f"adapter:{BENCHMARKS[name]['adapter']}"}
         patches = task_patches(args, name)
         if patches:
@@ -689,7 +715,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         # After each benchmark, so a run that is stopped still leaves the finished ones' scores.
         with open(work_dir / "summary.json", "w") as f:
             json.dump(summary, f, indent=2)
-    if args.sandbox == "opensandbox":
+    if args.sandbox == "opensandbox" and not cleaned:
         delete_leftover_sandboxes(env)
     print(json.dumps(summary, indent=2))
     if stopped:
