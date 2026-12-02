@@ -59,6 +59,41 @@ class RunArgsTest(unittest.TestCase):
         cmd = run.harbor_command(args, "terminal_bench_2", Path("w/jobs"))
         self.assertEqual([cmd[i + 1] for i, c in enumerate(cmd) if c == "--ae"], ["UV_EXCLUDE_NEWER=2026-01-20T00:00:00Z", "A=b"])
 
+    def test_opencode_comes_from_the_servers_mount_on_opensandbox_only(self):
+        base = ["--benchmark", "swe_bench", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1", "--out-dir", "w"]
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}), mock.patch.object(run, "patched_tasks", return_value=Path("t")), \
+                mock.patch.object(run, "harbor_bin", return_value="harbor"):
+            for sandbox, extra, agent in (("opensandbox", ["--model-tunnel", "--chisel-dir", "/c"], run.MOUNTED_OPENCODE_AGENT),
+                                          ("k8s", [], "opencode")):
+                args = run.parse_args(base + ["--sandbox", sandbox, "--agent", "opencode", *extra])
+                command = run.harbor_command(args, "swe_bench", Path("w/jobs"))
+                self.assertEqual(command[command.index("-a") + 1], agent, sandbox)
+                self.assertEqual(command[command.index("-m") + 1], "local/m")  # the provider the generated config defines
+            terminus = run.parse_args(base + ["--sandbox", "opensandbox"])
+            command = run.harbor_command(terminus, "swe_bench", Path("w/jobs"))
+            self.assertEqual(command[command.index("-a") + 1], "terminus-2")
+
+    @unittest.skipUnless(HAS_HARBOR, "needs harbor")
+    def test_mounted_opencode_links_the_mounted_binary_and_downloads_nothing(self):
+        from scripts.harbor import mounted_opencode as mounted
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for version, fails in ((None, False), (mounted.OPENCODE_VERSION, False), ("1.19.6", True)):
+                agent = mounted.MountedOpenCode(logs_dir=Path(tmp), model_name="local/m", version=version)
+                with mock.patch.object(agent, "exec_as_root", new=mock.AsyncMock()) as root, \
+                        mock.patch.object(agent, "exec_as_agent", new=mock.AsyncMock()) as other:
+                    if fails:
+                        with self.assertRaisesRegex(ValueError, "mounts OpenCode"):
+                            asyncio.run(agent.install(mock.Mock()))
+                        continue
+                    asyncio.run(agent.install(mock.Mock()))
+                command = root.await_args.kwargs["command"]
+                self.assertIn(f"ln -sf {mounted.MOUNTED_BINARY} /usr/local/bin/opencode", command)
+                for download in ("npm", "curl", "apt", "nvm"):
+                    self.assertNotIn(download, command)
+                other.assert_not_awaited()
+        self.assertEqual(agent.name(), "opencode")  # results record it as opencode
+
     def test_model_tunnel_is_for_in_sandbox_agents_on_opensandbox(self):
         base = ["--benchmark", "swe_bench", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1", "--out-dir", "w",
                 "--chisel-dir", "/c"]

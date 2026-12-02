@@ -55,6 +55,8 @@ K8S_ENVIRONMENT = "scripts.harbor.k8s_environment:K8sPodEnvironment"
 DOCKER_ENVIRONMENT = "scripts.harbor.docker_environment:PlatformDockerEnvironment"
 OPENSANDBOX_ENVIRONMENT = "scripts.harbor.opensandbox_environment:KataSandboxEnvironment"
 ENVIRONMENTS = {"docker": DOCKER_ENVIRONMENT, "k8s": K8S_ENVIRONMENT, "opensandbox": OPENSANDBOX_ENVIRONMENT}
+# On OpenSandbox, `--agent opencode` runs the binary the server mounts instead of installing one in every trial.
+MOUNTED_OPENCODE_AGENT = "scripts.harbor.mounted_opencode:MountedOpenCode"
 # Breithorn's Kata endpoint (configs/endpoints.json); the default (gVisor) one cannot enforce network policies.
 OPENSANDBOX_KATA_DOMAIN = endpoint("opensandbox_kata")["domain"]
 
@@ -508,7 +510,8 @@ def harbor_command(args: argparse.Namespace, name: str, jobs_dir: Path) -> List[
         cmd += ["-a", "oracle"]
     else:
         provider = OPENCODE_PROVIDER if args.agent == "opencode" else "openai"
-        cmd += ["-a", args.agent, "-m", f"{provider}/{args.model}"]
+        agent = MOUNTED_OPENCODE_AGENT if (args.agent, args.sandbox) == ("opencode", "opensandbox") else args.agent
+        cmd += ["-a", agent, "-m", f"{provider}/{args.model}"]
     cmd += ["-n", str(args.max_concurrency), "-k", str(args.attempts), "--timeout-multiplier", str(args.timeout_multiplier)]
     for kv in agent_kwargs(args):
         cmd += ["--ak", kv]
