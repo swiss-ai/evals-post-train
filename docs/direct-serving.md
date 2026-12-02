@@ -41,7 +41,7 @@ python -m scripts.common.suites serve apertus2/chonk/posttrain/swe_expert --setu
     --served-name chonk-v03 --framework harbor --task swe_bench_opencode --submit
 ```
 
-The rows' `--max-concurrency` still decides how many requests are in flight: 80 trials leave a replica about 4.
+The rows' `--max-concurrency` decides how many requests are in flight. The SWE and Terminal rows run 100 trials, which is near what OpenSandbox carries: in timed SWE-bench runs with OpenCode and the model tunnel (2026-12-02, 15 minutes at most), 100 and 120 trials had no errors, while at 200 and 300 the sandbox gateway slowed to a crawl (`PROXY_POOL_EXHAUSTED`, timeouts) and nothing was scored; the model server's load was about the same at every level. The other agents were not timed.
 
 ## Preflight
 

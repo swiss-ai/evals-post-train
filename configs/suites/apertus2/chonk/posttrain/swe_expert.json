@@ -8,19 +8,19 @@
   "benchmarks": [
     {"label": "SWE-bench Verified", "group": "SWE", "task": "swe_bench", "framework": "harbor",
      "repeats": {"n": 4, "via": "task"}, "metric": {"label": "pass@1, pass@4, mean@4", "key": null},
-     "flags": ["--agent", "terminus-2", "--sandbox", "opensandbox", "--max-concurrency", "80", "--attempts", "4", "--agent-network", "allowlist"]},
+     "flags": ["--agent", "terminus-2", "--sandbox", "opensandbox", "--max-concurrency", "100", "--attempts", "4", "--agent-network", "allowlist"]},
     {"label": "SWE-bench Verified (OpenHands)", "group": "SWE", "task": "swe_bench_openhands", "framework": "harbor",
      "repeats": {"n": 4, "via": "task"}, "metric": {"label": "pass@1, pass@4, mean@4", "key": null},
-     "flags": ["--agent", "openhands", "--model-tunnel", "--agent-kwarg", "version=1.2.0", "--agent-env", "UV_EXCLUDE_NEWER=2026-01-20T00:00:00Z", "--sandbox", "opensandbox", "--max-concurrency", "80", "--attempts", "4", "--agent-network", "allowlist"]},
+     "flags": ["--agent", "openhands", "--model-tunnel", "--agent-kwarg", "version=1.2.0", "--agent-env", "UV_EXCLUDE_NEWER=2026-01-20T00:00:00Z", "--sandbox", "opensandbox", "--max-concurrency", "100", "--attempts", "4", "--agent-network", "allowlist"]},
     {"label": "SWE-bench Verified (OpenCode)", "group": "SWE", "task": "swe_bench_opencode", "framework": "harbor",
      "repeats": {"n": 4, "via": "task"}, "metric": {"label": "pass@1, pass@4, mean@4", "key": null},
-     "flags": ["--agent", "opencode", "--model-tunnel", "--agent-kwarg", "opencode_config={\"compaction\": {\"auto\": false}}", "--sandbox", "opensandbox", "--max-concurrency", "80", "--attempts", "4", "--agent-network", "allowlist"]},
+     "flags": ["--agent", "opencode", "--model-tunnel", "--agent-kwarg", "opencode_config={\"compaction\": {\"auto\": false}}", "--sandbox", "opensandbox", "--max-concurrency", "100", "--attempts", "4", "--agent-network", "allowlist"]},
     {"label": "Multi-SWE-bench", "group": "SWE", "task": "multi_swe_bench", "framework": "harbor",
      "repeats": {"n": 4, "via": "task"}, "metric": {"label": "pass@1, pass@4, mean@4", "key": null},
-     "flags": ["--agent", "terminus-2", "--sandbox", "opensandbox", "--max-concurrency", "80", "--attempts", "4"]},
+     "flags": ["--agent", "terminus-2", "--sandbox", "opensandbox", "--max-concurrency", "100", "--attempts", "4"]},
     {"label": "DeepSWE", "group": "SWE", "task": "deep_swe", "framework": "harbor",
      "repeats": {"n": 4, "via": "task"}, "metric": {"label": "pass@1, pass@4, mean@4", "key": null},
-     "flags": ["--agent", "terminus-2", "--sandbox", "opensandbox", "--max-concurrency", "80", "--attempts", "4"]}
+     "flags": ["--agent", "terminus-2", "--sandbox", "opensandbox", "--max-concurrency", "100", "--attempts", "4"]}
   ],
   "setups": "agentic_models_serving.json",
   "models": ["chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"]
