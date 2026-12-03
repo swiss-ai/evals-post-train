@@ -52,7 +52,9 @@ class ThinkingTests(unittest.TestCase):
 
     def test_nothing_is_exported_that_was_not_set(self):
         out = resolve()
-        self.assertEqual(out.exports, {"API_BASE_URL": "http://x:8000", "API_MODEL_NAME": "m"})  # the flags given
+        # the flags given, and the endpoint, which is always decided here
+        self.assertEqual(out.exports, {"API_BASE_URL": "http://x:8000", "API_MODEL_NAME": "m",
+                                       "API_CHAT_ENDPOINT": "auto"})
         self.assertEqual(out.variables["THINKING_TOUCHED"], "false")
 
     def test_refused_combinations(self):
@@ -151,6 +153,18 @@ class EndpointTests(unittest.TestCase):
         for template in ("false", "by-type"):
             self.assertIn("chat-completions needs the chat template on every task",
                           refused(API_ENDPOINT_FLAG="chat-completions", CHAT_TEMPLATE_OVERRIDE=template))
+
+    def test_auto_is_the_default_where_a_chat_request_can_be_made(self):
+        endpoint = lambda **env: resolve(**env).exports["API_CHAT_ENDPOINT"]
+        self.assertEqual(endpoint(), "auto")
+        self.assertEqual(endpoint(CHAT_TEMPLATE_OVERRIDE="by-type"), "auto")
+        self.assertEqual(endpoint(CHAT_TEMPLATE_OVERRIDE="false"), "false")  # base models
+        apertus2 = Apertus2Tests.APERTUS2
+        self.assertEqual(endpoint(**apertus2), "auto")
+        self.assertEqual(endpoint(**apertus2, ANSWER_FRAME_FLAG="claim"), "false")
+        self.assertEqual(endpoint(API_CHAT_ENDPOINT="false"), "false")
+        self.assertEqual(endpoint(API_CHAT_ENDPOINT="true", API_ENDPOINT_FLAG="auto"), "auto")
+        self.assertIn("API_CHAT_ENDPOINT must be", refused(API_CHAT_ENDPOINT="yes"))
 
     def test_a_flag_wins_over_the_ambient_variable(self):
         out = launch_args.resolve({**BASE, "API_REQUESTS_PER_MINUTE_FLAG": "30", "API_REQUESTS_PER_MINUTE": "5",

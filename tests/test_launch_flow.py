@@ -430,7 +430,8 @@ class LaunchFlowTests(unittest.TestCase):
         api = ["--api-base-url", "http://localhost:8000",
                "--api-model-name", "test-model"]
         cases = {
-            "default": ([], "false", "API endpoint: completions"),
+            "default": ([], "auto", "API endpoint: auto"),
+            "base model": (["--no-chat-template"], "false", "API endpoint: completions"),
             "completions": (["--api-endpoint", "completions"], "false", "API endpoint: completions"),
             "chat": (["--api-endpoint", "chat-completions"], "true", "API endpoint: chat-completions"),
             "chat with thinking": (
@@ -456,7 +457,7 @@ class LaunchFlowTests(unittest.TestCase):
         cases = {
             "unknown value": (
                 [*api, "--api-endpoint", "responses"],
-                "--api-endpoint must be 'completions' or 'chat-completions'",
+                "--api-endpoint must be 'auto', 'completions' or 'chat-completions'",
             ),
             "chat without template": (
                 [*api, "--api-endpoint", "chat-completions", "--no-chat-template"],
@@ -560,10 +561,10 @@ class LaunchFlowTests(unittest.TestCase):
         sbatch = (REPO_ROOT / "scripts/lm_eval_harness/run_lm_eval.sbatch").read_text()
         self.assertIn("true|false|by-type) ;;", sbatch)
         self.assertIn("python -m scripts.lm_eval_harness.task_output_types --tasks '$TASKS'", sbatch)
-        self.assertIn('make_cmd "$CHAT_TASKS" "$PASS_ROOT/chat" true', sbatch)
-        self.assertIn('make_cmd "$RAW_TASKS" "$PASS_ROOT/raw" false', sbatch)
+        for command in ("chat", "template", "raw"):
+            self.assertIn(f'[[ -z "${command.upper()}_TASKS" ]] || PASSES+=({command})', sbatch)
         self.assertIn(
-            "python -m scripts.results.merge_split_results --split_dirs '$PASS_ROOT/chat' '$PASS_ROOT/raw' --output_dir '$HARNESS_EVAL_DIR'",
+            "python -m scripts.results.merge_split_results --split_dirs$PASS_DIRS --output_dir '$HARNESS_EVAL_DIR'",
             sbatch,
         )
         # The chat-template flags are per pass, never in the shared arguments.

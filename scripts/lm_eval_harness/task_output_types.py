@@ -1,23 +1,28 @@
-"""Sort lm-eval tasks into generative and log-likelihood ones.
+"""Sort lm-eval tasks by the lm-eval command that can run them.
 
-For APPLY_CHAT_TEMPLATE=by-type (launch_evaluations.sh --chat-template-by-type):
-run_lm_eval.sbatch runs the generative tasks with the chat template and the
-log-likelihood ones (multiple_choice, loglikelihood, loglikelihood_rolling)
-without it, since those score each choice as a raw continuation of the prompt.
+run_lm_eval.sbatch needs this for API_CHAT_ENDPOINT=auto (launch_evaluations.sh --api-endpoint auto, the
+default) and for APPLY_CHAT_TEMPLATE=by-type (--chat-template-by-type). Up to three commands:
 
-Reads each task's yaml (following ``include:``) through the harness's own task
-index, so it must run where lm_eval is importable (the evaluation container).
-A group or tag counts as log-likelihood when all its members are; one mixing
-both kinds, and any name the index doesn't know (a path, a Python-only task),
-goes with the generative tasks: the chat template, the launcher's default.
+  chat      /v1/chat/completions, the server's template: generative tasks (auto only)
+  template  /v1/completions, the chat template rendered client-side: under auto the tasks chat cannot run,
+            otherwise every task the template applies to
+  raw       /v1/completions without the template: by-type's log-likelihood tasks (multiple_choice,
+            loglikelihood, loglikelihood_rolling), which score each choice as a raw continuation
 
-    python -m scripts.lm_eval_harness.task_output_types --tasks a,b,c --output kinds.sh
+chat/completions cannot score log-likelihood, and cannot place a task's answer prefill (gen_prefix) after the
+model's reasoning, so such tasks stay on completions.
 
-writes CHAT_TASKS=... and RAW_TASKS=... (comma-separated, input order) for
-the caller to source. With ``--require-generative`` (CHAT_FORMAT=apertus2, whose
-model only generates) it instead fails, naming every task, group or tag with a
-log-likelihood member. Only yaml is read: a Python task class can still send
-log-likelihood requests its yaml doesn't declare (squadv2, scrolls).
+Reads each task's yaml (following ``include:``) through the harness's own task index, so it must run where
+lm_eval is importable (the evaluation container). A group or tag whose members differ stays whole, on
+/v1/completions with the template, which runs every kind; so does any name the index doesn't know (a path,
+a Python-only task).
+
+    python -m scripts.lm_eval_harness.task_output_types --tasks a,b,c --endpoint auto --template true --output kinds.sh
+
+writes CHAT_TASKS=..., TEMPLATE_TASKS=... and RAW_TASKS=... (comma-separated, input order) for the caller to
+source. With ``--require-generative`` (CHAT_FORMAT=apertus2, whose model only generates) it instead fails,
+naming every task, group or tag with a log-likelihood member. Only yaml is read: a Python task class can still
+send log-likelihood requests its yaml doesn't declare (squadv2, scrolls).
 """
 
 from __future__ import annotations
@@ -28,6 +33,10 @@ import shlex
 from pathlib import Path
 
 LOGLIKELIHOOD = frozenset({"multiple_choice", "loglikelihood", "loglikelihood_rolling"})
+# What a task needs: kinds() returns the set of its members'.
+SCORES = "loglikelihood"
+PREFILLS = "prefill"  # generates, from an answer prefill
+GENERATES = "generate"
 
 
 def _members(value, out: list) -> None:
@@ -45,7 +54,7 @@ class Classifier:
     def __init__(self, task_manager, load_yaml) -> None:
         self._index = task_manager.task_index
         self._load_yaml = load_yaml
-        self._cache: dict[str, set[bool]] = {}
+        self._cache: dict[str, set[str]] = {}
         self._tag_members: dict[str, list[str]] = {}
         for name, entry in self._index.items():
             for tag in getattr(entry, "tags", None) or ():
@@ -56,21 +65,23 @@ class Classifier:
             return self._load_yaml(entry.yaml_path, resolve_func=False)
         return dict(getattr(entry, "cfg", None) or {})
 
-    def kinds(self, name: str, seen: frozenset[str] = frozenset()) -> set[bool]:
-        """{True} log-likelihood, {False} generative, both for a mix; empty
-        when unknown."""
+    def kinds(self, name: str, seen: frozenset[str] = frozenset()) -> set[str]:
+        """What the task, or the members of the group or tag, need; empty when unknown."""
         if name in self._cache:
             return self._cache[name]
         entry = self._index.get(name)
         if entry is None or name in seen:
             return set()
         members = self._children(name, entry)
-        found: set[bool] = set()
+        found: set[str] = set()
         if members is not None:
             for member in members:
                 found |= self.kinds(member, seen | {name})
         elif cfg := self._config(entry):
-            found = {cfg.get("output_type", "generate_until") in LOGLIKELIHOOD}
+            if cfg.get("output_type", "generate_until") in LOGLIKELIHOOD:
+                found = {SCORES}
+            else:
+                found = {PREFILLS if cfg.get("gen_prefix") else GENERATES}
         self._cache[name] = found
         return found
 
@@ -99,16 +110,24 @@ class Classifier:
         _members(self._config(entry).get("task"), members)
         return members
 
-    def split(self, tasks: list[str]) -> tuple[list[str], list[str]]:
-        chat: list[str] = []
-        raw: list[str] = []
+    def split(self, tasks: list[str], endpoint: str, template: str) -> dict[str, list[str]]:
+        """The tasks of each command, "chat", "template" and "raw", in input order. ``endpoint`` is
+        API_CHAT_ENDPOINT (auto or false), ``template`` APPLY_CHAT_TEMPLATE (true or by-type)."""
+        commands: dict[str, list[str]] = {"chat": [], "template": [], "raw": []}
         for task in tasks:
-            (raw if self.kinds(task) == {True} else chat).append(task)
-        return chat, raw
+            kinds = self.kinds(task)
+            if template == "by-type" and kinds == {SCORES}:
+                command = "raw"
+            elif endpoint == "auto" and kinds == {GENERATES}:
+                command = "chat"
+            else:
+                command = "template"
+            commands[command].append(task)
+        return commands
 
     def with_loglikelihood(self, tasks: list[str]) -> list[str]:
         """Tasks, groups and tags with at least one log-likelihood member."""
-        return [task for task in tasks if True in self.kinds(task)]
+        return [task for task in tasks if SCORES in self.kinds(task)]
 
 
 def main() -> None:
@@ -121,6 +140,8 @@ def main() -> None:
         action="store_true",
         help="fail if any task is scored by log-likelihood",
     )
+    parser.add_argument("--endpoint", choices=("auto", "false"), default="false", help="API_CHAT_ENDPOINT")
+    parser.add_argument("--template", choices=("true", "by-type"), default="true", help="APPLY_CHAT_TEMPLATE")
     args = parser.parse_args()
 
     from lm_eval.tasks import TaskManager
@@ -136,12 +157,17 @@ def main() -> None:
             )
         print(f"All {len(tasks)} tasks are generative.")
         return
-    chat, raw = classifier.split(tasks)
+    commands = classifier.split(tasks, args.endpoint, args.template)
     args.output.write_text(
-        f"CHAT_TASKS={shlex.quote(','.join(chat))}\nRAW_TASKS={shlex.quote(','.join(raw))}\n"
+        "".join(f"{name.upper()}_TASKS={shlex.quote(','.join(found))}\n" for name, found in commands.items())
     )
-    print(f"With the chat template: {','.join(chat) or '(none)'}")
-    print(f"Without (log-likelihood): {','.join(raw) or '(none)'}")
+    titles = {
+        "chat": "chat/completions",
+        "template": "completions with the chat template",
+        "raw": "completions without the chat template",
+    }
+    for name, found in commands.items():
+        print(f"On {titles[name]}: {','.join(found) or '(none)'}")
 
 
 if __name__ == "__main__":

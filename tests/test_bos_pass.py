@@ -126,7 +126,7 @@ class JobContractTests(unittest.TestCase):
         self.assertLessEqual(set(bos_pass.INPUTS), exported)
 
     def test_make_cmd_captures_the_output_before_eval_so_a_failure_stops_the_job(self):
-        self.assertIn('pass_out=$(python3 -m scripts.lm_eval_harness.bos_pass --chat-template "$3") \\', SBATCH)
+        self.assertIn('pass_out=$(python3 -m scripts.lm_eval_harness.bos_pass --chat-template "$template") \\', SBATCH)
         self.assertIn('eval "$pass_out"', SBATCH)
         self.assertNotIn('eval "$(python3 -m scripts.lm_eval_harness.bos_pass', SBATCH)
 

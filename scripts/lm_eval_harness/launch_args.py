@@ -42,6 +42,7 @@ INPUTS = FLAGS + AMBIENT
 
 GREEDY = re.compile(r"^0(\.0*)?$")  # a temperature that is greedy decoding
 SAMPLERS = ("TEMPERATURE", "TOP_P", "TOP_K", "MIN_P", "REPETITION_PENALTY")  # the sampling flags, as in sampling.py
+ENDPOINTS = {"auto": "auto", "completions": "false", "chat-completions": "true"}  # --api-endpoint -> API_CHAT_ENDPOINT
 
 
 class Refused(Exception):
@@ -201,9 +202,10 @@ def check_apertus2(flags, get):
     endpoint = get("API_ENDPOINT_FLAG")
     if (flags.template in ("false", "by-type") or endpoint == "chat-completions"
             or (not endpoint and get("API_CHAT_ENDPOINT", "false") == "true")):
-        raise Refused("--chat-format apertus2 renders every task as chat over /v1/completions; drop "
+        raise Refused("--chat-format apertus2 renders every task as chat and parses the native format; drop "
                       "--no-chat-template, --chat-template-by-type and --api-endpoint chat-completions "
-                      "(or API_CHAT_ENDPOINT=true)")
+                      "(or API_CHAT_ENDPOINT=true): --api-endpoint auto, the default, already sends the "
+                      "generative tasks to chat/completions")
     if (flags.umbrella == "true" or flags.enable or get("ENABLE_THINKING") or flags.end or flags.start
             or flags.autodetect == "true" or flags.track):
         raise Refused("--chat-format apertus2 always reasons and separates the reasoning itself; drop "
@@ -244,8 +246,9 @@ def apply_template_switches(flags):
 
 
 def check_endpoint(flags, get, out):
-    """The endpoint to evaluate: required before scheduling, its numbers valid, and the chat endpoint only where
-    every task can use it."""
+    """The endpoint to evaluate: required before scheduling, its numbers valid. Which API the tasks go to
+    (API_CHAT_ENDPOINT): "auto", the default, sends the generative tasks to chat/completions and the others to
+    completions; "true" and "false" send every task to the one."""
     if not (get("API_BASE_URL_FLAG") or get("API_BASE_URL")):
         raise Refused("--api-base-url <url> is required (or an exported API_BASE_URL)")
     # --model defaults API_MODEL_NAME (run_lm_eval.sbatch) to its own, possibly catalog-prefixed value, which the
@@ -257,17 +260,21 @@ def check_endpoint(flags, get, out):
                         ("--api-request-timeout", get("API_REQUEST_TIMEOUT_FLAG"))):
         if value and not re.match(r"^[1-9][0-9]*$", value):
             raise Refused("%s must be a positive integer (got '%s')" % (flag, value))
-    chat_endpoint = get("API_CHAT_ENDPOINT")
-    if get("API_ENDPOINT_FLAG"):
-        if get("API_ENDPOINT_FLAG") not in ("completions", "chat-completions"):
-            raise Refused("--api-endpoint must be 'completions' or 'chat-completions' (got '%s')"
-                          % get("API_ENDPOINT_FLAG"))
-        chat_endpoint = "true" if get("API_ENDPOINT_FLAG") == "chat-completions" else "false"
-        out.exports["API_CHAT_ENDPOINT"] = chat_endpoint
+    flag = get("API_ENDPOINT_FLAG")
+    if flag and flag not in ENDPOINTS:
+        raise Refused("--api-endpoint must be 'auto', 'completions' or 'chat-completions' (got '%s')" % flag)
+    chat_endpoint = ENDPOINTS[flag] if flag else get("API_CHAT_ENDPOINT", "auto")
+    if chat_endpoint not in ENDPOINTS.values():
+        raise Refused("API_CHAT_ENDPOINT must be auto, true or false (got '%s')" % chat_endpoint)
+    # Without a chat template (base models) nothing can be a chat request, and the claim frame is parsed from the
+    # native output, which chat/completions does not return.
+    if chat_endpoint == "auto" and (flags.template == "false" or flags.frame == "claim"):
+        chat_endpoint = "false"
     # chat/completions only generates: log-likelihood tasks (and their template-free pass) need the completions endpoint.
-    if (chat_endpoint or "false") == "true" and flags.template in ("false", "by-type"):
+    if chat_endpoint == "true" and flags.template in ("false", "by-type"):
         raise Refused("--api-endpoint chat-completions needs the chat template on every task (generative tasks "
-                      "only); drop --no-chat-template/--chat-template-by-type or use --api-endpoint completions")
+                      "only); drop --no-chat-template/--chat-template-by-type or use --api-endpoint auto")
+    out.exports["API_CHAT_ENDPOINT"] = chat_endpoint
 
 
 def resolve_ambient(get, out):
