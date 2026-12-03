@@ -35,3 +35,41 @@ if [[ -f "$_secrets_file" ]]; then
 fi
 unset _secrets_file _secrets_skip _secrets_entry _secrets_quoted _secrets_n _secrets_line \
     _secrets_name _secrets_value
+
+# Which CSCS key a URL takes. You set two: CSCS_SERVING_API_PERSONAL for api.inference.cscs.ch (the
+# gateway without a rate limit, swissai_gateway_unlimited in configs/endpoints.json) and
+# CSCS_SERVING_API for every other URL. The names the tools read are filled from these.
+
+# cscs_key_name <url>: the name of the key that URL takes.
+cscs_key_name() {
+    case "$1" in
+        https://api.inference.cscs.ch|https://api.inference.cscs.ch/*) echo CSCS_SERVING_API_PERSONAL ;;
+        *) echo CSCS_SERVING_API ;;
+    esac
+}
+
+# serving_key <url>: that key's value, empty if it is not set.
+serving_key() {
+    local name
+    name=$(cscs_key_name "$1")
+    printf '%s' "${!name:-}"
+}
+
+# export_endpoint_key <NAME> <url>: for a helper model (judge, simulated user) on a CSCS gateway,
+# exports NAME, the variable its tool reads, as that gateway's key. Any other URL (a server of your
+# own) gets no CSCS key: NAME keeps what it holds.
+export_endpoint_key() {
+    case "$2" in
+        https://api.inference.cscs.ch|https://api.inference.cscs.ch/*) ;;
+        https://api.swissai.svc.cscs.ch|https://api.swissai.svc.cscs.ch/*) ;;
+        *) return 0 ;;
+    esac
+    local key
+    key=$(cscs_key_name "$2")
+    if [[ -z "${!key:-}" ]]; then
+        echo "The model at $2 needs $key (environment or scripts/secrets.env)." >&2
+        return 1
+    fi
+    printf -v "$1" '%s' "${!key}"
+    export "${1?}"
+}

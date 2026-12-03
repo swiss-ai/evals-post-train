@@ -10,5 +10,8 @@
   },
   "swissai_gateway": {
     "base_url": "https://api.swissai.svc.cscs.ch/v1"
+  },
+  "swissai_gateway_unlimited": {
+    "base_url": "https://api.inference.cscs.ch/v1"
   }
 }

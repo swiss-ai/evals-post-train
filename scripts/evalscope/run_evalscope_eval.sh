@@ -99,7 +99,8 @@
 #   --no-wandb                  Don't upload (also WANDB_MODE=disabled).
 #
 # Environment (keys also from scripts/secrets.env, see scripts/common/secrets.sh):
-#   TARGET_API_KEY   key for --api-base-url (default: CSCS_SERVING_API, as in run_inspect_eval.sh).
+#   TARGET_API_KEY   key for --api-base-url (default: the CSCS key for that URL,
+#                    see scripts/common/secrets.sh).
 #   EVALSCOPE_VENV   venv to run from (default: the cached venv of the lock, see
 #                    scripts/common/locked_venv.sh). SKIP_INSTALL=1 runs with the current python3 as is.
 #                    With EVAL_PREBUILT_ENV=1 (the prebuilt image, containers/Dockerfile.eval) it
@@ -219,7 +220,7 @@ if [[ "$GOLD" != "1" ]]; then
     MODEL_ARGS=(--model "$MODEL" --api-base-url "${API_BASE_URL%/}")
 fi
 
-export EVALSCOPE_API_KEY="${TARGET_API_KEY:-${CSCS_SERVING_API:-}}"
+export EVALSCOPE_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
 # shellcheck source=scripts/common/preflight.sh
 source scripts/common/preflight.sh
 preflight_done

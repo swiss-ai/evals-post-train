@@ -94,8 +94,8 @@
 # Environment variables (used if the matching flag is not given; keys also from
 # scripts/secrets.env, see scripts/common/secrets.sh):
 #   API_BASE_URL, API_MODEL_NAME (defaults to --model) -- endpoint for the model under test.
-#   TARGET_API_KEY -- API key for the --api-base-url endpoint (default: CSCS_SERVING_API, same
-#   fallback as run_lm_eval.sbatch's openai backend).
+#   TARGET_API_KEY -- API key for the --api-base-url endpoint (default: the CSCS key for
+#   that URL, see scripts/common/secrets.sh).
 #   WANDB_ENTITY, WANDB_PROJECT -- see --wandb-entity/--wandb-project above.
 #   WANDB_API_KEY -- for the W&B upload (without it, no upload).
 #   CRITPT_API_KEY -- grading-server credential for the CritPt task (scripts/aaii/aa_critpt.py).
@@ -184,6 +184,8 @@ done
     die "--sandbox must be docker, local or opensandbox, got: $SANDBOX"
 # shellcheck source=scripts/common/secrets.sh
 source scripts/common/secrets.sh
+# A `gateway` judge (scripts/inspect_ai/tasks/*_gateway.py) on a CSCS gateway.
+export_endpoint_key GATEWAY_API_KEY "${GATEWAY_BASE_URL:-}"
 if [[ "$SANDBOX" == opensandbox ]]; then
     [[ -n "${OPENSANDBOX_API_KEY:-}" ]] || die "--sandbox opensandbox needs OPENSANDBOX_API_KEY (environment or scripts/secrets.env)"
     export OPENSANDBOX_API_KEY
@@ -215,7 +217,7 @@ if [[ -n "$API_BASE_URL" ]]; then
         API_BASE_URL="${API_BASE_URL%/}/v1"
     fi
 
-    TARGET_API_KEY="${TARGET_API_KEY:-${CSCS_SERVING_API:-}}"
+    TARGET_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
     key_var="${PROVIDER_ENV_NAME}_API_KEY"
     export "${key_var}"="${!key_var:-$TARGET_API_KEY}"
     export "${PROVIDER_ENV_NAME}_BASE_URL"="$API_BASE_URL"

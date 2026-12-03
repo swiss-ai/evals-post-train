@@ -16,8 +16,8 @@
 #                               SerpAPI key and are not run: add them with --test-category.
 #   --model <name>             The served model name (function-calling mode).
 #   --api-base-url <url>       OpenAI-compatible endpoint serving --model (bare host or /v1 root).
-#                               Its key: TARGET_API_KEY (default: CSCS_SERVING_API; both also from
-#                               scripts/secrets.env, as in run_inspect_eval.sh).
+#                               Its key: TARGET_API_KEY (default: the CSCS key for that URL,
+#                               see scripts/common/secrets.sh; also from scripts/secrets.env).
 #
 # Options:
 #   --out-dir <path>           Results (<workdir>/result), scores (<workdir>/score) and summary.json
@@ -115,7 +115,7 @@ source scripts/common/secrets.sh
 source scripts/common/wandb.sh
 if (( NO_WANDB )); then wandb_setup "--no-wandb"; else wandb_setup || exit 1; fi
 NAME=${NAME:-$(echo "$MODEL" | tr '/: ' '---')}
-export TARGET_API_KEY="${TARGET_API_KEY:-${CSCS_SERVING_API:-}}"
+export TARGET_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
 # shellcheck source=scripts/common/preflight.sh
 source scripts/common/preflight.sh
 preflight_done
