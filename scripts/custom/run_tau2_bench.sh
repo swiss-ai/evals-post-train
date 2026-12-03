@@ -25,8 +25,8 @@
 #
 # Options:
 #   --api-base-url <url>       OpenAI-compatible endpoint serving --model (bare host or /v1 root).
-#                               Its key: TARGET_API_KEY (default: CSCS_SERVING_API; both also from
-#                               scripts/secrets.env, as in run_inspect_eval.sh).
+#                               Its key: TARGET_API_KEY (default: the CSCS key for that URL,
+#                               see scripts/common/secrets.sh; also from scripts/secrets.env).
 #   --agent-llm-args <json>    Replace the agent's litellm kwargs (default: api_base, and api_key as
 #                               "os.environ/TARGET_API_KEY": the key stays out of results.json and the logs).
 #   --user-llm <model>         The simulated user (default: --model on the
@@ -36,9 +36,9 @@
 #                               the same low effort and cap: upstream hardcodes an OpenAI model (tau2_judge/).
 #   --user-api-base-url <url>  The user's own endpoint, when it is not the one of --api-base-url (a model served in this
 #                               job, say, with the user on the shared deployment). Needs --user-llm, openai/<served name>
-#                               of a model that is not the one under test. Its key: USER_API_KEY (default: "local", as for a
-#                               server launched with scripts/direct_serving/job.sh, which checks none: the serving key is never sent to
-#                               it; set USER_API_KEY for a model on the shared API); the user's llm args name it as "os.environ/USER_API_KEY".
+#                               of a model that is not the one under test. Its key: the CSCS key of a CSCS gateway URL
+#                               (scripts/common/secrets.sh), else "local", as for a server launched with
+#                               scripts/direct_serving/job.sh, which checks none: no CSCS key is sent to it.
 #   --user-llm-args <json>     Extra litellm kwargs for the user, merged over its default key by key. The default
 #                               user (the model under test) runs at reasoning_effort low with max_tokens 4096: at its
 #                               default effort a turn could run 15k tokens and end with no reply, and tau2 redoes the task.
@@ -51,8 +51,7 @@
 #                               Only used with --api-base-url, else the judge is upstream's own.
 #   --judge-api-base-url <url> The judge's own endpoint, when it is not the one of --api-base-url (a model served in this
 #                               job, say, with the judge on the shared deployment). Needs --judge-llm, named as above and
-#                               looked up in this endpoint's /models. Its key: JUDGE_API_KEY (default: "local", like USER_API_KEY
-#                               above; set JUDGE_API_KEY for a model on the shared API); the judge's llm args name it as "os.environ/JUDGE_API_KEY".
+#                               looked up in this endpoint's /models. Its key: as for --user-api-base-url.
 #   --judge-llm-args <json>    Extra litellm kwargs for the judge, merged over its default key by key (the default
 #                               judge runs at reasoning_effort low with max_tokens 4096, like the default user).
 #   --retrieval-config <name>  banking_knowledge: the retrieval pipeline (default: bm25, offline keyword search).
@@ -180,13 +179,14 @@ SAVE_TO=${SAVE_TO:-"$DOMAIN-$(date +%Y%m%d-%H%M%S)"}
 source scripts/common/preflight.sh
 preflight_done
 
+# shellcheck source=scripts/common/secrets.sh
+source scripts/common/secrets.sh
+
 # The agent: through the endpoint like run_inspect_eval.sh does, or a bare litellm model string.
 AGENT_LLM_ARGS='{}'
 if [[ -n "$API_BASE_URL" ]]; then
     [[ "$API_BASE_URL" == */v1 || "$API_BASE_URL" == */v1/ ]] || API_BASE_URL="${API_BASE_URL%/}/v1"
-    # shellcheck source=scripts/common/secrets.sh
-    source scripts/common/secrets.sh
-    export TARGET_API_KEY="${TARGET_API_KEY:-${CSCS_SERVING_API:-}}"
+    export TARGET_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
     # The key never goes into the llm args: tau2 writes them to results.json and to its LLM call logs, and
     # prints them in a resume diff. litellm resolves "os.environ/<NAME>" from the environment at call time.
     AGENT_LLM_ARGS=$(python3 -c "import json,sys; print(json.dumps({'api_base': sys.argv[1], 'api_key': 'os.environ/TARGET_API_KEY'}))" \
@@ -245,6 +245,7 @@ if [[ -n "$USER_API_BASE_URL" ]]; then
     [[ "$USER_LLM" == openai/* && "$USER_LLM" != "$AGENT_LLM" ]] || die "--user-api-base-url needs a --user-llm openai/<served name> that is not the model under test."
     USER_BASE=$USER_API_BASE_URL
     [[ "$USER_BASE" == */v1 || "$USER_BASE" == */v1/ ]] || USER_BASE="${USER_BASE%/}/v1"
+    export_endpoint_key USER_API_KEY "$USER_BASE" || exit 1
     export USER_API_KEY="${USER_API_KEY:-local}"
     USER_LLM_ARGS=$(python3 -c '
 import json, sys
@@ -357,6 +358,7 @@ if [[ -n "$API_BASE_URL" ]]; then
         [[ "$JUDGE_LLM" == openai/* && "$JUDGE_LLM" != "$AGENT_LLM" ]] || die "--judge-api-base-url needs a --judge-llm openai/<served name> that is not the model under test."
         JUDGE_BASE=$JUDGE_API_BASE_URL
         [[ "$JUDGE_BASE" == */v1 || "$JUDGE_BASE" == */v1/ ]] || JUDGE_BASE="${JUDGE_BASE%/}/v1"
+        export_endpoint_key JUDGE_API_KEY "$JUDGE_BASE" || exit 1
         export JUDGE_API_KEY="${JUDGE_API_KEY:-local}"
         JUDGE_KEY_VAR=JUDGE_API_KEY
     fi

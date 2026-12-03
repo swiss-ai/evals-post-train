@@ -25,8 +25,8 @@
 # Without --out-dir the results go to $LOGS_ROOT/tau2/<job id>/ (<repo>/logs by default): <workdir>/tau2-data/simulations/<run>/results.json.
 #
 # Keys come from the environment, else scripts/secrets.env (scripts/common/secrets.sh):
-# TARGET_API_KEY (default CSCS_SERVING_API) for the endpoint, OPENAI_API_KEY for retail's NL-assertion
-# judge (hardcoded to OpenAI in tau2) or a user that litellm reaches at OpenAI.
+# TARGET_API_KEY (default: the CSCS key for the endpoint's URL) for the endpoint, OPENAI_API_KEY for
+# retail's NL-assertion judge (hardcoded to OpenAI in tau2) or a user that litellm reaches at OpenAI.
 
 set -e
 

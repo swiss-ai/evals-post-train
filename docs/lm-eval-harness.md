@@ -561,7 +561,7 @@ Each module prints shell assignments and is run as `OUT=$(python3 -m ...) || die
 | `LM_EVAL_JUDGE_MODEL_DISCOVERY` | `1` | Query the judge endpoint's `/models` list and fall back to another matching hosted scope; set to `0` to disable |
 | `LM_EVAL_JUDGE_MODEL_DISCOVERY_TIMEOUT` | `10` | Timeout in seconds for hosted judge-model discovery |
 | `LM_EVAL_RATE_LIMIT_STATE_DIR` | per-launch controller directory | Shared request-slot state used to coordinate threads, processes, and Slurm nodes; point independent launches at the same directory to share budgets |
-| `OPENAI_API_KEY` | `scripts/secrets.env`, then `CSCS_SERVING_API` | OpenAI GPT judge or the endpoint's bearer token |
+| `OPENAI_API_KEY` | `scripts/secrets.env`, then the [CSCS key for the endpoint](../README.md#credentials) | OpenAI GPT judge or the endpoint's bearer token |
 | `LM_EVAL_HARNESS_BRANCH` | commit in `requirements/lm-eval-harness.txt` | Branch, tag, or commit installed from the task-selected harness repository (not allowed with `EVAL_PREBUILT_ENV=1`) |
 | `APPLY_CHAT_TEMPLATE` | `true` | Apply the chat template to every task of the run (post-trained models); `false` for base models; `by-type`: generative tasks only |
 | `TOKENIZER` | same as model | Custom tokenizer path |

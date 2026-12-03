@@ -92,7 +92,8 @@
 #   --no-wandb                  Don't upload (also WANDB_MODE=disabled).
 #
 # Environment (keys also from scripts/secrets.env, see scripts/common/secrets.sh):
-#   TARGET_API_KEY   key for --api-base-url (default: CSCS_SERVING_API).
+#   TARGET_API_KEY   key for --api-base-url (default: the CSCS key for that URL,
+#                    see scripts/common/secrets.sh).
 #   HARBOR_VENV      venv to run from (default: the cached venv of the lock, see
 #                    scripts/common/locked_venv.sh). With EVAL_PREBUILT_ENV=1 (the prebuilt image,
 #                    containers/Dockerfile.eval) it must already hold Harbor: nothing is
@@ -199,7 +200,7 @@ for key in ANTHROPIC_API_KEY PORTKEY_API_KEY; do
     if [[ -n "${!key:-}" ]]; then export "${key?}"; fi
 done
 # Not HARBOR_API_KEY: Harbor reads that as its Harbor Hub credential.
-export EVAL_MODEL_API_KEY="${TARGET_API_KEY:-${CSCS_SERVING_API:-}}"
+export EVAL_MODEL_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
 # shellcheck source=scripts/common/preflight.sh
 source scripts/common/preflight.sh
 preflight_done

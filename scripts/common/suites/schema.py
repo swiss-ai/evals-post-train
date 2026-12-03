@@ -138,8 +138,8 @@ def validate(suite):
             _no_reserved(f"{where}: flags", bench["framework"], {}, bench["flags"])
         if "env" in bench:
             env = bench["env"]
-            if bench["framework"] != "lm_eval":
-                raise ValueError(f"{where}: env is for the lm_eval framework only (its judge settings)")
+            if bench["framework"] not in ("lm_eval", "inspect"):
+                raise ValueError(f"{where}: env is for the lm_eval and inspect frameworks only (their judge settings)")
             if not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
                 raise ValueError(f"{where}: env must be an object of strings")
             secret = sorted(k for k in env if k.endswith(("_KEY", "_TOKEN")))

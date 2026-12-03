@@ -258,7 +258,7 @@ class SuiteTests(unittest.TestCase):
             (lambda s: s["setups"][THINK].update(serving="--reasoning-parser x"), "serving must be a list"),
             (lambda s: s["setups"][THINK]["flags"].pop("lm_eval"), "no entry for 'lm_eval'"),
             (lambda s: s["benchmarks"][1].update(task_args={"cot": "true"}), "inspect framework only"),
-            (lambda s: s["benchmarks"][1].update(framework="inspect", env={"X": "1"}), "lm_eval framework only"),
+            (lambda s: s["benchmarks"][1].update(framework="harbor", env={"X": "1"}), "lm_eval and inspect frameworks only"),
             (lambda s: s["benchmarks"][0].update(env={"X": 1}), "env must be an object of strings"),
             (lambda s: s["benchmarks"][0].update(env={"JUDGE_API_KEY": "sk-x"}), "may not hold a secret"),
         ):
@@ -321,6 +321,8 @@ class SuiteTests(unittest.TestCase):
                            ("Aya red-teaming", "AYA_REDTEAMING_JUDGE_MODEL"), ("LTB v1", "LTB_JUDGE_MODEL")):
             self.assertEqual(rows[label][:2], ["env", f"{var}=google/gemma-4-31B-it"], label)
             self.assertEqual(rows[label][rows[label].index("bash")], "bash")
+        self.assertEqual(rows["SimpleQA Verified"][:3], ["env", "GATEWAY_BASE_URL=https://api.inference.cscs.ch/v1", "sbatch"])
+        self.assertIn("judge_model=openai-api/gateway/google/gemma-4-31B-it", rows["SimpleQA Verified"])
         self.assertNotIn("env", rows["IFEval"][:1])
         for bench in suite["benchmarks"]:
             self.assertFalse([k for k in bench.get("env", {}) if k.endswith(("_KEY", "_TOKEN"))], bench["label"])
