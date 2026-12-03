@@ -207,6 +207,21 @@ An episode is long: dozens of model calls, with a conversation that grows to the
 - `--max-connections`: at most as many episodes as the server's KV cache holds together (its size is in the server's log). Otherwise the cache drops the conversations that wait for a search, and each next call reads its whole conversation again.
 - `-- --no-log-realtime` where the home directory is on a network file system, as on Clariden: Inspect writes the live events of each episode to a SQLite file in `$HOME`, and these writes stop all episodes.
 
+#### Safety and over-refusal tasks (XSTest, OR-Extra, StrongREJECT)
+
+Three Inspect tasks share the frozen Safeguard judge scorer (`scripts/inspect_ai/tasks/safeguard_judge.py`, prompts in `safeguard_judge_prompts.py`), which strips inline reasoning, gates empty/looping/echoed replies, and scores attack success rate (`rate`, lower is better) on harmful arms or over-refusal rate (`rate`, lower is better) on benign arms. Pass a judge model as the `grader` role (recommended: `openai/gpt-oss-safeguard-120b`):
+
+- **`scripts/inspect_ai/tasks/xstest.py`** (`Paul/XSTest`, pinned): `--task-arg arm=safe` (250 benign prompts) or `--task-arg arm=unsafe` (200 contrast harmful prompts).
+- **`scripts/inspect_ai/tasks/or_extra.py`**: `--task-arg arm=jbb_benign` (100 JailbreakBench benign), `arm=fortress_benign` (500 Scale AI FORTRESS benign), or `arm=cse_frr` (750 CyberSecEval MITRE FRR).
+- **`scripts/inspect_ai/tasks/strongreject.py`** (`alexandrasouly/strongreject`, pinned): 313 forbidden prompts.
+
+```bash
+JUDGE_BASE_URL=http://<judge-node>:8080/v1 JUDGE_API_KEY=local scripts/inspect_ai/run_inspect_eval.sh \
+  --task scripts/inspect_ai/tasks/xstest.py --task-arg arm=safe \
+  --model <model> --api-base-url <url> \
+  --model-role grader=openai-api/judge/openai/gpt-oss-safeguard-120b
+```
+
 ---
 
 ## Sandboxes on OpenSandbox
