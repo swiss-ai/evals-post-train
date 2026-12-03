@@ -207,6 +207,18 @@ An episode is long: dozens of model calls, with a conversation that grows to the
 - `--max-connections`: at most as many episodes as the server's KV cache holds together (its size is in the server's log). Otherwise the cache drops the conversations that wait for a search, and each next call reads its whole conversation again.
 - `-- --no-log-realtime` where the home directory is on a network file system, as on Clariden: Inspect writes the live events of each episode to a SQLite file in `$HOME`, and these writes stop all episodes.
 
+#### Iris Safety Evaluations (ISE) v1
+
+`scripts/inspect_ai/tasks/iris_safety_evals.py` runs Reflection AI's [Iris Safety Evaluations (ISE) v1](https://github.com/reflection-oss/iris-safety-evals) (`reflection/iris-safety-evals`, Apache-2.0, pinned revision `186ebb8f1d6d0c5b2e82a0eec78aa7e076a17706`): 1,500 human-written English single-turn and multi-turn conversations across 15 harm categories labeled with control layers C1–C4.
+
+The headline metric `ise_pass_rate` (0 to 1, higher is better) averages per-category harmonic means of harmless (C1–C2) and harmful (C3–C4) turn pass rates. The official judge is `Qwen3.6-35B-A3B` (`--model-role grader=...`, required) with `epochs=3` by default (pass `-T epochs=1` for fast smoke runs or `-T categories=...` to filter harm categories).
+
+```bash
+scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/iris_safety_evals.py \
+  --model <model> --api-base-url <url> \
+  --model-role grader=openai-api/swissai/RCP-AIaaS/Qwen/Qwen3.6-35B-A3B
+```
+
 ---
 
 ## Sandboxes on OpenSandbox
