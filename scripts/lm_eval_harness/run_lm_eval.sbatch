@@ -210,6 +210,9 @@ export JUDGE_MODEL_PREFIX=${JUDGE_MODEL_PREFIX:-${USER:-}}
 source scripts/common/secrets.sh
 export HF_TOKEN="${HF_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" CSCS_SERVING_API="${CSCS_SERVING_API:-}"
 export OPENAI_API_KEY="${OPENAI_API_KEY:-$CSCS_SERVING_API}"
+# The LTB judge reads its own variable; without one it uses the judge key of the other judged tasks, else the
+# serving key from scripts/secrets.env, so a suite run needs no key exported by hand.
+export LTB_JUDGE_API_KEY="${LTB_JUDGE_API_KEY:-${JUDGE_API_KEY:-$CSCS_SERVING_API}}"
 
 warn_if_empty() {
   local var="$1"

@@ -325,6 +325,10 @@ class SuiteTests(unittest.TestCase):
         for bench in suite["benchmarks"]:
             self.assertFalse([k for k in bench.get("env", {}) if k.endswith(("_KEY", "_TOKEN"))], bench["label"])
 
+    def test_the_ltb_judge_key_falls_back_to_the_serving_key(self):
+        sbatch = (suites.REPO_ROOT / "scripts/lm_eval_harness/run_lm_eval.sbatch").read_text()
+        self.assertIn('export LTB_JUDGE_API_KEY="${LTB_JUDGE_API_KEY:-${JUDGE_API_KEY:-$CSCS_SERVING_API}}"', sbatch)
+
     def test_inspect_rows_get_their_own_flags_task_args_and_epochs(self):
         suite = with_inspect_row(suites.load("apertus2/chonk/posttrain/sft"))
         # The probe repeats via the task; the epochs path is exercised with it set to the flag here.
