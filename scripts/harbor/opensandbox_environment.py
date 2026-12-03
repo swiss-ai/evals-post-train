@@ -34,6 +34,8 @@ this must be a Kata endpoint: a gVisor one rejects every network policy with HTT
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 import shlex
 from typing import Any
@@ -65,6 +67,7 @@ USE_SERVER_PROXY = True
 # Creating a sandbox can wait on a pull of a several-GB image (the SDK's default request is 30 s).
 REQUEST_TIMEOUT_SEC = 300
 READY_TIMEOUT_SEC = 1800
+DELETE_ABANDONED_TIMEOUT_SEC = 60
 
 
 def sandbox_network_policy(policy: NetworkPolicy) -> SandboxNetworkPolicy:
@@ -75,12 +78,34 @@ def sandbox_network_policy(policy: NetworkPolicy) -> SandboxNetworkPolicy:
     return SandboxNetworkPolicy(defaultAction="deny", egress=rules)
 
 
+async def delete_abandoned_sandbox(metadata: dict[str, str], config: Any) -> None:
+    """Deletes the sandbox of a create that failed. A request that timed out leaves it queued at
+    the server, with no id for Harbor to delete, while new requests join the queue behind it.
+    Never raises: the create's own error is the one to report."""
+    try:
+        await asyncio.wait_for(
+            delete_run_sandboxes(
+                metadata[RUN_LABEL_KEY], config.domain, config.api_key, {"session_id": metadata["session_id"]}
+            ),
+            DELETE_ABANDONED_TIMEOUT_SEC,
+        )
+    except Exception as error:
+        logging.getLogger(__name__).warning(
+            "could not delete the sandbox of a failed create (session_id=%s): %r", metadata.get("session_id"), error
+        )
+
+
 class SecureSandbox(Sandbox):
-    """Sandbox.create with secure_access, which Harbor's environment doesn't pass."""
+    """Sandbox.create with secure_access, which Harbor's environment doesn't pass, and without
+    leaving a sandbox behind when it fails."""
 
     @classmethod
     async def create(cls, *args: Any, **kwargs: Any) -> Sandbox:
-        return await super().create(*args, secure_access=True, **kwargs)
+        try:
+            return await super().create(*args, secure_access=True, **kwargs)
+        except BaseException:
+            await delete_abandoned_sandbox(kwargs["metadata"], kwargs["connection_config"])
+            raise
 
 
 class KataSandboxEnvironment(OpenSandboxEnvironment):

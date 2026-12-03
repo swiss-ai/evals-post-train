@@ -511,8 +511,13 @@ async def replace_egress_policy(sandbox: Any, policy: Any) -> None:
         raise RuntimeError(f"sandbox {sandbox.id}: egress policy is {applied}, not {wanted}")
 
 
-async def delete_run_sandboxes(run_label: str, server: Optional[str] = None, api_key: Optional[str] = None) -> int:
-    """Kills every sandbox of the run; returns how many. Lists all pages before the first kill,
+async def delete_run_sandboxes(
+    run_label: str,
+    server: Optional[str] = None,
+    api_key: Optional[str] = None,
+    metadata: Optional[Dict[str, str]] = None,
+) -> int:
+    """Kills every sandbox of the run (with metadata: only those that carry it too); returns how many. Lists all pages before the first kill,
     which would shift them. A kill that fails does not stop the others; it raises after them."""
     from opensandbox.config import ConnectionConfig
     from opensandbox.manager import SandboxManager
@@ -530,7 +535,7 @@ async def delete_run_sandboxes(run_label: str, server: Optional[str] = None, api
         page_number = 1
         while True:
             page = await manager.list_sandbox_infos(
-                SandboxFilter(metadata={RUN_LABEL_KEY: run_label}, page_size=100, page=page_number)
+                SandboxFilter(metadata={RUN_LABEL_KEY: run_label, **(metadata or {})}, page_size=100, page=page_number)
             )
             live += [info.id for info in page.sandbox_infos if info.status.state not in ("Failed", "Terminated")]
             if not page.pagination.has_next_page:

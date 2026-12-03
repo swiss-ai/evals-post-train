@@ -8,7 +8,8 @@ run` job per benchmark, under <work-dir>/jobs/<benchmark>; <work-dir>/summary.js
 after each benchmark, has each one's mean reward and the trials that could not be scored. On
 SIGTERM (scancel, or a Slurm time limit) harbor is stopped, killed if it takes more than a few
 seconds, the run's OpenSandbox sandboxes are deleted, and the current benchmark is summarized from
-the trials that finished, marked interrupted.
+the trials that finished, marked interrupted. A runner that is killed outright leaves them for the
+next run into the same work dir (scripts/harbor/run_sandboxes.py).
 
 A trial that ends without a verifier reward (the sandbox failed to start, a pod was
 OOM-killed, the build replay failed, the cluster API dropped out) is an evaluation error,
@@ -42,6 +43,7 @@ from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlsplit
 
 from scripts.common.endpoints import endpoint
+from scripts.harbor import run_sandboxes
 from scripts.harbor.model_tunnel import (
     CHISEL_DIR_ENV,
     DEFAULT_POD_PORT,
@@ -662,6 +664,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     jobs_dir.mkdir(parents=True, exist_ok=True)
     env = harbor_env(args)
     results: Dict[str, Any] = {}
+    if args.sandbox == "opensandbox":
+        folder_lock = run_sandboxes.lock(work_dir)  # held while main() runs
+        run_sandboxes.delete_recorded(work_dir, env["OPENSANDBOX_API_KEY"])
+        # A label the caller set may be shared with runs elsewhere: theirs to clean up.
+        if "OPENSANDBOX_RUN_LABEL" not in os.environ:
+            run_sandboxes.record(work_dir, env["OPENSANDBOX_RUN_LABEL"], env["OPENSANDBOX_DOMAIN"])
     summary = {
         "harbor_version": harbor_version(),
         "model": "oracle (reference solutions)" if args.gold else args.model,
