@@ -532,7 +532,7 @@ class SuiteTests(unittest.TestCase):
         with mock.patch.object(subprocess, "run", side_effect=AssertionError("submitted")), \
                 mock.patch("sys.stderr", new=io.StringIO()) as err:
             self.assertEqual(suites.main(["run", SUITE, "--model", f"{THINK}=m", "--model", "qwen3-32b-thinking=q", "--helper-url", JUDGE_BASE]), 0)
-        self.assertIn("192 launches: 2 models x 96 benchmarks", err.getvalue())
+        self.assertIn("196 launches: 2 models x 98 benchmarks", err.getvalue())
         for bad in (["--model", "m"], ["--model", "nope=m"], ["--model", f"{THINK}=a", "--model", f"{THINK}=b"]):
             self.assertEqual(suites.main(["run", SUITE, *bad]), 1)
 
@@ -587,7 +587,7 @@ class SuiteTests(unittest.TestCase):
 
     def test_groups_are_validated_and_shown_in_plan(self):
         suite = suites.load(SUITE)
-        self.assertEqual(suite["groups"][:3], ["Math", "Chat IF", "Knowledge"])
+        self.assertEqual(suite["groups"][:3], ["Math", "Lean", "Chat IF"])
         by_label = {r["label"]: r["group"] for r in suites.plan(suite, THINK)}
         self.assertEqual(by_label["AIME 24"], "Math")
         self.assertEqual(by_label["HarmBench"], "Safety")
