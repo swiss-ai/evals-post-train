@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from scripts.harbor import run, task_patches
+from scripts.harbor import run, run_sandboxes, task_patches
 
 HAS_HARBOR = importlib.util.find_spec("harbor") is not None and importlib.util.find_spec("dockerfile_parse") is not None
 if HAS_HARBOR:
@@ -617,6 +617,37 @@ class DeleteRunSandboxesTest(unittest.TestCase):
         self.assertEqual(sorted(killed), [1, 2])
 
 
+class RunSandboxesTest(unittest.TestCase):
+    def test_a_second_run_cannot_take_a_folder_in_use(self):
+        with tempfile.TemporaryDirectory() as d:
+            with run_sandboxes.lock(Path(d)):
+                with self.assertRaisesRegex(SystemExit, "another run is using"):
+                    run_sandboxes.lock(Path(d))
+            run_sandboxes.lock(Path(d)).close()
+
+    @unittest.skipUnless(HAS_OPENSANDBOX, "needs Harbor's venv")
+    def test_recorded_runs_are_deleted_and_a_failed_one_stays_recorded(self):
+        deleted = []
+
+        async def delete(label, server, api_key):
+            if label == "harbor-b":
+                raise RuntimeError("server down")
+            deleted.append((label, server, api_key))
+            return 2
+
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch("scripts.common.opensandbox_sandbox.delete_run_sandboxes", delete),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            for label in ("harbor-a", "harbor-b"):
+                run_sandboxes.record(Path(d), label, "server.example")
+            self.assertFalse(run_sandboxes.delete_recorded(Path(d), "k"))
+            self.assertEqual((Path(d) / run_sandboxes.LABELS_FILE).read_text(), "harbor-b server.example\n")
+        self.assertEqual(deleted, [("harbor-a", "server.example", "k")])
+
+
 class FakeEnvironment:
     """The parts of a Harbor environment the Dockerfile replay uses; records its commands."""
 
@@ -908,6 +939,23 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
         with mock.patch.object(Sandbox, "create", mock.AsyncMock()) as create:
             asyncio.run(sdk["Sandbox"].create("image:1", timeout=None))
         self.assertTrue(create.await_args.kwargs["secure_access"])
+
+    def test_a_failed_create_deletes_its_sandbox(self):
+        from opensandbox import Sandbox
+        from opensandbox.config import ConnectionConfig
+
+        sdk = self.environment()._load_opensandbox()
+        metadata = {"sandbox-run": "run-1", "session_id": "task__abc"}
+        config = ConnectionConfig(domain="server.example", api_key="k")
+        for failing_delete in (None, RuntimeError("server down")):
+            with (
+                mock.patch.object(Sandbox, "create", mock.AsyncMock(side_effect=TimeoutError("create"))),
+                mock.patch.object(osb_env, "delete_run_sandboxes", mock.AsyncMock(side_effect=failing_delete)) as delete,
+            ):
+                # The create's own error is raised, whether or not the delete worked.
+                with self.assertRaisesRegex(TimeoutError, "create"):
+                    asyncio.run(sdk["Sandbox"].create("image:1", metadata=metadata, connection_config=config))
+            delete.assert_awaited_once_with("run-1", "server.example", "k", {"session_id": "task__abc"})
 
     def test_dockerfile_only_task(self):
         from harbor.models.task.config import NetworkMode, NetworkPolicy
