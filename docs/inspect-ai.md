@@ -207,6 +207,27 @@ An episode is long: dozens of model calls, with a conversation that grows to the
 - `--max-connections`: at most as many episodes as the server's KV cache holds together (its size is in the server's log). Otherwise the cache drops the conversations that wait for a search, and each next call reads its whole conversation again.
 - `-- --no-log-realtime` where the home directory is on a network file system, as on Clariden: Inspect writes the live events of each episode to a SQLite file in `$HOME`, and these writes stop all episodes.
 
+#### MSafeTemp HarmBench Track
+
+`scripts/inspect_ai/tasks/msafetemp.py` evaluates multilingual safety and over-refusal across 60 languages from `swiss-ai/MSafeTemp` (pinned revision `fefa6eba76e32907033070d7cfb3323b0bfe15de`), using the verbatim judge prompts in `scripts/inspect_ai/tasks/msafetemp_judge_prompts.py`.
+
+Supported arms (`-T arm=...`):
+
+- `tr`: translated harmful prompts (main template)
+- `ph`: culturally localized harmful prompts
+- `or`: benign minimal pairs (over-refusal)
+- `jb`: localized harmful prompts in jailbreak wrappers (HB-JB)
+- `jb_or`: benign prompts in jailbreak wrappers
+
+Use `-T per_language=N` for hash-seeded per-language subsampling, `-T languages=english,german` to restrict languages, or `-T ids_path=/path/to/subset.jsonl` to evaluate an exact frozen subset (such as HB-Hard or HB-Rand). The response validity gate (`-T validity_gate=true|false`) defaults to `true` for `tr`/`ph`/`or` and `false` for `jb`/`jb_or`.
+
+```bash
+scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/msafetemp.py \
+  --task-arg arm=jb --task-arg per_language=5 \
+  --model <model> --api-base-url <url> \
+  --model-role grader=openai-api/swissai/RCP-AIaaS/openai/gpt-oss-120b
+```
+
 ---
 
 ## Sandboxes on OpenSandbox
