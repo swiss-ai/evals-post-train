@@ -67,6 +67,9 @@ USE_SERVER_PROXY = True
 # Creating a sandbox can wait on a pull of a several-GB image (the SDK's default request is 30 s).
 REQUEST_TIMEOUT_SEC = 300
 READY_TIMEOUT_SEC = 1800
+# The pause between readiness checks of a new sandbox. A check that gets 503 is several requests,
+# and with hundreds of sandboxes waiting, Harbor's 2 s adds up to tens of requests a second.
+HEALTH_POLL_SEC = 10
 DELETE_ABANDONED_TIMEOUT_SEC = 60
 
 
@@ -113,6 +116,7 @@ class KataSandboxEnvironment(OpenSandboxEnvironment):
         kwargs.setdefault("use_server_proxy", USE_SERVER_PROXY)
         kwargs.setdefault("request_timeout_sec", REQUEST_TIMEOUT_SEC)
         kwargs.setdefault("ready_timeout_sec", READY_TIMEOUT_SEC)
+        kwargs.setdefault("health_check_poll_interval_sec", HEALTH_POLL_SEC)
         kwargs.setdefault("metadata", {RUN_LABEL_KEY: os.environ[RUN_LABEL_ENV]})
         self._image_ref: str | None = None
         self._image = ImageConfig()
