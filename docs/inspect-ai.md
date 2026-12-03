@@ -194,6 +194,8 @@ Pass three model arguments after `--`:
 - `-M client_timeout=86400`. Inspect's HTTP client gives up on a call after 600 seconds and draws the reply again; a long reply takes longer than that.
 - `-M max_retries=0`. The OpenAI client sends a call that failed with a server error twice more, and each time the model draws a new reply.
 
+Serve the model and the judge with `VLLM_HTTP_TIMEOUT_KEEP_ALIVE=3600`. vLLM closes a connection after 5 idle seconds, and Inspect's client also keeps an idle connection for 5 seconds. When the client is busy for some seconds (the first search loads the corpus for about 8 seconds), it can send a call on a connection that the server closes at that moment. Without retries, this connection error stops the run.
+
 The task needs two more servers:
 
 - the retriever: BM25 over the authors' index (`scripts/inspect_ai/browsecomp_plus_bm25.py`), given with `--task-arg retriever_url=...`. It needs Java 21, `pyserini==1.2.0` and `openai==1.97.0`, the authors' versions. Pyserini 1.2.0 creates an OpenAI client without a key when it loads, and `openai` 3.62.2 refuses that.
@@ -205,7 +207,7 @@ The authors' main table pairs each model with two retrievers, BM25 and Qwen3-Emb
 conda create -y -p bm25-env -c conda-forge python=3.12 openjdk=21
 bm25-env/bin/pip install pyserini==1.2.0 pyjnius==1.6.1 openai==1.97.0
 bm25-env/bin/python scripts/inspect_ai/browsecomp_plus_bm25.py --port 8001
-vllm serve Qwen/Qwen3-32B --served-model-name qwen3-32b --port 8002
+VLLM_HTTP_TIMEOUT_KEEP_ALIVE=3600 vllm serve Qwen/Qwen3-32B --served-model-name qwen3-32b --port 8002
 JUDGE_BASE_URL=http://<node>:8002/v1 JUDGE_API_KEY=local scripts/inspect_ai/run_inspect_eval.sh \
   --task scripts/inspect_ai/tasks/browsecomp_plus.py --model <model> --api-base-url <url> \
   --task-arg retriever_url=http://<node>:8001 --model-role grader=openai-api/judge/qwen3-32b \
