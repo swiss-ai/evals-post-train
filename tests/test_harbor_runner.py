@@ -131,6 +131,14 @@ class RunArgsTest(unittest.TestCase):
         for command in (mounted.MEMORY_SAMPLER.replace("{log}", "/logs/agent"), mounted.DIAGNOSTICS.format(log="/logs/agent")):
             self.assertEqual(subprocess.run(["bash", "-n", "-c", command]).returncode, 0, command)
 
+    def test_sandbox_storage_request_is_for_opensandbox(self):
+        base = ["--benchmark", "swe_bench", "--gold", "--out-dir", "w", "--sandbox-storage-request", "500M", "--sandbox"]
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}):
+            env = run.harbor_env(run.parse_args(base + ["opensandbox"]))
+            self.assertEqual(env["OPENSANDBOX_STORAGE_REQUEST"], "500M")
+            with self.assertRaises(SystemExit):
+                run.parse_args(base + ["docker"])
+
     def test_model_tunnel_is_for_in_sandbox_agents_on_opensandbox(self):
         base = ["--benchmark", "swe_bench", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1", "--out-dir", "w",
                 "--chisel-dir", "/c"]
@@ -908,6 +916,15 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
             EnvironmentConfig(docker_image=docker_image),
             network_policy=network_policy,
         )
+
+    def test_storage_request_is_added_to_the_create_next_to_the_limits(self):
+        create = mock.AsyncMock()
+        with mock.patch.object(osb_env.Sandbox, "create", classmethod(lambda cls, *a, **k: create(*a, **k))):
+            with mock.patch.dict(os.environ, {osb_env.STORAGE_REQUEST_ENV: "500M"}):
+                asyncio.run(osb_env.SecureSandbox.create("image", resource={"cpu": "1", "memory": "4096Mi"}, metadata={}))
+        kwargs = create.call_args.kwargs
+        self.assertEqual(kwargs["resource_requests"], {"cpu": "1", "memory": "4096Mi", "ephemeral-storage": "500M"})
+        self.assertEqual(kwargs["resource"], {"cpu": "1", "memory": "4096Mi"})
 
     def built_policy(self, **policy):
         from harbor.models.task.config import NetworkPolicy
