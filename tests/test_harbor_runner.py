@@ -931,6 +931,7 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
         env = self.environment()
         self.assertTrue(env._use_server_proxy)
         self.assertEqual(env._metadata, {"sandbox-run": "run-1"})
+        self.assertEqual(env._health_check_poll_interval_sec, 10)
 
     def test_sandboxes_are_created_with_secure_access(self):
         from opensandbox import Sandbox
