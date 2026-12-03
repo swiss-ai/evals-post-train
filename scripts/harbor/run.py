@@ -177,6 +177,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "published tasks have it). Other benchmarks keep their own policies.",
     )
     p.add_argument(
+        "--sandbox-storage-request",
+        help="Ephemeral storage each sandbox requests, as a Kubernetes quantity (e.g. 500M): a request, "
+        "not a limit. --sandbox opensandbox only.",
+    )
+    p.add_argument(
         "--model-tunnel",
         action="store_true",
         help="For an agent that runs inside the sandbox (OpenHands, ...): open a reverse tunnel from "
@@ -191,6 +196,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Directory with the node's chisel_<version>_linux_{amd64,arm64} (scripts/harbor/fetch_chisel.sh); default $CHISEL_DIR.",
     )
     args = p.parse_args(argv)
+    if args.sandbox_storage_request and args.sandbox != "opensandbox":
+        p.error("--sandbox-storage-request needs --sandbox opensandbox")
     if args.model_tunnel:
         if args.sandbox != "opensandbox" or args.gold or args.agent == "terminus-2":
             p.error("--model-tunnel is for a model run with an agent that runs inside the sandbox (not terminus-2), with --sandbox opensandbox")
@@ -547,6 +554,8 @@ def harbor_env(args: argparse.Namespace) -> Dict[str, str]:
         # Unique to this run: the cleanup after it must not touch another run's sandboxes. A
         # label the caller set (one per run of theirs) is kept.
         env.setdefault("OPENSANDBOX_RUN_LABEL", f"harbor-{uuid.uuid4().hex[:12]}")
+        if args.sandbox_storage_request:
+            env["OPENSANDBOX_STORAGE_REQUEST"] = args.sandbox_storage_request
     return env
 
 

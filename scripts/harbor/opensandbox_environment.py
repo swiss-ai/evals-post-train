@@ -11,6 +11,8 @@ Harbor's OpenSandboxEnvironment does the sandbox lifecycle, exec and file transf
   patch rules, not defaultAction) and read back. Connections opened before a change outlive it.
 - vm.overcommit_memory is 1 in the microVM, whose RAM is only the task's memory limit: memory
   allocations then behave as in a container on a large node (see _allow_overcommit).
+- With --sandbox-storage-request (run.py) a sandbox asks for that much ephemeral storage: a
+  request, not a limit. Harbor sends no disk setting, and the task's storage_mb stays unused.
 - A command's output is rebuilt from its lines (the server streams one message per line, without
   the newline).
 - A command whose stream ended without a result raises: Harbor's exec would report exit code 0, so
@@ -70,6 +72,7 @@ READY_TIMEOUT_SEC = 1800
 # The pause between readiness checks of a new sandbox. A check that gets 503 is several requests,
 # and with hundreds of sandboxes waiting, Harbor's 2 s adds up to tens of requests a second.
 HEALTH_POLL_SEC = 10
+STORAGE_REQUEST_ENV = "OPENSANDBOX_STORAGE_REQUEST"
 DELETE_ABANDONED_TIMEOUT_SEC = 60
 
 
@@ -100,10 +103,14 @@ async def delete_abandoned_sandbox(metadata: dict[str, str], config: Any) -> Non
 
 class SecureSandbox(Sandbox):
     """Sandbox.create with secure_access, which Harbor's environment doesn't pass, and without
-    leaving a sandbox behind when it fails."""
+    leaving a sandbox behind when it fails; also the storage request of $OPENSANDBOX_STORAGE_REQUEST."""
 
     @classmethod
     async def create(cls, *args: Any, **kwargs: Any) -> Sandbox:
+        storage = os.environ.get(STORAGE_REQUEST_ENV)
+        if storage:
+            # Requests replace the server's defaults as a whole: cpu and memory stay at their limits.
+            kwargs["resource_requests"] = {**kwargs["resource"], "ephemeral-storage": storage}
         try:
             return await super().create(*args, secure_access=True, **kwargs)
         except BaseException:

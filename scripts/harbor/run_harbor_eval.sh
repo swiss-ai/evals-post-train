@@ -76,6 +76,8 @@
 #                               and the other hosts that have each task's fix, as SWE-bench's
 #                               leaderboard checklist asks; public is the published tasks' open
 #                               internet (configs/agent_allowlists.json).
+#   --sandbox-storage-request <quantity>  --sandbox opensandbox: the ephemeral storage each
+#                               sandbox requests (e.g. 500M); a request, not a limit.
 #   --model-tunnel              An agent that runs inside the sandbox (OpenHands, ...) cannot reach the
 #   --chisel-dir <dir>          model on Clariden from Breithorn: open a reverse tunnel from every sandbox to
 #                               --api-base-url (chisel, scripts/harbor/model_tunnel.py; the node's client from
@@ -150,7 +152,7 @@ while (( $# > 0 )); do
         --temperature|--top-p|--top-k|--min-p|--repetition-penalty|--sampling-profile|--sampling-config)
             RUN_ARGS+=("$1" "$2"); shift 2 ;;
         --enable-thinking|--no-enable-thinking|--model-tunnel) RUN_ARGS+=("$1"); shift ;;
-        --chisel-dir) RUN_ARGS+=("$1" "$2"); shift 2 ;;
+        --chisel-dir|--sandbox-storage-request) RUN_ARGS+=("$1" "$2"); shift 2 ;;
         --reasoning-effort) RUN_ARGS+=("$1" "$2"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) die "Unknown argument: $1 (see --help)" ;;
