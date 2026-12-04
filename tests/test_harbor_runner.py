@@ -139,6 +139,14 @@ class RunArgsTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 run.parse_args(base + ["docker"])
 
+    def test_docker_hub_mirror_is_for_the_kata_endpoint(self):
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}, clear=True):
+            args = run.parse_args(["--benchmark", "swe_bench", "--gold", "--out-dir", "w", "--sandbox", "opensandbox"])
+            self.assertEqual(run.harbor_env(args)["OPENSANDBOX_DOCKER_HUB_MIRROR"],
+                             "rl-registry.swissai.svc.cscs.ch/docker_hub_proxy")
+            os.environ["OPENSANDBOX_DOMAIN"] = "other.example"
+            self.assertNotIn("OPENSANDBOX_DOCKER_HUB_MIRROR", run.harbor_env(args))
+
     def test_model_tunnel_is_for_in_sandbox_agents_on_opensandbox(self):
         base = ["--benchmark", "swe_bench", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1", "--out-dir", "w",
                 "--chisel-dir", "/c"]
@@ -925,6 +933,22 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
         kwargs = create.call_args.kwargs
         self.assertEqual(kwargs["resource_requests"], {"cpu": "1", "memory": "4096Mi", "ephemeral-storage": "500M"})
         self.assertEqual(kwargs["resource"], {"cpu": "1", "memory": "4096Mi"})
+
+    def test_docker_hub_images_come_from_the_mirror(self):
+        for image, mirrored in (
+            ("swebench/sweb.eval.x86_64.a_1776_a-1:latest", "m/hub/swebench/sweb.eval.x86_64.a_1776_a-1:latest"),
+            ("ubuntu:24.04", "m/hub/library/ubuntu:24.04"),
+            ("docker.io/library/debian@sha256:ab", "m/hub/library/debian@sha256:ab"),
+            ("docker.io/debian", "m/hub/library/debian"),
+            ("ghcr.io/org/image:1", "ghcr.io/org/image:1"),
+            ("localhost:5000/image", "localhost:5000/image"),
+        ):
+            self.assertEqual(osb_env.mirrored_image(image, "m/hub"), mirrored)
+        env = self.environment()
+        env._image_ref = "repo/image:1"
+        self.assertEqual(env._resolve_image_spec({}), "repo/image:1")
+        with mock.patch.dict(os.environ, {osb_env.DOCKER_HUB_MIRROR_ENV: "m/hub"}):
+            self.assertEqual(env._resolve_image_spec({}), "m/hub/repo/image:1")
 
     def built_policy(self, **policy):
         from harbor.models.task.config import NetworkPolicy

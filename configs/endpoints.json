@@ -3,7 +3,8 @@
     "registry": "ghcr.io"
   },
   "opensandbox_kata": {
-    "domain": "opensandbox-kata.breithorn.svc.cscs.ch"
+    "domain": "opensandbox-kata.breithorn.svc.cscs.ch",
+    "docker_hub_mirror": "rl-registry.swissai.svc.cscs.ch/docker_hub_proxy"
   },
   "opensandbox_proxy": {
     "domain": "osb-gw-ka.swissai.svc.cscs.ch"

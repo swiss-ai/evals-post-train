@@ -63,6 +63,8 @@ ENVIRONMENTS = {"docker": DOCKER_ENVIRONMENT, "k8s": K8S_ENVIRONMENT, "opensandb
 MOUNTED_OPENCODE_AGENT = "scripts.harbor.mounted_opencode:MountedOpenCode"
 # Breithorn's Kata endpoint (configs/endpoints.json); the default (gVisor) one cannot enforce network policies.
 OPENSANDBOX_KATA_DOMAIN = endpoint("opensandbox_kata")["domain"]
+# Its cluster's pull-through cache of Docker Hub, which rate limits the cluster's direct pulls.
+OPENSANDBOX_KATA_DOCKER_HUB_MIRROR = endpoint("opensandbox_kata")["docker_hub_mirror"]
 
 # Our benchmark names -> the Harbor dataset. Registry datasets are pinned: legacy-registry
 # ones by version, Harbor Hub packages by content digest (what @latest resolved to when pinned).
@@ -551,6 +553,8 @@ def harbor_env(args: argparse.Namespace) -> Dict[str, str]:
         env[POD_PORT_ENV] = str(DEFAULT_POD_PORT)
     if args.sandbox == "opensandbox":
         env.setdefault("OPENSANDBOX_DOMAIN", OPENSANDBOX_KATA_DOMAIN)
+        if env["OPENSANDBOX_DOMAIN"] == OPENSANDBOX_KATA_DOMAIN:
+            env["OPENSANDBOX_DOCKER_HUB_MIRROR"] = OPENSANDBOX_KATA_DOCKER_HUB_MIRROR
         # Unique to this run: the cleanup after it must not touch another run's sandboxes. A
         # label the caller set (one per run of theirs) is kept.
         env.setdefault("OPENSANDBOX_RUN_LABEL", f"harbor-{uuid.uuid4().hex[:12]}")

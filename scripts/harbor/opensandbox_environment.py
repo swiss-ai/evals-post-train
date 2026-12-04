@@ -19,6 +19,8 @@ Harbor's OpenSandboxEnvironment does the sandbox lifecycle, exec and file transf
   a dropped connection during verification could look like a passing test run.
 - Sandboxes are created with secure_access (per-sandbox access credentials, which the SDK sends
   with each call): Breithorn's server refuses sandboxes without it.
+- On the Kata endpoint, Docker Hub images are pulled through its cluster's pull-through cache
+  (docker_hub_mirror in configs/endpoints.json): Docker Hub answers 429 to many direct pulls.
 - Sandboxes carry the sandbox-run=<OPENSANDBOX_RUN_LABEL> metadata (set per run by run.py), and
   delete_run_sandboxes (scripts/common/opensandbox_sandbox.py) removes what a run left behind.
 
@@ -73,6 +75,7 @@ READY_TIMEOUT_SEC = 1800
 # and with hundreds of sandboxes waiting, Harbor's 2 s adds up to tens of requests a second.
 HEALTH_POLL_SEC = 10
 STORAGE_REQUEST_ENV = "OPENSANDBOX_STORAGE_REQUEST"
+DOCKER_HUB_MIRROR_ENV = "OPENSANDBOX_DOCKER_HUB_MIRROR"
 DELETE_ABANDONED_TIMEOUT_SEC = 60
 
 
@@ -99,6 +102,17 @@ async def delete_abandoned_sandbox(metadata: dict[str, str], config: Any) -> Non
         logging.getLogger(__name__).warning(
             "could not delete the sandbox of a failed create (session_id=%s): %r", metadata.get("session_id"), error
         )
+
+
+def mirrored_image(image: str, mirror: str) -> str:
+    """A Docker Hub image's name at the pull-through cache `mirror`; another registry's image as it is."""
+    first, slash, rest = image.partition("/")
+    if slash and first in ("docker.io", "index.docker.io", "registry-1.docker.io"):
+        image = rest
+    elif slash and ("." in first or ":" in first or first == "localhost"):
+        return image
+    # Official images ("debian") live under library/.
+    return f"{mirror}/{image}" if "/" in image else f"{mirror}/library/{image}"
 
 
 class SecureSandbox(Sandbox):
@@ -202,7 +216,8 @@ class KataSandboxEnvironment(OpenSandboxEnvironment):
 
     def _resolve_image_spec(self, sdk: dict[str, Any]) -> Any:
         # The replay's FROM image, or the task's docker_image (no registry credentials here).
-        return self._image_ref
+        mirror = os.environ.get(DOCKER_HUB_MIRROR_ENV)
+        return mirrored_image(self._image_ref, mirror) if mirror and self._image_ref else self._image_ref
 
     async def _uid(self, user: str) -> int:
         """The uid of the Dockerfile's USER: commands here take a uid, not a name."""
