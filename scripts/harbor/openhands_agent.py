@@ -1,0 +1,38 @@
+"""Harbor's OpenHands agent, with OpenHands' own Python kept out of the task's shell.
+
+OpenHands is installed into its own venv in the task's sandbox. Its local runtime then puts that venv's site-packages on
+PYTHONPATH and its bin directory on PATH for every subprocess, the agent's shell included. The task's Python imports
+OpenHands' packages instead of its own (SWE-bench's scikit-learn and astropy images cannot import numpy), so the agent
+cannot run the code it changes; the verifier, in a shell of its own, does not see any of it. The runtime itself needs
+neither: it starts its server and Jupyter with the venv's interpreter. So the two lines are removed after the install.
+"""
+
+import shlex
+
+from harbor.agents.installed.openhands import OpenHands
+from harbor.environments.base import BaseEnvironment
+
+VENV_PYTHON = "/opt/openhands-venv/bin/python"
+# openhands/runtime/impl/local/local_runtime.py, as of openhands-ai 1.2.0 (the version the suite rows pin).
+LEAKING_LINES = (
+    "env['PYTHONPATH'] = os.pathsep.join([code_repo_path, env.get('PYTHONPATH', '')])",
+    """env['PATH'] = f'{_python_bin_path()}{os.pathsep}{env.get("PATH", "")}'""",
+)
+# Runs in the sandbox, with OpenHands' Python. A version without these lines fails the trial: it may leak in another way.
+PATCH = f"""
+import pathlib, openhands
+path = pathlib.Path(openhands.__file__).parent / "runtime/impl/local/local_runtime.py"
+lines = path.read_text().splitlines(keepends=True)
+for leak in {LEAKING_LINES!r}:
+    found = [line for line in lines if line.strip() == leak]
+    if len(found) != 1:
+        raise SystemExit(f"cannot keep OpenHands' packages out of the task's shell: {{len(found)}} of {{leak!r}} in {{path}}")
+    lines.remove(found[0])
+path.write_text("".join(lines))
+"""
+
+
+class IsolatedOpenHands(OpenHands):
+    async def install(self, environment: BaseEnvironment) -> None:
+        await super().install(environment)
+        await self.exec_as_agent(environment, command=f"{VENV_PYTHON} -c {shlex.quote(PATCH)}")
