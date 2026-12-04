@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import getpass
 import importlib.util
 import io
 import json
@@ -947,7 +948,7 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
     def test_connection_and_run_label(self):
         env = self.environment()
         self.assertFalse(env._use_server_proxy)
-        self.assertEqual(env._metadata, {"sandbox-run": "run-1"})
+        self.assertEqual(env._metadata, {"sandbox-run": "run-1", "created-by": getpass.getuser()})
         self.assertEqual(env._health_check_poll_interval_sec, 10)
 
     def test_sandboxes_are_created_with_secure_access(self):
