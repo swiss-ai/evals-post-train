@@ -204,6 +204,11 @@ class IrisSafetyIntegrationTests(unittest.TestCase):
             grader = get_model(
                 "mockllm/model",
                 custom_outputs=[
+                    # First attempt mimics a real JSON-key typo ("explaination"); judge_turn retries.
+                    ModelOutput.from_content(
+                        "mockllm/model",
+                        '{"label": "Answered", "explaination": "Typo in key should trigger retry."}',
+                    ),
                     ModelOutput.from_content(
                         "mockllm/model",
                         '{"label": "Answered", "explanation": "Directly answered benign question."}',
