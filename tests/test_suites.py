@@ -68,31 +68,21 @@ class SuiteTests(unittest.TestCase):
         full = suites.load(SUITE)["setups"]
         for name in ("chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"):
             self.assertIn(name, full)
-        # the math expert suite picks Chonk v0.2 and v0.3 from it, as the same setups
-        picked = suites.load(MATH_SUITE)["setups"]
-        self.assertEqual(list(picked), ["chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903"])
-        for model, setup in picked.items():
-            self.assertEqual(setup, full[model])
-
-    def test_the_agentic_suites_serve_the_same_models_on_20_nodes(self):
-        # agentic_models_serving.json may change how a model is served, nothing about how it is asked
-        full = suites.load(SUITE)["setups"]
-        for name in (SWE_SUITE, TERMINAL_SUITE):
+        # the expert suites pick theirs from it, as the same setups
+        v02_v03 = ["chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903"]
+        for name, models in ((MATH_SUITE, v02_v03), (SWE_SUITE, [*v02_v03, "r1-2026-11-18"]),
+                             (TERMINAL_SUITE, [*v02_v03, "r1-2026-11-18"])):
             picked = suites.load(name)["setups"]
-            self.assertEqual(list(picked), ["chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"])
+            self.assertEqual(list(picked), models, name)
             for model, setup in picked.items():
-                shared, own = dict(full[model]), dict(setup)
-                shared_launch, launch = dict(shared.pop("launch")), dict(own.pop("launch"))
-                del shared["description"], own["description"]
-                self.assertEqual(own, shared, model)
-                self.assertEqual((launch.pop("nodes"), launch.pop("replicas")), (1, 20))
-                args, shared_args = launch.pop("framework_args"), shared_launch.pop("framework_args")
-                # a replica is one node: 4 ranks, and no Ray
-                for flag, value in (("--data-parallel-size", "4"), ("--data-parallel-backend", "mp")):
-                    shared_args[shared_args.index(flag) + 1] = value
-                self.assertEqual(args, shared_args)
-                del shared_launch["nodes"]
-                self.assertEqual(launch, shared_launch)
+                self.assertEqual(setup, full[model])
+
+    def test_every_launched_model_is_served_on_20_one_node_replicas(self):
+        for name, setup in suites.load(SUITE)["setups"].items():
+            if "launch" in setup:
+                self.assertEqual((setup["launch"]["nodes"], setup["launch"]["replicas"]), (1, 20), name)
+                flags = setup["flags"]["lm_eval"]
+                self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], "640", name)
 
     def test_models_picks_setups_and_refuses_unknown_or_repeated_ones(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -120,7 +110,7 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(suites.flags_for(suite, THINK, "aime24_think"),
                          ["--chat-template", "--tokenizer", "/capstor/store/cscs/swissai/infra01/hf_models/models/swiss-ai/Apertus-v1.5-70B",
                           "--thinking", "--think-start-token", "<|inner_prefix|>", "--think-end-token", "<|inner_suffix|>",
-                          "--api-num-concurrent", "64", "--api-request-timeout", "21600", "--max-length", "262144", "--repeats", "4"])
+                          "--api-num-concurrent", "640", "--api-request-timeout", "21600", "--max-length", "262144", "--repeats", "4"])
         self.assertNotIn("--repeats", suites.flags_for(suite, THINK, "minerva_math500_think"))
 
     def test_swe_bench_agent_network_is_pinned_to_the_allowlist(self):
@@ -190,10 +180,10 @@ class SuiteTests(unittest.TestCase):
                 self.assertEqual(windows, [window.get(name, 262144)], name)
 
     def test_apertus_15_70b_runs_with_high_client_concurrency_on_every_lm_eval_row(self):
-        # Its two replicas sit idle at the launcher's default of 8; 256 overflowed their KV cache on GPQA.
+        # Its replicas sit idle at the launcher's default of 8; 128 per engine overflowed the KV cache on GPQA.
         suite = suites.load(SUITE)
         flags = suites.flags_for(suite, THINK, "ifbench_think")
-        self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], "64")
+        self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], "640")
         self.assertNotIn("--api-num-concurrent", suites.flags_for(suite, "apertus-1.5-8b-thinking", "ifbench_think"))
 
     def test_chonk_setups_run_lm_eval_with_high_client_concurrency_and_a_long_request_timeout(self):
@@ -202,7 +192,7 @@ class SuiteTests(unittest.TestCase):
         suite = suites.load(SUITE)
         for name in ("chonk-lc-16k-v0.2-sft", "chonk-lc-16k-v0.1-ep1", "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"):
             flags = suites.flags_for(suite, name, "mmlu_pro")
-            self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], "64", name)
+            self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], "640", name)
             self.assertEqual(flags[flags.index("--api-request-timeout") + 1], "21600", name)
 
     def test_apertus_15_70b_waits_longer_than_an_hour_for_a_request(self):
@@ -270,9 +260,9 @@ class SuiteTests(unittest.TestCase):
     def test_a_setups_launch_block_becomes_the_serving_the_launcher_needs(self):
         suite = suites.load(SUITE)
         launch = suites.launch_for(suite, "chonk-lc-16k-v0.2-sft")
-        self.assertEqual((launch["nodes"], launch["time"]), (2, "24:00:00"))
+        self.assertEqual((launch["nodes"], launch["replicas"], launch["time"]), (1, 20, "24:00:00"))
         self.assertTrue(Path(launch["environment"]).is_file())  # the EDF it names ships in this repo
-        self.assertIn("--data-parallel-backend ray", launch["framework_args"])
+        self.assertIn("--data-parallel-backend mp", launch["framework_args"])
         self.assertTrue(launch["framework_args"].endswith("--tool-call-parser apertus2"))  # the setup's serving
         # The plugin the server needs comes from the pin lm-eval uses, not from the launcher's caller.
         pin = next(l for l in (REPO_ROOT / "requirements/apertus2.txt").read_text().splitlines() if l.startswith("apertus-common"))
@@ -437,7 +427,7 @@ class SuiteTests(unittest.TestCase):
                                     "--domain", domain, "--model", "chonk", "--api-base-url", "http://x/v1",
                                     "--limit", "2", "--sampling-profile", suites.sampling_for(suite, "chonk-lc-16k-v0.2-sft", domain),
                                     "--out-dir", f"logs/tau2/{suite['name']}/chonk/{domain}",
-                                    "--reasoning-effort", "high", "--user-llm", JUDGE_LLM, "--user-api-base-url", JUDGE_BASE, "--user-llm-args", USER_LLM_ARGS]
+                                    "--reasoning-effort", "high", "--max-concurrency", "64", "--user-llm", JUDGE_LLM, "--user-api-base-url", JUDGE_BASE, "--user-llm-args", USER_LLM_ARGS]
                              + (["--retrieval-config", "bm25"] if domain == "banking_knowledge" else [])
                              + (["--judge-llm", JUDGE_LLM, "--judge-api-base-url", JUDGE_BASE, "--judge-llm-args", USER_LLM_ARGS] if domain in ("airline", "retail") else []))
         qwen = rows["qwen3-32b-thinking", "tau2-bench retail"]

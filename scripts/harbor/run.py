@@ -61,6 +61,8 @@ OPENSANDBOX_ENVIRONMENT = "scripts.harbor.opensandbox_environment:KataSandboxEnv
 ENVIRONMENTS = {"docker": DOCKER_ENVIRONMENT, "k8s": K8S_ENVIRONMENT, "opensandbox": OPENSANDBOX_ENVIRONMENT}
 # On OpenSandbox, `--agent opencode` runs the binary the server mounts instead of installing one in every trial.
 MOUNTED_OPENCODE_AGENT = "scripts.harbor.mounted_opencode:MountedOpenCode"
+# `--agent openhands` runs with OpenHands' own Python kept out of the task's shell.
+OPENHANDS_AGENT = "scripts.harbor.openhands_agent:IsolatedOpenHands"
 # Breithorn's Kata endpoint (configs/endpoints.json); the default (gVisor) one cannot enforce network policies.
 OPENSANDBOX_KATA_DOMAIN = endpoint("opensandbox_kata")["domain"]
 # Its cluster's pull-through cache of Docker Hub, which rate limits the cluster's direct pulls, and its
@@ -526,6 +528,7 @@ def harbor_command(args: argparse.Namespace, name: str, jobs_dir: Path) -> List[
     else:
         provider = OPENCODE_PROVIDER if args.agent == "opencode" else "openai"
         agent = MOUNTED_OPENCODE_AGENT if (args.agent, args.sandbox) == ("opencode", "opensandbox") else args.agent
+        agent = OPENHANDS_AGENT if agent == "openhands" else agent
         cmd += ["-a", agent, "-m", f"{provider}/{args.model}"]
     cmd += ["-n", str(args.max_concurrency), "-k", str(args.attempts), "--timeout-multiplier", str(args.timeout_multiplier)]
     for kv in agent_kwargs(args):

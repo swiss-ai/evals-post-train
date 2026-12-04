@@ -114,7 +114,7 @@ scripts/direct_serving/job.sh \
   --submit
 ```
 
-`--submit` prints the job id; without it the job script is printed. Logs: `~/.sml/logs/<job id>/`. More examples (several evals in one job, a suite setup, Chonk on 2 nodes) and all options: [the direct route](#serving-the-model-in-the-eval-job-direct-route).
+`--submit` prints the job id; without it the job script is printed. Logs: `~/.sml/logs/<job id>/`. More examples (several evals in one job, a suite setup, Chonk on 20 nodes) and all options: [the direct route](#serving-the-model-in-the-eval-job-direct-route).
 
 ### Smoke-test options
 
@@ -153,7 +153,7 @@ scripts/direct_serving/job.sh \
   --submit
 ```
 
-**A suite setup**: Chonk (`apertus2/chonk/posttrain/sft`, setup `chonk-lc-16k-v0.2-sft`) on 2 nodes; the setup supplies checkpoint, EDF, nodes, 24 h (`--time` overrides) and the Apertus 2 serving arguments. The server's image lacks the `apertus-common` vLLM plugin, so it is installed via `--pre-launch-cmds` (commit pinned in `requirements/apertus2.txt`, [details](docs/thinking.md#apertus-2-on-v1chatcompletions-temporary)).
+**A suite setup**: Chonk (`apertus2/chonk/posttrain/sft`, setup `chonk-lc-16k-v0.2-sft`) on 20 one-node replicas; the setup supplies checkpoint, EDF, nodes, 24 h (`--time` overrides) and the Apertus 2 serving arguments. The server's image lacks the `apertus-common` vLLM plugin, so it is installed via `--pre-launch-cmds` (commit pinned in `requirements/apertus2.txt`, [details](docs/thinking.md#apertus-2-on-v1chatcompletions-temporary)).
 
 ```bash
 scripts/direct_serving/job.sh --suite apertus2/chonk/posttrain/sft --setup chonk-lc-16k-v0.2-sft --time 01:00:00 \

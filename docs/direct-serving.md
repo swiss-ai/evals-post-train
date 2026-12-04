@@ -16,7 +16,7 @@ The serving half is model-launch's rendering of a serving job (head and follower
 
 The router pins each request to one data-parallel rank of one replica (vLLM's `X-data-parallel-rank` header). A chat that grows turn by turn goes back to the engine that answered the longest part of its message list, where its history is still in the prefix cache, unless that engine has more than 4 requests more than the idlest one. Anything else goes to the least busy engine. A caller that gives up on a request closes it on the engine too. Requests without a message list (`/v1/completions`) are only balanced.
 
-For agent traffic this is the fast layout. The Chonk setups of `configs/suites/apertus2/chonk/posttrain/agentic_models_serving.json` (the SWE and Terminal expert suites) are 20 replicas of one node, DP4 EP4: expert parallelism steps every rank of a replica together, so a replica inside one node never waits on the network, and one engine's long prefill stalls only the other three. They use `--data-parallel-backend mp`: with Ray, one of about 69 one-node replica launches hung at start-up (another process answered an engine's rendezvous port), and the job then holds its nodes until `--ready-timeout`. Measured on Clariden (2026-12-02, chonk-lc-131k-v0.3, a synthetic load shaped on SWE-bench OpenCode trials with a quarter of the requests generating without end; per server):
+For agent traffic this is the fast layout. The Chonk setups of `configs/suites/apertus2/chonk/posttrain/models_serving.json` are 20 replicas of one node, DP4 EP4: expert parallelism steps every rank of a replica together, so a replica inside one node never waits on the network, and one engine's long prefill stalls only the other three. They use `--data-parallel-backend mp`: with Ray, one of about 69 one-node replica launches hung at start-up (another process answered an engine's rendezvous port), and the job then holds its nodes until `--ready-timeout`. Measured on Clariden (2026-12-02, chonk-lc-131k-v0.3, a synthetic load shaped on SWE-bench OpenCode trials with a quarter of the requests generating without end; per server):
 
 | Server | Requests in flight | Affinity | Turn p50 | Decode per request | Turns/s |
 |---|---|---|---|---|---|
@@ -34,14 +34,14 @@ The whole 20-node job (chat requests through the router, same shape of load; the
 
 All replicas were ready after under 4 minutes and no request failed. In the same test with the Ray backend (200 requests in flight: 0.37 s, 1.3 s, 28 tok/s), 93 to 97% of prompt tokens came from the prefix cache, and the engines were idle again once the callers gave up. For scale, a live 2-node server under 80 SWE-bench trials decoded about 11 tok/s per request and hit the cache for 79%. A Harbor run through the router, `--model-tunnel` included, has not been made yet.
 
-One row of a suite is one job, so each benchmark gets its own 20 nodes:
+A `serve` command submits one job, which runs every row it selects on the same 20 nodes. Selecting one row with `--task` gives that benchmark its own:
 
 ```bash
 python -m scripts.common.suites serve apertus2/chonk/posttrain/swe_expert --setup chonk-lc-131k-v0.3-iter_0017903 \
     --served-name chonk-v03 --framework harbor --task swe_bench_opencode --submit
 ```
 
-The rows' `--max-concurrency` decides how many requests are in flight. The SWE and Terminal rows run 100 trials, which is near what OpenSandbox carries: in timed SWE-bench runs with OpenCode and the model tunnel (2026-12-02, 15 minutes at most), 100 and 120 trials had no errors, while at 200 and 300 the sandbox gateway slowed to a crawl (`PROXY_POOL_EXHAUSTED`, timeouts) and nothing was scored; the model server's load was about the same at every level. The other agents were not timed.
+The rows' `--max-concurrency` decides how many requests are in flight; the SWE and Terminal rows run 300 trials. Timed SWE-bench runs with OpenCode and the model tunnel (2026-12-02/03, 15 minutes at most) found two limits on the OpenSandbox side. Through the server's own proxy, which the runners no longer use ([harbor.md](harbor.md)), about 100 commands could run at once, and runs of 200 and 300 trials scored nothing. Through the sandbox gateway, 300 trials ran for 12 minutes without an error (48 scored, about 240 requests in flight at 48 tokens/s each), while of 600 trials only about 350 to 400 got a sandbox and 343 failed with `SandboxTimeoutException` waiting for one (50 scored by the same minute). The other agents and full-length runs were not timed.
 
 ## Preflight
 

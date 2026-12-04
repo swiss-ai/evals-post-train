@@ -23,7 +23,7 @@ Harbor's OpenSandboxEnvironment does the sandbox lifecycle, exec and file transf
   listed in configs/image_copies.json (SWE-bench Verified) come from our copies in the cluster's
   registry, pinned by digest (image_copies in configs/endpoints.json); other Docker Hub images come
   through its pull-through cache (docker_hub_mirror).
-- Sandboxes carry the sandbox-run=<OPENSANDBOX_RUN_LABEL> metadata (set per run by run.py), and
+- Sandboxes carry created-by=<user name> and the sandbox-run=<OPENSANDBOX_RUN_LABEL> metadata (set per run by run.py), and
   delete_run_sandboxes (scripts/common/opensandbox_sandbox.py) removes what a run left behind.
 
 OpenSandbox cannot build images: a task without [environment].docker_image has its Dockerfile
@@ -63,15 +63,15 @@ from scripts.common.opensandbox_sandbox import (  # noqa: F401
     RUN_LABEL_ENV,
     save_sandbox_logs,
     RUN_LABEL_KEY,
+    USE_SERVER_PROXY,
     delete_run_sandboxes,
     joined_lines,
     replace_egress_policy,
+    sandbox_metadata,
 )
 from scripts.common.dockerfile_replay import DockerfileReplay, ImageConfig
 from scripts.harbor.model_tunnel import ModelTunnel, ModelTunnelConfig
 
-# Clients outside the cluster (a Clariden job, a laptop) reach sandboxes through the server.
-USE_SERVER_PROXY = True
 # Creating a sandbox can wait on a pull of a several-GB image (the SDK's default request is 30 s).
 REQUEST_TIMEOUT_SEC = 300
 READY_TIMEOUT_SEC = 1800
@@ -153,7 +153,7 @@ class KataSandboxEnvironment(OpenSandboxEnvironment):
         kwargs.setdefault("request_timeout_sec", REQUEST_TIMEOUT_SEC)
         kwargs.setdefault("ready_timeout_sec", READY_TIMEOUT_SEC)
         kwargs.setdefault("health_check_poll_interval_sec", HEALTH_POLL_SEC)
-        kwargs.setdefault("metadata", {RUN_LABEL_KEY: os.environ[RUN_LABEL_ENV]})
+        kwargs.setdefault("metadata", sandbox_metadata(os.environ[RUN_LABEL_ENV]))
         self._image_ref: str | None = None
         self._image = ImageConfig()
         self._image_uid: int | None = None

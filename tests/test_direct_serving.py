@@ -450,7 +450,7 @@ class MainTests(unittest.TestCase):
 
         self.assertIn("--model /capstor/store/cscs/swissai/infra01/hf-checkpoints/swiss-ai/chonk-lc-16k-v0.2-sft ", script)
         self.assertIn("--served-model-name chonk-lc-16k-v0.2-sft ", script)
-        self.assertIn("#SBATCH --nodes=2\n", script)
+        self.assertIn("#SBATCH --nodes=20\n", script)
         self.assertIn("#SBATCH --time=24:00:00\n", script)
         self.assertIn("--tool-call-parser apertus2 --max-num-seqs 16", script)  # the setup's, then the command line's
 
@@ -473,7 +473,7 @@ class MainTests(unittest.TestCase):
                 run.assert_called_once()
 
     def test_the_command_line_wins_over_the_suite(self) -> None:
-        script = self._render_main(self._suite_argv("--nodes", "3", "--time", "01:00:00", "--served-model-name", "m"))
+        script = self._render_main(self._suite_argv("--nodes", "3", "--replicas", "1", "--time", "01:00:00", "--served-model-name", "m"))
 
         self.assertIn("#SBATCH --nodes=3\n", script)
         self.assertIn("#SBATCH --time=01:00:00\n", script)
@@ -492,7 +492,8 @@ class MainTests(unittest.TestCase):
         self.assertLess(script.index(install), script.index("echo prepare-the-node"))
 
     def test_every_serving_node_gets_a_ray_temp_dir_of_its_own_job(self) -> None:
-        script = self._render_main(self._suite_argv("--pre-launch-cmds", "echo prepare-the-node"))
+        ray = ("--nodes", "2", "--replicas", "1", "--framework-args", "--data-parallel-backend ray")
+        script = self._render_main(self._suite_argv(*ray, "--pre-launch-cmds", "echo prepare-the-node"))
 
         # head and follower script, ahead of the user's commands (which may override it)
         self.assertEqual(script.count("export RAY_TMPDIR=/tmp/ray-${SLURM_JOB_ID}; "), 2)

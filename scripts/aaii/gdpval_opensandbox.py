@@ -43,9 +43,9 @@ from scripts.common.opensandbox_sandbox import (
     READY_TIMEOUT_SEC,
     REQUEST_SLACK_SEC,
     RUN_LABEL_ENV,
-    RUN_LABEL_KEY,
     connection_config,
     joined_lines,
+    sandbox_metadata,
 )
 
 # docker.io/e2bdev/code-interpreter:python-3.12.8 (amd64, ~1.7 GB), the image behind E2B's
@@ -112,7 +112,7 @@ class OpenSandboxCodeExecToolProvider(CodeExecToolProvider):
             self._image,
             timeout=timedelta(seconds=self._timeout),
             ready_timeout=timedelta(seconds=READY_TIMEOUT_SEC),
-            metadata={RUN_LABEL_KEY: run_label(), "benchmark": "gdpval"},
+            metadata={**sandbox_metadata(run_label()), "benchmark": "gdpval"},
             resource=RESOURCES,
             # Open internet, as an E2B sandbox has.
             network_policy=NetworkPolicy(defaultAction="allow", egress=[]),
