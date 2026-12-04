@@ -34,7 +34,7 @@ The whole 20-node job (chat requests through the router, same shape of load; the
 
 All replicas were ready after under 4 minutes and no request failed. In the same test with the Ray backend (200 requests in flight: 0.37 s, 1.3 s, 28 tok/s), 93 to 97% of prompt tokens came from the prefix cache, and the engines were idle again once the callers gave up. For scale, a live 2-node server under 80 SWE-bench trials decoded about 11 tok/s per request and hit the cache for 79%. A Harbor run through the router, `--model-tunnel` included, has not been made yet.
 
-One row of a suite is one job, so each benchmark gets its own 20 nodes:
+A `serve` command submits one job, which runs every row it selects on the same 20 nodes. Selecting one row with `--task` gives that benchmark its own:
 
 ```bash
 python -m scripts.common.suites serve apertus2/chonk/posttrain/swe_expert --setup chonk-lc-131k-v0.3-iter_0017903 \
