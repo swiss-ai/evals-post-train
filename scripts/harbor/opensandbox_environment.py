@@ -19,6 +19,10 @@ Harbor's OpenSandboxEnvironment does the sandbox lifecycle, exec and file transf
   a dropped connection during verification could look like a passing test run.
 - Sandboxes are created with secure_access (per-sandbox access credentials, which the SDK sends
   with each call): Breithorn's server refuses sandboxes without it.
+- On the Kata endpoint, Docker Hub is not pulled from directly: it answers 429 to many pulls. Images
+  listed in configs/image_copies.json (SWE-bench Verified) come from our copies in the cluster's
+  registry, pinned by digest (image_copies in configs/endpoints.json); other Docker Hub images come
+  through its pull-through cache (docker_hub_mirror).
 - Sandboxes carry created-by=<user name> and the sandbox-run=<OPENSANDBOX_RUN_LABEL> metadata (set per run by run.py), and
   delete_run_sandboxes (scripts/common/opensandbox_sandbox.py) removes what a run left behind.
 
@@ -37,9 +41,11 @@ this must be a Kata endpoint: a gVisor one rejects every network policy with HTT
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import shlex
+from pathlib import Path
 from typing import Any
 
 from harbor.environments.base import ExecResult
@@ -73,6 +79,10 @@ READY_TIMEOUT_SEC = 1800
 # and with hundreds of sandboxes waiting, Harbor's 2 s adds up to tens of requests a second.
 HEALTH_POLL_SEC = 10
 STORAGE_REQUEST_ENV = "OPENSANDBOX_STORAGE_REQUEST"
+DOCKER_HUB_MIRROR_ENV = "OPENSANDBOX_DOCKER_HUB_MIRROR"
+IMAGE_COPIES_ENV = "OPENSANDBOX_IMAGE_COPIES"
+# Docker Hub repository -> the digest of our copy of its :latest.
+IMAGE_COPIES_FILE = Path(__file__).resolve().parents[2] / "configs" / "image_copies.json"
 DELETE_ABANDONED_TIMEOUT_SEC = 60
 
 
@@ -99,6 +109,25 @@ async def delete_abandoned_sandbox(metadata: dict[str, str], config: Any) -> Non
         logging.getLogger(__name__).warning(
             "could not delete the sandbox of a failed create (session_id=%s): %r", metadata.get("session_id"), error
         )
+
+
+def mirrored_image(image: str, mirror: str) -> str:
+    """A Docker Hub image's name at the pull-through cache `mirror`; another registry's image as it is."""
+    first, slash, rest = image.partition("/")
+    if slash and first in ("docker.io", "index.docker.io", "registry-1.docker.io"):
+        image = rest
+    elif slash and ("." in first or ":" in first or first == "localhost"):
+        return image
+    # Official images ("debian") live under library/.
+    return f"{mirror}/{image}" if "/" in image else f"{mirror}/library/{image}"
+
+
+def copied_image(image: str, project: str) -> str | None:
+    """Our copy of a Docker Hub `:latest` image in the registry project `project`, by digest; None
+    if there is none."""
+    repository = image.removeprefix("docker.io/").removesuffix(":latest")
+    digest = json.loads(IMAGE_COPIES_FILE.read_text()).get(repository)
+    return f"{project}/{repository}@{digest}" if digest else None
 
 
 class SecureSandbox(Sandbox):
@@ -202,7 +231,12 @@ class KataSandboxEnvironment(OpenSandboxEnvironment):
 
     def _resolve_image_spec(self, sdk: dict[str, Any]) -> Any:
         # The replay's FROM image, or the task's docker_image (no registry credentials here).
-        return self._image_ref
+        image, mirror = self._image_ref, os.environ.get(DOCKER_HUB_MIRROR_ENV)
+        if not image:
+            return image
+        copies = os.environ.get(IMAGE_COPIES_ENV)
+        copy = copied_image(image, copies) if copies else None
+        return copy or (mirrored_image(image, mirror) if mirror else image)
 
     async def _uid(self, user: str) -> int:
         """The uid of the Dockerfile's USER: commands here take a uid, not a name."""
