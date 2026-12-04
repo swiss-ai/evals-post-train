@@ -527,7 +527,7 @@ bash scripts/lm_eval_harness/launch_evaluations.sh custom \
   no room at all is not sent: it answers empty, flagged `generation_prompt_too_long`.
 - **Answer prefills** (bbh cot, `arc_challenge_chat`, `drop`, `humaneval_instruct`,
   `mbpp_instruct`): `--prefill-mode after_think` (default; thinks, then continues the prefix) or
-  `empty_think` (no reasoning under a prefix, like other thinking models: cross-model tables).
+  `empty_think` (no reasoning under a prefix: for comparisons with models that cannot reason under one).
 - **Answer frame:** tasks score the reply by default. `--answer-frame claim` scores the payload of
   the last claim instead, as the Apertus 2 RL math reward does: no claim, or an answer cut at the
   token limit, scores as an empty answer. The run's name gets `-claim`. Needs a harness whose
