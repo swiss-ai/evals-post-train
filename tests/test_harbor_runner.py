@@ -6,6 +6,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -251,6 +252,44 @@ class HarborCommandTest(unittest.TestCase):
             for bad in (["--top-k", "20"], ["--enable-thinking"]):
                 with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                     run.agent_kwargs(run.parse_args(base + bad))
+
+    def test_openhands_runs_as_our_agent_on_every_sandbox(self):
+        base = ["--benchmark", "swe_bench_openhands", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1",
+                "--out-dir", "w", "--agent", "openhands"]
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}), mock.patch.object(run, "patched_tasks", return_value=Path("t")), \
+                mock.patch.object(run, "harbor_bin", return_value="harbor"):
+            for sandbox, extra in (("opensandbox", ["--model-tunnel", "--chisel-dir", "/c"]), ("k8s", [])):
+                command = run.harbor_command(run.parse_args(base + ["--sandbox", sandbox, *extra]), "swe_bench_openhands", Path("w/jobs"))
+                self.assertEqual(command[command.index("-a") + 1], run.OPENHANDS_AGENT, sandbox)
+                self.assertEqual(command[command.index("-m") + 1], "openai/m")
+
+    @unittest.skipUnless(HAS_HARBOR, "needs harbor")
+    def test_openhands_keeps_its_own_python_out_of_the_tasks_shell(self):
+        from scripts.harbor import openhands_agent as oh
+
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = oh.IsolatedOpenHands(logs_dir=Path(tmp), model_name="openai/m", version="1.2.0")
+            with mock.patch.object(oh.OpenHands, "install", new=mock.AsyncMock()) as upstream, \
+                    mock.patch.object(agent, "exec_as_agent", new=mock.AsyncMock()) as run_in_sandbox:
+                asyncio.run(agent.install(mock.Mock()))
+            upstream.assert_awaited_once()
+            self.assertTrue(run_in_sandbox.await_args.kwargs["command"].startswith(f"{oh.VENV_PYTHON} -I -c "))
+            self.assertEqual(agent.name(), "openhands")  # results record it as openhands
+            # The patch itself, on a stand-in for the installed package.
+            runtime = Path(tmp) / "openhands" / "runtime" / "impl" / "local"
+            runtime.mkdir(parents=True)
+            (Path(tmp) / "openhands" / "__init__.py").write_text("")
+            source = "def create(env):\n    env['KEEP'] = '1'\n" + "".join(f"    {line}\n" for line in oh.LEAKING_LINES) + "    return env\n"
+            (runtime / "local_runtime.py").write_text(source)
+
+            def patch():
+                return subprocess.run([sys.executable, "-c", oh.PATCH], cwd=tmp, capture_output=True, text=True)
+
+            self.assertEqual(patch().returncode, 0)
+            self.assertEqual((runtime / "local_runtime.py").read_text(), "def create(env):\n    env['KEEP'] = '1'\n    return env\n")
+            again = patch()  # an OpenHands without the lines fails the trial instead of running with a leak
+            self.assertNotEqual(again.returncode, 0)
+            self.assertIn("cannot keep OpenHands' packages out", again.stderr)
 
     def test_openhands_benchmarks_are_the_same_datasets_under_their_own_names(self):
         for name in ("swe_bench", "terminal_bench_2"):
