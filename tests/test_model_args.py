@@ -284,7 +284,8 @@ class AutoEndpointTests(unittest.TestCase):
         self.assertIn("reasoning_effort", built["CHAT_TEMPLATE_ARGS_CHAT"])
         chat = built["CHAT_MODEL_ARGS"]
         for part in ("think_start_token=<think>", "think_end_token=</think>", "unfinished_reasoning=empty",
-                     "replay_reasoning=True", "max_gen_toks=65536", "max_length=65536,clamp_gen_toks=True"):
+                     "replay_reasoning=True", "skip_overlong_prompts=True",
+                     "max_gen_toks=65536", "max_length=65536,clamp_gen_toks=True"):
             self.assertIn(part, chat)
         self.assertNotIn("prefill=", chat)
         self.assertNotIn("enable_thinking", chat)

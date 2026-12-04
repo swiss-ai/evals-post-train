@@ -522,7 +522,8 @@ bash scripts/lm_eval_harness/launch_evaluations.sh custom \
   for every task (`MAX_NEW_TOKENS`), sampling `THINK_TEMPERATURE`/`THINK_TOP_P` (0.6 / 0.95;
   `THINK_TOP_K`, `THINK_MIN_P`, `THINK_REPETITION_PENALTY` only when set), length metrics.
 - **Context:** `--max-length` is the server's `--max-model-len` (65536 for the 32768 budget); the
-  model lowers the budget of long prompts instead of the server rejecting them.
+  model lowers the budget of long prompts instead of the server rejecting them. A prompt that leaves
+  no room at all is not sent: it answers empty, flagged `generation_prompt_too_long`.
 - **Answer prefills** (bbh cot, `arc_challenge_chat`, `drop`, `humaneval_instruct`,
   `mbpp_instruct`): `--prefill-mode after_think` (default; thinks, then continues the prefix) or
   `empty_think` (no reasoning under a prefix, like other thinking models: cross-model tables).

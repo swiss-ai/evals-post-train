@@ -105,12 +105,13 @@ def build(settings):
 def chat_settings(settings):
     """The settings of an auto run's chat/completions command. The server renders and parses an apertus2 run's
     native format (its apertus-common plugin): the effort goes with each request, a reasoning that never closed
-    answers nothing and a multi-turn task's earlier reasoning is sent back, as apertus2-completions does."""
+    answers nothing, a multi-turn task's earlier reasoning is sent back and a prompt that fills the context is not
+    sent, as apertus2-completions does."""
     chat = dict(settings, API_CHAT_ENDPOINT="true", APPLY_CHAT_TEMPLATE="true", COUNT_WITH_TOKENIZER="true")
     if settings.get("CHAT_FORMAT") == "apertus2":
         chat.update(CHAT_FORMAT="template", THINK_START_TOKEN=APERTUS2_THINK[0], THINK_END_TOKEN=APERTUS2_THINK[1],
                     AUTODETECT_THINK_TOKENS="False",
-                    EXTRA_MODEL_ARGS=",unfinished_reasoning=empty,replay_reasoning=True")
+                    EXTRA_MODEL_ARGS=",unfinished_reasoning=empty,replay_reasoning=True,skip_overlong_prompts=True")
     return chat
 
 
