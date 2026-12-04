@@ -19,7 +19,7 @@ Harbor's OpenSandboxEnvironment does the sandbox lifecycle, exec and file transf
   a dropped connection during verification could look like a passing test run.
 - Sandboxes are created with secure_access (per-sandbox access credentials, which the SDK sends
   with each call): Breithorn's server refuses sandboxes without it.
-- Sandboxes carry the sandbox-run=<OPENSANDBOX_RUN_LABEL> metadata (set per run by run.py), and
+- Sandboxes carry created-by=<user name> and the sandbox-run=<OPENSANDBOX_RUN_LABEL> metadata (set per run by run.py), and
   delete_run_sandboxes (scripts/common/opensandbox_sandbox.py) removes what a run left behind.
 
 OpenSandbox cannot build images: a task without [environment].docker_image has its Dockerfile
@@ -61,6 +61,7 @@ from scripts.common.opensandbox_sandbox import (  # noqa: F401
     delete_run_sandboxes,
     joined_lines,
     replace_egress_policy,
+    sandbox_metadata,
 )
 from scripts.common.dockerfile_replay import DockerfileReplay, ImageConfig
 from scripts.harbor.model_tunnel import ModelTunnel, ModelTunnelConfig
@@ -123,7 +124,7 @@ class KataSandboxEnvironment(OpenSandboxEnvironment):
         kwargs.setdefault("request_timeout_sec", REQUEST_TIMEOUT_SEC)
         kwargs.setdefault("ready_timeout_sec", READY_TIMEOUT_SEC)
         kwargs.setdefault("health_check_poll_interval_sec", HEALTH_POLL_SEC)
-        kwargs.setdefault("metadata", {RUN_LABEL_KEY: os.environ[RUN_LABEL_ENV]})
+        kwargs.setdefault("metadata", sandbox_metadata(os.environ[RUN_LABEL_ENV]))
         self._image_ref: str | None = None
         self._image = ImageConfig()
         self._image_uid: int | None = None
