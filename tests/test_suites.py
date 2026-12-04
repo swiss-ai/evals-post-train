@@ -427,7 +427,7 @@ class SuiteTests(unittest.TestCase):
                                     "--domain", domain, "--model", "chonk", "--api-base-url", "http://x/v1",
                                     "--limit", "2", "--sampling-profile", suites.sampling_for(suite, "chonk-lc-16k-v0.2-sft", domain),
                                     "--out-dir", f"logs/tau2/{suite['name']}/chonk/{domain}",
-                                    "--reasoning-effort", "high", "--user-llm", JUDGE_LLM, "--user-api-base-url", JUDGE_BASE, "--user-llm-args", USER_LLM_ARGS]
+                                    "--reasoning-effort", "high", "--max-concurrency", "64", "--user-llm", JUDGE_LLM, "--user-api-base-url", JUDGE_BASE, "--user-llm-args", USER_LLM_ARGS]
                              + (["--retrieval-config", "bm25"] if domain == "banking_knowledge" else [])
                              + (["--judge-llm", JUDGE_LLM, "--judge-api-base-url", JUDGE_BASE, "--judge-llm-args", USER_LLM_ARGS] if domain in ("airline", "retail") else []))
         qwen = rows["qwen3-32b-thinking", "tau2-bench retail"]
