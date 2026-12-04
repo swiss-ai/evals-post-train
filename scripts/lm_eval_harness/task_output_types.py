@@ -21,8 +21,9 @@ a Python-only task).
 
 writes CHAT_TASKS=..., TEMPLATE_TASKS=... and RAW_TASKS=... (comma-separated, input order) for the caller to
 source. With ``--require-generative`` (CHAT_FORMAT=apertus2, whose model only generates) it instead fails,
-naming every task, group or tag with a log-likelihood member. Only yaml is read: a Python task class can still
-send log-likelihood requests its yaml doesn't declare (squadv2, scrolls).
+naming every task, group or tag with a log-likelihood member. Only yaml is read: a Python task class whose requests
+need completions although its yaml declares no log-likelihood output_type says so with ``requires_completions: true``
+(the harness's squadv2, scrolls_qasper, scrolls_quality and scrolls_contractnli).
 """
 
 from __future__ import annotations
@@ -78,7 +79,10 @@ class Classifier:
             for member in members:
                 found |= self.kinds(member, seen | {name})
         elif cfg := self._config(entry):
-            if cfg.get("output_type", "generate_until") in LOGLIKELIHOOD:
+            if cfg.get("requires_completions"):
+                # A Python class making log-likelihood requests: like a mixed group, on completions as it is.
+                found = {SCORES, GENERATES}
+            elif cfg.get("output_type", "generate_until") in LOGLIKELIHOOD:
                 found = {SCORES}
             else:
                 found = {PREFILLS if cfg.get("gen_prefix") else GENERATES}

@@ -35,6 +35,7 @@ bash scripts/lm_eval_harness/launch_evaluations.sh <mode> --api-base-url <url> -
 | generative (`generate_until`, multi-turn) | `/v1/chat/completions` | the server: its template, reasoning parser and tool parser |
 | log-likelihood (`multiple_choice`, `loglikelihood`, `loglikelihood_rolling`) | `/v1/completions` | the harness (template applied unless `--chat-template-by-type`) |
 | generative with an answer prefill (`gen_prefix`: BBH CoT, DROP, HumanEval, ...) | `/v1/completions` | the harness, which can put the prefill after the model's reasoning |
+| a Python task whose yaml says `requires_completions: true` (`squadv2`, `scrolls_qasper`, `scrolls_quality`, `scrolls_contractnli`: their classes make log-likelihood requests) | `/v1/completions` | the harness |
 | a group or tag with members of different kinds, or a name the task index doesn't know | `/v1/completions` | the harness |
 
 `task_output_types.py` sorts the tasks in the evaluation container; each kind present is one lm-eval command, merged into one result, and the run config records `api_chat_endpoint=auto`. With `--no-chat-template` (base models) and with `--answer-frame claim` every task goes to completions, as with `--api-endpoint completions`. `--api-endpoint chat-completions` sends every task to chat. The server needs a chat template (Apertus 2: the [`apertus-common` plugin](thinking.md#apertus-2-on-v1chatcompletions-temporary)); for an endpoint without one pass `--api-endpoint completions`. Runs from before `auto` was the default sent everything to completions: their generative numbers are not the same measurement, and relaunching them under the same name reruns them.
@@ -532,8 +533,8 @@ bash scripts/lm_eval_harness/launch_evaluations.sh custom \
   token limit, scores as an empty answer. The run's name gets `-claim`. Needs a harness whose
   `apertus2-completions` takes `answer_frame`.
 - **Generative tasks only:** `custom` or `single` runs; the job stops if a task (or a group or tag
-  member) is scored by log-likelihood in its yaml (Python task classes such as `squadv2` are not
-  seen).
+  member) is scored by log-likelihood in its yaml, or says `requires_completions: true` there (Python task
+  classes such as `squadv2`).
 - **Refused:** `--thinking`, `--(no-)enable-thinking`, think tokens, `--track-thinking-metrics`,
   `--no-chat-template`, `--chat-template-by-type`, `--api-endpoint chat-completions`, `--bos`.
 - **Environment:** `apertus-common` (`requirements/apertus2.txt`) is installed `--no-deps` into a

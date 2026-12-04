@@ -40,6 +40,7 @@ class _TaskManager:
         "bbh_cot": _entry("TASK", {"output_type": "generate_until", "gen_prefix": "Let's think."}),
         "cot_group": _entry("GROUP", {"task": ["gsm8k", "bbh_cot"]}),
         "py_task": _entry("PY_TASK"),
+        "squadv2": _entry("PY_TASK", {"task": "squadv2", "requires_completions": True}),
     }
 
 
@@ -79,6 +80,11 @@ class ClassifierTests(unittest.TestCase):
         commands = self.classifier.split(["not_a_task", "py_task", "arc_easy"], "auto", "by-type")
         self.assertEqual(commands["template"], ["not_a_task", "py_task"])
         self.assertEqual(commands["raw"], ["arc_easy"])
+
+    def test_a_task_that_requires_completions_stays_there_with_the_template(self) -> None:
+        for endpoint, template in (("auto", "true"), ("auto", "by-type"), ("false", "by-type")):
+            self.assertEqual(self.classifier.split(["squadv2"], endpoint, template)["template"], ["squadv2"])
+        self.assertEqual(self.classifier.with_loglikelihood(["squadv2"]), ["squadv2"])
 
     def test_any_loglikelihood_member_is_reported(self) -> None:
         # A generative-only model (CHAT_FORMAT=apertus2) cannot run a mixed group either.
