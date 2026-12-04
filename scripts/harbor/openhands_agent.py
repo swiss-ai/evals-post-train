@@ -35,4 +35,5 @@ path.write_text("".join(lines))
 class IsolatedOpenHands(OpenHands):
     async def install(self, environment: BaseEnvironment) -> None:
         await super().install(environment)
-        await self.exec_as_agent(environment, command=f"{VENV_PYTHON} -c {shlex.quote(PATCH)}")
+        # -I: this runs in the task's working directory, whose files must not stand in for the installed package.
+        await self.exec_as_agent(environment, command=f"{VENV_PYTHON} -I -c {shlex.quote(PATCH)}")

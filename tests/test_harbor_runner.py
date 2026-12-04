@@ -273,7 +273,7 @@ class HarborCommandTest(unittest.TestCase):
                     mock.patch.object(agent, "exec_as_agent", new=mock.AsyncMock()) as run_in_sandbox:
                 asyncio.run(agent.install(mock.Mock()))
             upstream.assert_awaited_once()
-            self.assertTrue(run_in_sandbox.await_args.kwargs["command"].startswith(f"{oh.VENV_PYTHON} -c "))
+            self.assertTrue(run_in_sandbox.await_args.kwargs["command"].startswith(f"{oh.VENV_PYTHON} -I -c "))
             self.assertEqual(agent.name(), "openhands")  # results record it as openhands
             # The patch itself, on a stand-in for the installed package.
             runtime = Path(tmp) / "openhands" / "runtime" / "impl" / "local"
