@@ -2,11 +2,11 @@
 
 An agent that runs inside the sandbox (OpenHands, mini-swe-agent, ...) calls the model from the
 microVM, but Breithorn's sandboxes cannot open connections to Clariden. The node can reach the
-sandbox through the OpenSandbox server's proxy, which carries WebSockets, so the node opens the
+sandbox through the OpenSandbox sandbox gateway, which carries WebSockets, so the node opens the
 tunnel and the sandbox uses it:
 
     in the sandbox:  127.0.0.1:<pod_port>  ->  chisel server --reverse  (on <server_port>)
-                         <= WebSocket opened by the node through the server's proxy =>
+                         <= WebSocket opened by the node through the sandbox gateway =>
     on the node:     chisel client  ->  <target>  (the model server, host:port)
 
 Adapted from the per-sandbox model tunnel of swiss-ai/rl-infra (PR 7). chisel
