@@ -1,6 +1,6 @@
-# Serving a model and evaluating it in one job
+# Direct serving: a model in a Slurm job of your own
 
-`scripts/direct_serving/job.py` writes one Slurm job that serves a model and runs eval commands against it on the same nodes. The model loads once, however many commands follow, and the evals call the server on `127.0.0.1`: no serving gateway sits between them, so its 503s, rate limits and header timeout never reach a run.
+`scripts/direct_serving/job.py` writes one Slurm job that serves a model and runs eval commands against it on the same nodes, or [only serves it](#serving-only-evals-in-jobs-of-their-own) for evals in jobs of their own. The model loads once, however many commands follow, and the evals call the server directly (on `127.0.0.1` inside the job): no serving gateway sits between them, so its 503s, rate limits and header timeout never reach a run.
 
 ```
 sbatch
@@ -9,6 +9,12 @@ sbatch
 ```
 
 The serving half is model-launch's rendering of a serving job (head and follower scripts, Ray across the nodes of a replica) with OpenTela, metrics and telemetry off, so a model on several nodes works. Every serving node runs with `RAY_TMPDIR=/tmp/ray-$SLURM_JOB_ID` (before `--pre-launch-cmds`, which can override it): Ray records its cluster address in a file under its temp dir, and with a temp dir shared between jobs (`TMPDIR` on scratch) a second job overwrites the first one's address and the first one's vLLM fails with `Failed to connect to Ray cluster`. Only the end of that script is replaced: this job waits for `/health`, runs the commands, and ends, where model-launch waits for the server to exit. If the server dies before it is ready or during a command, the job stops that command and ends with status 1.
+
+## Serving only, evals in jobs of their own
+
+With `--serve-only` (instead of `--eval`/`--serial-eval`) the job loads the model and keeps serving it until `scancel`, the time limit or the server dies (status 1). Once `/health` answers, it writes the URL other jobs reach it at, `http://<head node>:<port>/v1`, to `logs/<job id>/endpoint_url` under `--workdir` (default `~/.sml`); the port is the router's with several replicas. How to launch evals against it: [README](../README.md#serving-only-evals-in-separate-jobs).
+
+The server and the router listen on the node's network address and have no authentication: whoever reaches the node on the cluster network can use them. The job does not end by itself when the evals are done, so cancel it then.
 
 ## Several replicas
 
@@ -104,9 +110,10 @@ The Chonk setups' `serving` arguments need the `apertus-common` plugin, which th
 | `--pre-launch-cmds` | A shell command every serving node runs before the server starts. |
 | `--eval-image-commit` | The [prebuilt eval image](lm-eval-harness.md#prebuilt-evaluation-image-no-installs-at-run-time) the commands run in. Default: the last commit of this checkout that changed what the image is built from (`containers/Dockerfile.eval`, `requirements/`, the workflow), since CI builds an image only for those. The job refuses to start when ghcr does not have it yet (its build is still running, or the commit was never pushed), and writes the EDF that starts it. |
 | `--mount` | A directory to mount in the eval image besides this checkout, `/users/$USER`, the scratch directories, the model's directory (`--model`, or the setup's `launch.model_path`; so the evals can read its tokenizer) and the suite's `results_dir` (so the evals' results outlive the job; `--submit` creates it). A directory one of the others already holds is skipped. Repeatable. |
+| `--serve-only` | Run no evals, [only serve](#serving-only-evals-in-jobs-of-their-own). |
 | `--parallel N` | Run up to N of the `--eval` commands at once against the server (default: the setup's `launch.parallel` with `--suite`/`--setup`, else 1: one after another, each starting when the one before it is done). A small command (a `--limit` smoke) uses a fraction of what the server can take, so this is the way to use it. They start in the order given, share the server and its settings, and must not write to the same output directory. Each output line carries `[eval N]`; `== eval N finished` marks the end. |
-| `--serial-eval COMMAND` | Like `--eval`, repeatable, but run one at a time **after** every `--eval` has finished (numbered after them). For the heavy agentic or sandboxed commands (tau2, BFCL, Harbor) that should not run beside others. At least one `--eval` or `--serial-eval` is needed. |
-| `--time` | The model's load plus every command: the job has no other limit. |
+| `--serial-eval COMMAND` | Like `--eval`, repeatable, but run one at a time **after** every `--eval` has finished (numbered after them). For the heavy agentic or sandboxed commands (tau2, BFCL, Harbor) that should not run beside others. At least one `--eval` or `--serial-eval` is needed, unless `--serve-only`. |
+| `--time` | The model's load plus every command (the job has no other limit), or how long a `--serve-only` job serves. |
 | `--replicas` | Servers of the model, each on `--nodes` nodes ([above](#several-replicas); default: the setup's `launch.replicas`, else 1). |
 | `--ready-timeout` | Seconds to wait for the server (default 3600). |
 

@@ -28,9 +28,7 @@ scripts/direct_serving/job.sh --model /capstor/store/cscs/swissai/infra01/hf_mod
   --served-model-name openai/gpt-oss-120b --environment containers/env_vllm_0.30.0.toml --nodes 1 --time 08:00:00 \
   --pre-launch-cmds 'export TIKTOKEN_ENCODINGS_BASE=<dir with o200k_base.tiktoken and cl100k_base.tiktoken>' \
   --framework-args '--tensor-parallel-size 4 --max-model-len 32768 --max-num-seqs 128 --enable-auto-tool-choice --tool-call-parser openai' \
-  --eval '[ "${EVAL_PREFLIGHT:-0}" = 1 ] && exit 0; hostname; sleep 28000' --submit
+  --serve-only --submit
 ```
 
-The `EVAL_PREFLIGHT` guard matters: the job first runs every `--eval` command once, before the model loads, and a command that never ends is killed after 15 minutes and fails the job ([preflight](direct-serving.md#preflight)).
-
-The job's node name and port 8080 are the helper URL (`http://<node>:8080/v1`). Compute nodes have no internet, so the two tiktoken vocab files must be downloaded beforehand (`https://openaipublic.blob.core.windows.net/encodings/<name>.tiktoken`): without them every request is a 500.
+The helper URL is what the job writes to `~/.sml/logs/<job id>/endpoint_url` once it is ready ([serving only](direct-serving.md#serving-only-evals-in-jobs-of-their-own)). Compute nodes have no internet, so the two tiktoken vocab files must be downloaded beforehand (`https://openaipublic.blob.core.windows.net/encodings/<name>.tiktoken`): without them every request is a 500.

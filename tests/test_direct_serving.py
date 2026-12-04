@@ -79,7 +79,7 @@ class LauncherEnvironmentTest(unittest.TestCase):
 
 
 class LaunchArgsTests(unittest.TestCase):
-    def test_server_is_reachable_only_from_the_job(self) -> None:
+    def test_server_registers_on_no_gateway(self) -> None:
         args = _launch_args(self)
 
         self.assertTrue(args.disable_opentela)
@@ -217,6 +217,21 @@ echo "rc=$?"
     def test_the_job_needs_an_eval_or_a_serial_eval(self) -> None:
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             job.main(["--suite", "apertus2/chonk/posttrain/sft", "--setup", "chonk-lc-16k-v0.2-sft"])
+
+    def test_serving_publishes_the_url_and_fails_once_the_server_dies(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "logs", "7").mkdir(parents=True)
+            body = f"""
+SLURM_JOB_ID=7; nodes=(nid001); checks=0
+server_alive() {{ checks=$((checks + 1)); (( checks < 3 )); }}
+server_log_tail() {{ :; }}
+sleep() {{ :; }}
+{job._fill(job._SERVE, PORT="8080", POLL="1")}
+"""
+            result = subprocess.run(["bash", "-c", body], cwd=tmp, capture_output=True, text=True, check=False, timeout=60)
+            url = Path(tmp, "logs", "7", "endpoint_url").read_text()
+
+        self.assertEqual((result.returncode, url), (1, "http://nid001:8080/v1\n"), result.stderr)
 
     def test_parallel_must_be_at_least_one(self) -> None:
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
@@ -453,6 +468,17 @@ class MainTests(unittest.TestCase):
         self.assertIn("#SBATCH --nodes=20\n", script)
         self.assertIn("#SBATCH --time=24:00:00\n", script)
         self.assertIn("--tool-call-parser apertus2 --max-num-seqs 16", script)  # the setup's, then the command line's
+
+    def test_serve_only_runs_no_eval_and_takes_none(self) -> None:
+        script = self._render_main(["--suite", "apertus2/chonk/posttrain/sft", "--setup", "chonk-lc-16k-v0.2-sft",
+                                    "--account", "infra01", "--eval-image-commit", "abc123", "--serve-only"])
+
+        self.assertNotIn("run_all", script)
+        self.assertIn('url="http://${nodes[0]}:8090/v1"', script)  # the router's port: the setup has 20 replicas
+        self.assertLess(script.index("until ready"), script.index('> "logs/${SLURM_JOB_ID}/endpoint_url"'))
+        self.assertEqual(subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True).returncode, 0)
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            job.main(self._suite_argv("--serve-only"))
 
     def test_the_suites_results_dir_is_mounted_in_the_eval_image(self) -> None:
         # Outside a mount the container writes to its own disk, and the results are gone when the job ends.

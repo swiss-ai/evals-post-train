@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""One Slurm job that serves a model and runs evals against it, on the same nodes.
+"""One Slurm job that serves a model and runs evals against it, on the same nodes, or only serves it
+(--serve-only) for evals in jobs of their own.
 
 The model is served by model-launch's own job script (one `srun` step per node, Ray
 across the nodes of a replica, so a model on several nodes works), with OpenTela, metrics
@@ -120,7 +121,7 @@ def build_launch_args(
     job_name: str,
     pre_launch_cmds: str = "",
 ) -> LaunchArgs:
-    """model-launch's LaunchArgs for a server that nothing outside the job reaches."""
+    """model-launch's LaunchArgs for a server that registers on no gateway."""
     return LaunchArgs(
         job_name=job_name,
         served_model_name=served_model_name,
@@ -344,9 +345,26 @@ run_eval() {
     return "$rc"
 }
 
-@@SCHEDULE@@
+@@WORK@@
+"""
+
+
+# What the job does once the server is ready: run the evals, or (--serve-only) publish the URL other jobs
+# reach it at and keep serving until the server dies, `scancel` or the time limit.
+_RUN_EVALS = r"""@@SCHEDULE@@
 @@EVALS@@
 exit "$failed"
+"""
+
+_SERVE = r"""url="http://${nodes[0]}:@@PORT@@/v1"
+echo "$url" > "logs/${SLURM_JOB_ID}/endpoint_url"
+echo "Serving at $url (also in $PWD/logs/${SLURM_JOB_ID}/endpoint_url) until scancel or the time limit"
+while server_alive; do
+    sleep @@POLL@@
+done
+echo "The model server exited:" >&2
+server_log_tail
+exit 1
 """
 
 
@@ -439,7 +457,8 @@ def preamble(edf: str, evals: list[str], replicas: int = 1) -> str:
 def footer(
     evals: list[str], ready_timeout: int, parallel: int = 1, serial_evals: list[str] = (), replicas: int = 1, ranks: int = 1
 ) -> str:
-    """`evals` run up to `parallel` at a time, then `serial_evals` one after another; numbered in that order."""
+    """`evals` run up to `parallel` at a time, then `serial_evals` one after another; numbered in that order.
+    With neither, the job only serves."""
 
     def call(limit: int, first: int, commands: list[str]) -> str:
         return f"run_all {limit} {first} \\\n" + " \\\n".join(f"    {shlex.quote(eval_command(c))}" for c in commands)
@@ -447,6 +466,10 @@ def footer(
     calls = [call(parallel, 1, evals)] if evals else []
     if serial_evals:
         calls.append(call(1, len(evals) + 1, list(serial_evals)))
+    if calls:
+        work = _fill(_RUN_EVALS, SCHEDULE=_SCHEDULE, EVALS="\n".join(calls))
+    else:
+        work = _fill(_SERVE, PORT=str(server_port(replicas)), POLL=str(HEALTH_POLL_SECONDS))
     return _fill(
         _FOOTER,
         HEALTH_URL=f"http://127.0.0.1:{server_port(replicas)}/health",
@@ -454,8 +477,7 @@ def footer(
         FORWARD_TERM=shlex.quote(str(FORWARD_TERM)),
         READY_TIMEOUT=str(ready_timeout),
         POLL=str(HEALTH_POLL_SECONDS),
-        SCHEDULE=_SCHEDULE,
-        EVALS="\n".join(calls),
+        WORK=work,
     )
 
 
@@ -488,7 +510,7 @@ def render(
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Serve a model and run evals against it in one Slurm job.",
+        description="Serve a model in a Slurm job, and run evals against it in the same job or only serve it.",
     )
     parser.add_argument("--suite", help="A suite (e.g. apertus2/chonk/posttrain/sft): with --setup, how its model is served.")
     parser.add_argument("--setup", help="The suite's setup to serve. What the command line names wins over it.")
@@ -535,6 +557,12 @@ def _parser() -> argparse.ArgumentParser:
         "sandboxed ones, which are not run beside others).",
     )
     parser.add_argument(
+        "--serve-only",
+        action="store_true",
+        help="Run no evals: serve until scancel or the time limit, for evals in jobs of their own. The server's "
+        "URL is written to logs/<job id>/endpoint_url in --workdir.",
+    )
+    parser.add_argument(
         "--parallel",
         type=int,
         metavar="N",
@@ -545,7 +573,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--partition", default="normal")
     parser.add_argument("--reservation")
     parser.add_argument("--qos", help="Slurm QOS, e.g. highprio (with --partition highprio).")
-    parser.add_argument("--time", help="Time limit: the load plus every eval (HH:MM:SS; default: the setup's, else 04:00:00).")
+    parser.add_argument("--time", help="Time limit: the load plus every eval, or the serving (HH:MM:SS; default: the setup's, else 04:00:00).")
     parser.add_argument("--job-name", help="Slurm job name (default: serve-eval-<user>).")
     parser.add_argument(
         "--ready-timeout",
@@ -603,8 +631,8 @@ def main(argv: list[str] | None = None) -> int:
         if value is not None and value < 1:
             parser.error(f"{flag} must be at least 1")
     _apply_suite(args, parser)
-    if not args.evals and not args.serial_evals:
-        parser.error("give at least one --eval or --serial-eval")
+    if args.serve_only == bool(args.evals or args.serial_evals):
+        parser.error("give --serve-only, or at least one --eval or --serial-eval")
     args.pre_launch_cmds = "; ".join(filter(None, [RAY_TMPDIR_EXPORT, args.pre_launch_cmds]))
     user = getpass.getuser()
     launch_args = build_launch_args(
