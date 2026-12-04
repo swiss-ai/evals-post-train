@@ -84,12 +84,23 @@ def ruler_context(tasks):
     return found.group(1) if found else ""
 
 
+def api_chat_endpoint(requested, apply_chat_template, answer_frame):
+    """API_CHAT_ENDPOINT as a run uses it. "auto" sends nothing to chat/completions without a chat template (base
+    models: nothing can be a chat request) or with the claim frame, which is parsed from the native output that
+    chat/completions does not return."""
+    if requested == "auto" and (apply_chat_template == "false" or answer_frame == "claim"):
+        return "false"
+    return requested
+
+
 def build(settings):
     """The run's endpoint settings -> {OUTPUTS...}. `settings` maps the INPUTS names to strings.
 
     With API_CHAT_ENDPOINT=auto the job has two kinds of lm-eval command (task_output_types.py): API_LM_EVAL_MODEL,
     COMMON_MODEL_ARGS, CHAT_TEMPLATE_ARGS and API_BASE_URL are those of the completions ones, CHAT_* those of the
     chat/completions one."""
+    settings = dict(settings, API_CHAT_ENDPOINT=api_chat_endpoint(
+        settings.get("API_CHAT_ENDPOINT"), settings.get("APPLY_CHAT_TEMPLATE"), settings.get("ANSWER_FRAME")))
     if settings.get("API_CHAT_ENDPOINT") != "auto":
         built = build_one(settings)
         built.update(CHAT_MODEL_ARGS="", CHAT_TEMPLATE_ARGS_CHAT="", CHAT_BASE_URL="")

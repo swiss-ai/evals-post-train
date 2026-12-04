@@ -276,6 +276,14 @@ class AutoEndpointTests(unittest.TestCase):
             built = build(API_CHAT_ENDPOINT=endpoint)
             self.assertEqual((built["CHAT_MODEL_ARGS"], built["CHAT_BASE_URL"]), ("", ""))
 
+    def test_auto_sends_nothing_to_chat_without_a_template_or_with_the_claim_frame(self):
+        # Also for a directly submitted job, which does not pass through launch_args.
+        for settings in ({"APPLY_CHAT_TEMPLATE": "false"},
+                         {"CHAT_FORMAT": "apertus2", "ANSWER_FRAME": "claim", "PREFILL_MODE": "after_think",
+                          "REASONING_EFFORT": "high", "MAX_LENGTH": "65536"}):
+            built = build(API_CHAT_ENDPOINT="auto", **settings)
+            self.assertEqual((built["API_CHAT_ENDPOINT"], built["CHAT_MODEL_ARGS"]), ("false", ""))
+
     def test_the_apertus2_chat_command_leaves_the_format_to_the_server(self):
         built = build(API_CHAT_ENDPOINT="auto", CHAT_FORMAT="apertus2", REASONING_EFFORT="high",
                       MAX_LENGTH="65536", MAX_NEW_TOKENS="65536", PREFILL_MODE="after_think")

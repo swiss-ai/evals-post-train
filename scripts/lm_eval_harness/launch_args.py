@@ -21,6 +21,8 @@ import subprocess
 import sys
 import tempfile
 
+from scripts.lm_eval_harness import model_args
+
 # What the checks read. FLAGS are the launcher's shell variables (its parsed flags): it hands them over for this one
 # command only, so they do not reach the jobs' environment. AMBIENT are the environment variables the flags fall back to.
 FLAGS = (
@@ -266,10 +268,7 @@ def check_endpoint(flags, get, out):
     chat_endpoint = ENDPOINTS[flag] if flag else get("API_CHAT_ENDPOINT", "auto")
     if chat_endpoint not in ENDPOINTS.values():
         raise Refused("API_CHAT_ENDPOINT must be auto, true or false (got '%s')" % chat_endpoint)
-    # Without a chat template (base models) nothing can be a chat request, and the claim frame is parsed from the
-    # native output, which chat/completions does not return.
-    if chat_endpoint == "auto" and (flags.template == "false" or flags.frame == "claim"):
-        chat_endpoint = "false"
+    chat_endpoint = model_args.api_chat_endpoint(chat_endpoint, flags.template, flags.frame)
     # chat/completions only generates: log-likelihood tasks (and their template-free pass) need the completions endpoint.
     if chat_endpoint == "true" and flags.template in ("false", "by-type"):
         raise Refused("--api-endpoint chat-completions needs the chat template on every task (generative tasks "
