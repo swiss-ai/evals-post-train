@@ -128,6 +128,12 @@ def _fetch_text(url: str) -> str:
         return resp.read().decode("utf-8", "replace")
 
 
+# Commands, files and the model tunnel go to a sandbox through the sandbox gateway the server names
+# (Breithorn: sandboxes.breithorn.svc.cscs.ch, reachable from Clariden and laptops), not through the
+# server's own proxy: that holds one of its 100 connections for every command still running.
+USE_SERVER_PROXY = False
+
+
 def domain() -> str:
     return os.environ.get("OPENSANDBOX_DOMAIN") or DEFAULT_DOMAIN
 
@@ -135,13 +141,12 @@ def domain() -> str:
 def connection_config(request_timeout_sec: float = REQUEST_TIMEOUT_SEC) -> Any:
     from opensandbox.config import ConnectionConfig
 
-    # The SDK's default protocol is http; the server uses https. Clients outside the cluster (a
-    # Clariden job, a laptop) reach sandboxes through the server.
+    # The SDK's default protocol is http; the server uses https.
     return ConnectionConfig(
         domain=domain(),
         api_key=os.environ["OPENSANDBOX_API_KEY"],
         protocol="https",
-        use_server_proxy=True,
+        use_server_proxy=USE_SERVER_PROXY,
         request_timeout=timedelta(seconds=request_timeout_sec),
     )
 
