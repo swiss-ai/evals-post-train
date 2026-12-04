@@ -1,10 +1,13 @@
 import asyncio
 import contextlib
+import getpass
 import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -131,6 +134,23 @@ class RunArgsTest(unittest.TestCase):
         for command in (mounted.MEMORY_SAMPLER.replace("{log}", "/logs/agent"), mounted.DIAGNOSTICS.format(log="/logs/agent")):
             self.assertEqual(subprocess.run(["bash", "-n", "-c", command]).returncode, 0, command)
 
+    def test_sandbox_storage_request_is_for_opensandbox(self):
+        base = ["--benchmark", "swe_bench", "--gold", "--out-dir", "w", "--sandbox-storage-request", "500M", "--sandbox"]
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}):
+            env = run.harbor_env(run.parse_args(base + ["opensandbox"]))
+            self.assertEqual(env["OPENSANDBOX_STORAGE_REQUEST"], "500M")
+            with self.assertRaises(SystemExit):
+                run.parse_args(base + ["docker"])
+
+    def test_docker_hub_mirror_is_for_the_kata_endpoint(self):
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}, clear=True):
+            args = run.parse_args(["--benchmark", "swe_bench", "--gold", "--out-dir", "w", "--sandbox", "opensandbox"])
+            env = run.harbor_env(args)
+            self.assertEqual(env["OPENSANDBOX_DOCKER_HUB_MIRROR"], "rl-registry.swissai.svc.cscs.ch/docker_hub_proxy")
+            self.assertEqual(env["OPENSANDBOX_IMAGE_COPIES"], "rl-registry.swissai.svc.cscs.ch/eval")
+            os.environ["OPENSANDBOX_DOMAIN"] = "other.example"
+            self.assertNotIn("OPENSANDBOX_DOCKER_HUB_MIRROR", run.harbor_env(args))
+
     def test_model_tunnel_is_for_in_sandbox_agents_on_opensandbox(self):
         base = ["--benchmark", "swe_bench", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1", "--out-dir", "w",
                 "--chisel-dir", "/c"]
@@ -242,6 +262,44 @@ class HarborCommandTest(unittest.TestCase):
             for bad in (["--top-k", "20"], ["--enable-thinking"]):
                 with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                     run.agent_kwargs(run.parse_args(base + bad))
+
+    def test_openhands_runs_as_our_agent_on_every_sandbox(self):
+        base = ["--benchmark", "swe_bench_openhands", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1",
+                "--out-dir", "w", "--agent", "openhands"]
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}), mock.patch.object(run, "patched_tasks", return_value=Path("t")), \
+                mock.patch.object(run, "harbor_bin", return_value="harbor"):
+            for sandbox, extra in (("opensandbox", ["--model-tunnel", "--chisel-dir", "/c"]), ("k8s", [])):
+                command = run.harbor_command(run.parse_args(base + ["--sandbox", sandbox, *extra]), "swe_bench_openhands", Path("w/jobs"))
+                self.assertEqual(command[command.index("-a") + 1], run.OPENHANDS_AGENT, sandbox)
+                self.assertEqual(command[command.index("-m") + 1], "openai/m")
+
+    @unittest.skipUnless(HAS_HARBOR, "needs harbor")
+    def test_openhands_keeps_its_own_python_out_of_the_tasks_shell(self):
+        from scripts.harbor import openhands_agent as oh
+
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = oh.IsolatedOpenHands(logs_dir=Path(tmp), model_name="openai/m", version="1.2.0")
+            with mock.patch.object(oh.OpenHands, "install", new=mock.AsyncMock()) as upstream, \
+                    mock.patch.object(agent, "exec_as_agent", new=mock.AsyncMock()) as run_in_sandbox:
+                asyncio.run(agent.install(mock.Mock()))
+            upstream.assert_awaited_once()
+            self.assertTrue(run_in_sandbox.await_args.kwargs["command"].startswith(f"{oh.VENV_PYTHON} -I -c "))
+            self.assertEqual(agent.name(), "openhands")  # results record it as openhands
+            # The patch itself, on a stand-in for the installed package.
+            runtime = Path(tmp) / "openhands" / "runtime" / "impl" / "local"
+            runtime.mkdir(parents=True)
+            (Path(tmp) / "openhands" / "__init__.py").write_text("")
+            source = "def create(env):\n    env['KEEP'] = '1'\n" + "".join(f"    {line}\n" for line in oh.LEAKING_LINES) + "    return env\n"
+            (runtime / "local_runtime.py").write_text(source)
+
+            def patch():
+                return subprocess.run([sys.executable, "-c", oh.PATCH], cwd=tmp, capture_output=True, text=True)
+
+            self.assertEqual(patch().returncode, 0)
+            self.assertEqual((runtime / "local_runtime.py").read_text(), "def create(env):\n    env['KEEP'] = '1'\n    return env\n")
+            again = patch()  # an OpenHands without the lines fails the trial instead of running with a leak
+            self.assertNotEqual(again.returncode, 0)
+            self.assertIn("cannot keep OpenHands' packages out", again.stderr)
 
     def test_openhands_benchmarks_are_the_same_datasets_under_their_own_names(self):
         for name in ("swe_bench", "terminal_bench_2"):
@@ -909,6 +967,44 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
             network_policy=network_policy,
         )
 
+    def test_storage_request_is_added_to_the_create_next_to_the_limits(self):
+        create = mock.AsyncMock()
+        with mock.patch.object(osb_env.Sandbox, "create", classmethod(lambda cls, *a, **k: create(*a, **k))):
+            with mock.patch.dict(os.environ, {osb_env.STORAGE_REQUEST_ENV: "500M"}):
+                asyncio.run(osb_env.SecureSandbox.create("image", resource={"cpu": "1", "memory": "4096Mi"}, metadata={}))
+        kwargs = create.call_args.kwargs
+        self.assertEqual(kwargs["resource_requests"], {"cpu": "1", "memory": "4096Mi", "ephemeral-storage": "500M"})
+        self.assertEqual(kwargs["resource"], {"cpu": "1", "memory": "4096Mi"})
+
+    def test_docker_hub_images_come_from_the_mirror(self):
+        for image, mirrored in (
+            ("swebench/sweb.eval.x86_64.a_1776_a-1:latest", "m/hub/swebench/sweb.eval.x86_64.a_1776_a-1:latest"),
+            ("ubuntu:24.04", "m/hub/library/ubuntu:24.04"),
+            ("docker.io/library/debian@sha256:ab", "m/hub/library/debian@sha256:ab"),
+            ("docker.io/debian", "m/hub/library/debian"),
+            ("ghcr.io/org/image:1", "ghcr.io/org/image:1"),
+            ("localhost:5000/image", "localhost:5000/image"),
+        ):
+            self.assertEqual(osb_env.mirrored_image(image, "m/hub"), mirrored)
+        env = self.environment()
+        env._image_ref = "repo/image:1"
+        self.assertEqual(env._resolve_image_spec({}), "repo/image:1")
+        with mock.patch.dict(os.environ, {osb_env.DOCKER_HUB_MIRROR_ENV: "m/hub"}):
+            self.assertEqual(env._resolve_image_spec({}), "m/hub/repo/image:1")
+
+    def test_copied_images_come_from_our_registry_by_digest(self):
+        copies = json.loads(osb_env.IMAGE_COPIES_FILE.read_text())
+        self.assertEqual(len(copies), 500)  # SWE-bench Verified
+        self.assertTrue(all(re.fullmatch("sha256:[0-9a-f]{64}", digest) for digest in copies.values()))
+        repository, digest = next(iter(copies.items()))
+        env = self.environment()
+        with mock.patch.dict(os.environ, {osb_env.IMAGE_COPIES_ENV: "r/eval", osb_env.DOCKER_HUB_MIRROR_ENV: "m/hub"}):
+            for image in (f"{repository}:latest", f"docker.io/{repository}:latest", repository):
+                env._image_ref = image
+                self.assertEqual(env._resolve_image_spec({}), f"r/eval/{repository}@{digest}")
+            env._image_ref = f"{repository}:other"
+            self.assertEqual(env._resolve_image_spec({}), f"m/hub/{repository}:other")
+
     def built_policy(self, **policy):
         from harbor.models.task.config import NetworkPolicy
 
@@ -929,8 +1025,8 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
 
     def test_connection_and_run_label(self):
         env = self.environment()
-        self.assertTrue(env._use_server_proxy)
-        self.assertEqual(env._metadata, {"sandbox-run": "run-1"})
+        self.assertFalse(env._use_server_proxy)
+        self.assertEqual(env._metadata, {"sandbox-run": "run-1", "created-by": getpass.getuser()})
         self.assertEqual(env._health_check_poll_interval_sec, 10)
 
     def test_sandboxes_are_created_with_secure_access(self):
@@ -1004,12 +1100,12 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
             requests.append(request)
             return httpx.Response(200, json={"status": "ok"})
 
-        config = ConnectionConfig(domain="d", api_key="k", protocol="https", use_server_proxy=True, transport=httpx.MockTransport(handler))
+        config = ConnectionConfig(domain="d", api_key="k", protocol="https", use_server_proxy=False, transport=httpx.MockTransport(handler))
         env = self.environment()
         env._sandbox = mock.Mock(
             id="s1",
             connection_config=config,
-            get_endpoint=mock.AsyncMock(return_value=SandboxEndpoint(endpoint="d/sandboxes/s1/proxy/18080", headers={"X-Access": "t"})),
+            get_endpoint=mock.AsyncMock(return_value=SandboxEndpoint(endpoint="gateway", headers={"X-Access": "t"})),
             get_egress_policy=mock.AsyncMock(return_value=read_back),
         )
         policy = NetworkPolicy(network_mode=NetworkMode.ALLOWLIST, allowed_hosts=["pypi.org"])
@@ -1023,10 +1119,10 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
         self.assertTrue(env.capabilities.dynamic_network_policy)
         asyncio.run(env._apply_network_policy(policy))
         (request,) = requests
-        self.assertEqual((request.method, str(request.url)), ("PUT", "https://d/sandboxes/s1/proxy/18080/policy"))
+        self.assertEqual((request.method, str(request.url)), ("PUT", "https://gateway/policy"))
         self.assertEqual(json.loads(request.content), {"defaultAction": "deny", "egress": [{"action": "allow", "target": "pypi.org"}]})
-        # The endpoint's access header (secure_access) and the key (server proxy) go with it.
-        self.assertEqual((request.headers["X-Access"], request.headers["OPEN-SANDBOX-API-KEY"]), ("t", "k"))
+        # The endpoint's access header (secure_access) goes with it; the server's API key stays with the server.
+        self.assertEqual((request.headers["X-Access"], request.headers.get("OPEN-SANDBOX-API-KEY")), ("t", None))
 
     def test_network_policy_that_did_not_take_effect_fails(self):
         from harbor.models.task.config import NetworkPolicy

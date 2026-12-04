@@ -61,8 +61,14 @@ OPENSANDBOX_ENVIRONMENT = "scripts.harbor.opensandbox_environment:KataSandboxEnv
 ENVIRONMENTS = {"docker": DOCKER_ENVIRONMENT, "k8s": K8S_ENVIRONMENT, "opensandbox": OPENSANDBOX_ENVIRONMENT}
 # On OpenSandbox, `--agent opencode` runs the binary the server mounts instead of installing one in every trial.
 MOUNTED_OPENCODE_AGENT = "scripts.harbor.mounted_opencode:MountedOpenCode"
+# `--agent openhands` runs with OpenHands' own Python kept out of the task's shell.
+OPENHANDS_AGENT = "scripts.harbor.openhands_agent:IsolatedOpenHands"
 # Breithorn's Kata endpoint (configs/endpoints.json); the default (gVisor) one cannot enforce network policies.
 OPENSANDBOX_KATA_DOMAIN = endpoint("opensandbox_kata")["domain"]
+# Its cluster's pull-through cache of Docker Hub, which rate limits the cluster's direct pulls, and its
+# registry project with our copies of task images (configs/image_copies.json).
+OPENSANDBOX_KATA_DOCKER_HUB_MIRROR = endpoint("opensandbox_kata")["docker_hub_mirror"]
+OPENSANDBOX_KATA_IMAGE_COPIES = endpoint("opensandbox_kata")["image_copies"]
 
 # Our benchmark names -> the Harbor dataset. Registry datasets are pinned: legacy-registry
 # ones by version, Harbor Hub packages by content digest (what @latest resolved to when pinned).
@@ -177,6 +183,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "published tasks have it). Other benchmarks keep their own policies.",
     )
     p.add_argument(
+        "--sandbox-storage-request",
+        help="Ephemeral storage each sandbox requests, as a Kubernetes quantity (e.g. 500M): a request, "
+        "not a limit. --sandbox opensandbox only.",
+    )
+    p.add_argument(
         "--model-tunnel",
         action="store_true",
         help="For an agent that runs inside the sandbox (OpenHands, ...): open a reverse tunnel from "
@@ -191,6 +202,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Directory with the node's chisel_<version>_linux_{amd64,arm64} (scripts/harbor/fetch_chisel.sh); default $CHISEL_DIR.",
     )
     args = p.parse_args(argv)
+    if args.sandbox_storage_request and args.sandbox != "opensandbox":
+        p.error("--sandbox-storage-request needs --sandbox opensandbox")
     if args.model_tunnel:
         if args.sandbox != "opensandbox" or args.gold or args.agent == "terminus-2":
             p.error("--model-tunnel is for a model run with an agent that runs inside the sandbox (not terminus-2), with --sandbox opensandbox")
@@ -515,6 +528,7 @@ def harbor_command(args: argparse.Namespace, name: str, jobs_dir: Path) -> List[
     else:
         provider = OPENCODE_PROVIDER if args.agent == "opencode" else "openai"
         agent = MOUNTED_OPENCODE_AGENT if (args.agent, args.sandbox) == ("opencode", "opensandbox") else args.agent
+        agent = OPENHANDS_AGENT if agent == "openhands" else agent
         cmd += ["-a", agent, "-m", f"{provider}/{args.model}"]
     cmd += ["-n", str(args.max_concurrency), "-k", str(args.attempts), "--timeout-multiplier", str(args.timeout_multiplier)]
     for kv in agent_kwargs(args):
@@ -544,9 +558,14 @@ def harbor_env(args: argparse.Namespace) -> Dict[str, str]:
         env[POD_PORT_ENV] = str(DEFAULT_POD_PORT)
     if args.sandbox == "opensandbox":
         env.setdefault("OPENSANDBOX_DOMAIN", OPENSANDBOX_KATA_DOMAIN)
+        if env["OPENSANDBOX_DOMAIN"] == OPENSANDBOX_KATA_DOMAIN:
+            env["OPENSANDBOX_DOCKER_HUB_MIRROR"] = OPENSANDBOX_KATA_DOCKER_HUB_MIRROR
+            env["OPENSANDBOX_IMAGE_COPIES"] = OPENSANDBOX_KATA_IMAGE_COPIES
         # Unique to this run: the cleanup after it must not touch another run's sandboxes. A
         # label the caller set (one per run of theirs) is kept.
         env.setdefault("OPENSANDBOX_RUN_LABEL", f"harbor-{uuid.uuid4().hex[:12]}")
+        if args.sandbox_storage_request:
+            env["OPENSANDBOX_STORAGE_REQUEST"] = args.sandbox_storage_request
     return env
 
 

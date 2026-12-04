@@ -11,13 +11,19 @@ Harbor's OpenSandboxEnvironment does the sandbox lifecycle, exec and file transf
   patch rules, not defaultAction) and read back. Connections opened before a change outlive it.
 - vm.overcommit_memory is 1 in the microVM, whose RAM is only the task's memory limit: memory
   allocations then behave as in a container on a large node (see _allow_overcommit).
+- With --sandbox-storage-request (run.py) a sandbox asks for that much ephemeral storage: a
+  request, not a limit. Harbor sends no disk setting, and the task's storage_mb stays unused.
 - A command's output is rebuilt from its lines (the server streams one message per line, without
   the newline).
 - A command whose stream ended without a result raises: Harbor's exec would report exit code 0, so
   a dropped connection during verification could look like a passing test run.
 - Sandboxes are created with secure_access (per-sandbox access credentials, which the SDK sends
   with each call): Breithorn's server refuses sandboxes without it.
-- Sandboxes carry the sandbox-run=<OPENSANDBOX_RUN_LABEL> metadata (set per run by run.py), and
+- On the Kata endpoint, Docker Hub is not pulled from directly: it answers 429 to many pulls. Images
+  listed in configs/image_copies.json (SWE-bench Verified) come from our copies in the cluster's
+  registry, pinned by digest (image_copies in configs/endpoints.json); other Docker Hub images come
+  through its pull-through cache (docker_hub_mirror).
+- Sandboxes carry created-by=<user name> and the sandbox-run=<OPENSANDBOX_RUN_LABEL> metadata (set per run by run.py), and
   delete_run_sandboxes (scripts/common/opensandbox_sandbox.py) removes what a run left behind.
 
 OpenSandbox cannot build images: a task without [environment].docker_image has its Dockerfile
@@ -35,9 +41,11 @@ this must be a Kata endpoint: a gVisor one rejects every network policy with HTT
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import shlex
+from pathlib import Path
 from typing import Any
 
 from harbor.environments.base import ExecResult
@@ -55,21 +63,26 @@ from scripts.common.opensandbox_sandbox import (  # noqa: F401
     RUN_LABEL_ENV,
     save_sandbox_logs,
     RUN_LABEL_KEY,
+    USE_SERVER_PROXY,
     delete_run_sandboxes,
     joined_lines,
     replace_egress_policy,
+    sandbox_metadata,
 )
 from scripts.common.dockerfile_replay import DockerfileReplay, ImageConfig
 from scripts.harbor.model_tunnel import ModelTunnel, ModelTunnelConfig
 
-# Clients outside the cluster (a Clariden job, a laptop) reach sandboxes through the server.
-USE_SERVER_PROXY = True
 # Creating a sandbox can wait on a pull of a several-GB image (the SDK's default request is 30 s).
 REQUEST_TIMEOUT_SEC = 300
 READY_TIMEOUT_SEC = 1800
 # The pause between readiness checks of a new sandbox. A check that gets 503 is several requests,
 # and with hundreds of sandboxes waiting, Harbor's 2 s adds up to tens of requests a second.
 HEALTH_POLL_SEC = 10
+STORAGE_REQUEST_ENV = "OPENSANDBOX_STORAGE_REQUEST"
+DOCKER_HUB_MIRROR_ENV = "OPENSANDBOX_DOCKER_HUB_MIRROR"
+IMAGE_COPIES_ENV = "OPENSANDBOX_IMAGE_COPIES"
+# Docker Hub repository -> the digest of our copy of its :latest.
+IMAGE_COPIES_FILE = Path(__file__).resolve().parents[2] / "configs" / "image_copies.json"
 DELETE_ABANDONED_TIMEOUT_SEC = 60
 
 
@@ -98,12 +111,35 @@ async def delete_abandoned_sandbox(metadata: dict[str, str], config: Any) -> Non
         )
 
 
+def mirrored_image(image: str, mirror: str) -> str:
+    """A Docker Hub image's name at the pull-through cache `mirror`; another registry's image as it is."""
+    first, slash, rest = image.partition("/")
+    if slash and first in ("docker.io", "index.docker.io", "registry-1.docker.io"):
+        image = rest
+    elif slash and ("." in first or ":" in first or first == "localhost"):
+        return image
+    # Official images ("debian") live under library/.
+    return f"{mirror}/{image}" if "/" in image else f"{mirror}/library/{image}"
+
+
+def copied_image(image: str, project: str) -> str | None:
+    """Our copy of a Docker Hub `:latest` image in the registry project `project`, by digest; None
+    if there is none."""
+    repository = image.removeprefix("docker.io/").removesuffix(":latest")
+    digest = json.loads(IMAGE_COPIES_FILE.read_text()).get(repository)
+    return f"{project}/{repository}@{digest}" if digest else None
+
+
 class SecureSandbox(Sandbox):
     """Sandbox.create with secure_access, which Harbor's environment doesn't pass, and without
-    leaving a sandbox behind when it fails."""
+    leaving a sandbox behind when it fails; also the storage request of $OPENSANDBOX_STORAGE_REQUEST."""
 
     @classmethod
     async def create(cls, *args: Any, **kwargs: Any) -> Sandbox:
+        storage = os.environ.get(STORAGE_REQUEST_ENV)
+        if storage:
+            # Requests replace the server's defaults as a whole: cpu and memory stay at their limits.
+            kwargs["resource_requests"] = {**kwargs["resource"], "ephemeral-storage": storage}
         try:
             return await super().create(*args, secure_access=True, **kwargs)
         except BaseException:
@@ -117,7 +153,7 @@ class KataSandboxEnvironment(OpenSandboxEnvironment):
         kwargs.setdefault("request_timeout_sec", REQUEST_TIMEOUT_SEC)
         kwargs.setdefault("ready_timeout_sec", READY_TIMEOUT_SEC)
         kwargs.setdefault("health_check_poll_interval_sec", HEALTH_POLL_SEC)
-        kwargs.setdefault("metadata", {RUN_LABEL_KEY: os.environ[RUN_LABEL_ENV]})
+        kwargs.setdefault("metadata", sandbox_metadata(os.environ[RUN_LABEL_ENV]))
         self._image_ref: str | None = None
         self._image = ImageConfig()
         self._image_uid: int | None = None
@@ -195,7 +231,12 @@ class KataSandboxEnvironment(OpenSandboxEnvironment):
 
     def _resolve_image_spec(self, sdk: dict[str, Any]) -> Any:
         # The replay's FROM image, or the task's docker_image (no registry credentials here).
-        return self._image_ref
+        image, mirror = self._image_ref, os.environ.get(DOCKER_HUB_MIRROR_ENV)
+        if not image:
+            return image
+        copies = os.environ.get(IMAGE_COPIES_ENV)
+        copy = copied_image(image, copies) if copies else None
+        return copy or (mirrored_image(image, mirror) if mirror else image)
 
     async def _uid(self, user: str) -> int:
         """The uid of the Dockerfile's USER: commands here take a uid, not a name."""
