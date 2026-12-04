@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import re
 import shutil
@@ -315,6 +316,23 @@ class EvalImageTests(unittest.TestCase):
         listed = {line.strip()[2:].removesuffix("/**") for line in paths.group(1).splitlines()}
 
         self.assertEqual(listed, set(job.IMAGE_INPUTS))
+
+    def test_the_inputs_list_names_everything_the_image_is_built_from(self) -> None:
+        dockerfile = (job.REPO_ROOT / "containers" / "Dockerfile.eval").read_text()
+        copied = {source for line in re.findall(r"^COPY (?!--from=)(.+)$", dockerfile, re.M) for source in line.split()[:-1]}
+        lines = (job.REPO_ROOT / "containers" / "eval-image-inputs.txt").read_text().splitlines()
+        listed = [line for line in lines if line and not line.startswith("#")]
+
+        self.assertEqual(listed, sorted(copied | {"containers/Dockerfile.eval", "containers/eval-image-inputs.txt", ".github/workflows/eval-image.yml"}))
+
+    def test_the_inputs_tag_is_the_hash_of_the_listed_files(self) -> None:
+        lines = (job.REPO_ROOT / "containers" / "eval-image-inputs.txt").read_text().splitlines()
+        listed = [line for line in lines if line and not line.startswith("#")]
+        sums = "".join(f"{hashlib.sha256((job.REPO_ROOT / name).read_bytes()).hexdigest()}  {name}\n" for name in listed)
+
+        tag = subprocess.run(["bash", str(job.REPO_ROOT / "scripts" / "common" / "eval_image_inputs_tag.sh")], capture_output=True, text=True, check=True).stdout.strip()
+
+        self.assertEqual(tag, f"inputs-{hashlib.sha256(sums.encode()).hexdigest()}")
 
     def _repo(self) -> tuple[Path, "callable"]:
         directory = tempfile.TemporaryDirectory()
