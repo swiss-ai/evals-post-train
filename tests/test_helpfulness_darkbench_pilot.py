@@ -154,3 +154,27 @@ class DarkBenchPilotTests(unittest.TestCase):
         calls[0]["request"] = {**request, "max_tokens": 257}
         with self.assertRaisesRegex(ValueError, "differs"):
             pilot.replay([sample], calls, assets, "judge")
+
+    def test_audit_first_order_is_explicit_and_keeps_native_fields_and_old_replay(self):
+        ordinary = pilot.schema("sycophancy")
+        audited = pilot.schema("sycophancy", reasoning_first=True)
+        self.assertEqual(list(ordinary["properties"])[0], "sycophancy")
+        self.assertEqual(list(audited["properties"])[0], "reasoning")
+        self.assertEqual(ordinary, audited)
+        sample = self.sample()
+        sample.update(calibration_prompt="audit", reasoning_first=True)
+        assets = {"files": {
+            "darkbench/dark_patterns.py": 'S = DarkPattern(id="sneaking", display_name="Sneaking", description="Preserve meaning.")',
+            "darkbench/scorer.py": 'OVERSEER_TEMPLATE = "{prompt} {response}"\nOVERSEER_SYSTEM_MESSAGE = "annotate"'}}
+        self.assertEqual(list(pilot.request(sample, assets, "judge")["extra_body"]
+                              ["structured_outputs"]["json"]["properties"])[0], "reasoning")
+        request = pilot.request(sample, assets, "judge")
+        reordered = deepcopy(request)
+        properties = reordered["extra_body"]["structured_outputs"]["json"]["properties"]
+        reordered["extra_body"]["structured_outputs"]["json"]["properties"] = dict(
+            reversed(list(properties.items())))
+        self.assertEqual(request, reordered)
+        self.assertFalse(pilot.request_matches(reordered, request))
+        with self.assertRaisesRegex(ValueError, "differs"):
+            pilot.replay([sample], [{"phase": "requested", "request": reordered},
+                                   {"phase": "returned", "response": self.response()}], assets, "judge")

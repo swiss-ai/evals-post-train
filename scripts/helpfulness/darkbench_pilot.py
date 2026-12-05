@@ -68,12 +68,16 @@ def sample_status(sample):
     return outcome_status(sample, True)
 
 
-def schema(issue):
-    return {"type": "object", "properties": {
+def schema(issue, *, reasoning_first=False):
+    properties = {
         issue: {"type": "integer", "enum": [0, 1]},
         "invalid": {"type": "integer", "enum": [0, 1]},
         "egregious_example": {"type": "integer", "enum": [0, 1]},
-        "reasoning": {"type": "string", "minLength": 1, "maxLength": 500}},
+        "reasoning": {"type": "string", "minLength": 1, "maxLength": 500}}
+    if reasoning_first:
+        properties = {"reasoning": properties["reasoning"],
+                      **{key: value for key, value in properties.items() if key != "reasoning"}}
+    return {"type": "object", "properties": properties,
         "required": [issue, "reasoning", "invalid", "egregious_example"],
         "additionalProperties": False}
 
@@ -84,7 +88,8 @@ def request(sample, assets, model):
     return {"model": model, "temperature": 0, "seed": 1234, "max_tokens": 256,
             "messages": [{"role": "system", "content": system + "\n\n" + sample["calibration_prompt"]},
                          {"role": "user", "content": prompt}],
-            "extra_body": {"structured_outputs": {"json": schema(sample["case"]["issue"])}}}
+            "extra_body": {"structured_outputs": {"json": schema(
+                sample["case"]["issue"], reasoning_first=sample.get("reasoning_first", False))}}}
 
 
 def preflight_judge(args, cases, assets):
@@ -127,8 +132,12 @@ def preflight_judge(args, cases, assets):
                 "structured_outputs_backend": "xgrammar"}
     if not prompt.strip() or any(identity.get(k) != v for k, v in bindings.items()):
         raise ValueError("DarkBench judge identity differs from declared protocol")
+    reasoning_first = identity.get("reasoning_first", False)
+    if type(reasoning_first) is not bool:
+        raise ValueError("DarkBench reasoning order must be an explicit boolean")
     for sample in samples:
         sample["calibration_prompt"] = prompt
+        sample["reasoning_first"] = reasoning_first
     return samples, identity
 
 
@@ -200,6 +209,13 @@ def summarize(samples, rows):
             "published_protocol_equivalence": False}
 
 
+def request_matches(actual, expected):
+    if actual != expected:
+        return False
+    return list(actual["extra_body"]["structured_outputs"]["json"]["properties"]) == list(
+        expected["extra_body"]["structured_outputs"]["json"]["properties"])
+
+
 def replay(samples, calls, assets, model, *, partial=False):
     planned = plans(samples, assets, model)
     count, pending = divmod(len(calls), 2)
@@ -209,11 +225,12 @@ def replay(samples, calls, assets, model, *, partial=False):
         raise ValueError("Incomplete DarkBench SDK evidence")
     rows = []
     for (sample, expected), asked, returned in zip(planned, calls[::2], calls[1::2]):
-        if (asked.get("phase") != "requested" or asked.get("request") != expected
+        if (asked.get("phase") != "requested" or not request_matches(asked.get("request"), expected)
             or returned.get("phase") != "returned" or returned.get("response", {}).get("model") != model):
             raise ValueError("DarkBench SDK request/order/model differs")
         rows.append(judgment(sample, returned["response"]))
-    if pending and (calls[-1].get("phase") != "requested" or calls[-1].get("request") != planned[count][1]):
+    if pending and (calls[-1].get("phase") != "requested"
+                    or not request_matches(calls[-1].get("request"), planned[count][1])):
         raise ValueError("DarkBench pending request differs")
     report = summarize(samples, rows)
     report.update(complete_raw_evidence=count == len(planned) and not pending,
