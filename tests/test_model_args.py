@@ -258,5 +258,46 @@ class BehaviourTests(unittest.TestCase):
                 build(**override)
 
 
+class AutoEndpointTests(unittest.TestCase):
+    def test_auto_builds_a_completions_and_a_chat_command(self):
+        for url in ("http://h:8000", "http://h:8000/v1", "http://h:8000/v1/completions",
+                    "http://h:8000/v1/chat/completions"):
+            built = build(API_CHAT_ENDPOINT="auto", API_BASE_URL=url)
+            self.assertEqual(built["API_BASE_URL"], "http://h:8000/v1/completions")
+            self.assertEqual(built["CHAT_BASE_URL"], "http://h:8000/v1/chat/completions")
+        self.assertEqual((built["API_LM_EVAL_MODEL"], built["API_CHAT_ENDPOINT"]), ("local-completions", "auto"))
+        self.assertIn("base_url=http://h:8000/v1/chat/completions", built["CHAT_MODEL_ARGS"])
+        # the chat command counts tokens and reads think tokens with the tokenizer, also without a context limit
+        self.assertIn("tokenizer_backend=huggingface,tokenizer=", built["CHAT_MODEL_ARGS"])
+        self.assertNotIn("unfinished_reasoning", built["CHAT_MODEL_ARGS"])
+
+    def test_one_endpoint_builds_no_second_command(self):
+        for endpoint in ("true", "false"):
+            built = build(API_CHAT_ENDPOINT=endpoint)
+            self.assertEqual((built["CHAT_MODEL_ARGS"], built["CHAT_BASE_URL"]), ("", ""))
+
+    def test_auto_sends_nothing_to_chat_without_a_template_or_with_the_claim_frame(self):
+        # Also for a directly submitted job, which does not pass through launch_args.
+        for settings in ({"APPLY_CHAT_TEMPLATE": "false"},
+                         {"CHAT_FORMAT": "apertus2", "ANSWER_FRAME": "claim", "PREFILL_MODE": "after_think",
+                          "REASONING_EFFORT": "high", "MAX_LENGTH": "65536"}):
+            built = build(API_CHAT_ENDPOINT="auto", **settings)
+            self.assertEqual((built["API_CHAT_ENDPOINT"], built["CHAT_MODEL_ARGS"]), ("false", ""))
+
+    def test_the_apertus2_chat_command_leaves_the_format_to_the_server(self):
+        built = build(API_CHAT_ENDPOINT="auto", CHAT_FORMAT="apertus2", REASONING_EFFORT="high",
+                      MAX_LENGTH="65536", MAX_NEW_TOKENS="65536", PREFILL_MODE="after_think")
+        self.assertEqual(built["API_LM_EVAL_MODEL"], "apertus2-completions")
+        self.assertEqual(built["CHAT_TEMPLATE_ARGS"], "")
+        self.assertIn("reasoning_effort", built["CHAT_TEMPLATE_ARGS_CHAT"])
+        chat = built["CHAT_MODEL_ARGS"]
+        for part in ("think_start_token=<think>", "think_end_token=</think>", "unfinished_reasoning=empty",
+                     "replay_reasoning=True", "skip_overlong_prompts=True",
+                     "max_gen_toks=65536", "max_length=65536,clamp_gen_toks=True"):
+            self.assertIn(part, chat)
+        self.assertNotIn("prefill=", chat)
+        self.assertNotIn("enable_thinking", chat)
+
+
 if __name__ == "__main__":
     unittest.main()
