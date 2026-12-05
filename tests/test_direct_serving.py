@@ -488,7 +488,7 @@ class InlineSlurmTests(unittest.TestCase):
         directory = os.path.realpath(os.path.dirname(script))
 
         result = subprocess.run(
-            [str(job.INLINE_SLURM_DIR / "sbatch"), script],
+            [str(eval_steps.INLINE_SLURM_DIR / "sbatch"), script],
             cwd=directory,
             env={**os.environ, "SLURM_SUBMIT_DIR": "/where/the/serving/job/was/submitted"},
             capture_output=True,
