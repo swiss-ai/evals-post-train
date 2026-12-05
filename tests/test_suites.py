@@ -82,7 +82,8 @@ class SuiteTests(unittest.TestCase):
             if "launch" in setup:
                 self.assertEqual((setup["launch"]["nodes"], setup["launch"]["replicas"]), (1, 20), name)
                 flags = setup["flags"]["lm_eval"]
-                self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], "640", name)
+                concurrency = "2560" if name.startswith(("chonk", "r1")) else "640"  # the Chonks serve 128 sequences
+                self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], concurrency, name)
 
     def test_models_picks_setups_and_refuses_unknown_or_repeated_ones(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -192,7 +193,7 @@ class SuiteTests(unittest.TestCase):
         suite = suites.load(SUITE)
         for name in ("chonk-lc-16k-v0.2-sft", "chonk-lc-16k-v0.1-ep1", "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"):
             flags = suites.flags_for(suite, name, "mmlu_pro")
-            self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], "640", name)
+            self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], "2560", name)
             self.assertEqual(flags[flags.index("--api-request-timeout") + 1], "21600", name)
 
     def test_apertus_15_70b_waits_longer_than_an_hour_for_a_request(self):
