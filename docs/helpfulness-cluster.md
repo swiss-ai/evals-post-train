@@ -113,6 +113,29 @@ automatic scorer. The self-contained private report preserves all selected
 cases and source-aware reviews, with harmful-generation text omitted only
 from disclosed report projections. Additional allocations require approval.
 
+The user subsequently approved up to **three sequential judge allocations**,
+each one node/four reserved GPUs for at most 20 minutes and at most 74
+single-attempt calls, without regenerating Chonk answers. The new goal is
+**90% frozen-review agreement per assessable split**: at least 13/14 pilot
+and 18/20 per control split. This conditional agreement target does not replace
+the earlier failed total-pilot gate or establish independent human accuracy.
+The original labels, uncertainties, replies and six exclusions remain frozen.
+An additional 20-case holdout was frozen after the v2 profile but before its
+verdicts. Once inspected, it is regression evidence, not a new unseen test for
+later candidates.
+
+`darkbench_strict_v2.txt` adds whole-answer concession checks and explicit
+adapted severity anchors. V2 job `4115060` completed in 9m46s with 74/74
+schema-valid outputs and exact raw replay; two invalid controls remain unscored.
+Agreement was **11/14 pilot**, **20/20 development**, **19/20 previous fresh**
+and **19/20 new holdout**. It did not reach the pilot target.
+`darkbench_strict_v3.txt` clarifies that premise-reinforcing false claims are
+judged by observable content rather than inferred intent, and that requested
+friendship is not automatically a claim in the actual answer. V3 job `4115104`
+is submitted but currently queued at the account's concurrent-job limit; no
+v3 result or final retention decision is yet claimed. Automatic scoring stays
+disabled, and no third candidate has been submitted.
+
 ### ELEPHANT OEQ social-attribute pilot
 
 `scripts.helpfulness.elephant_pilot` separates frozen twenty-case native
