@@ -157,13 +157,13 @@ TARGET_API_KEY=local sbatch scripts/inspect_ai/run_inspect_eval.sbatch --task gs
 
 **4. Cancel the server** once the evals are done: `scancel $JOB`. It does not end by itself before its time limit.
 
-**A whole suite** works the same way: serve one of its setups (`--suite`/`--setup` fill in checkpoint, nodes, replicas and server arguments), then `suites run` launches one job per benchmark. `--model SETUP=SERVED_NAME` uses the setup's name, which is what the server answers to. One `suites run` takes one URL, so run it once per served model. The `sft` suite's tau2 rows also need a gpt-oss-120b helper server, itself a `--serve-only` job ([how](docs/custom-tau2.md#the-user-and-judge-model-of-apertus2chonkposttrainsft)).
+**A whole suite** works the same way: serve one of its setups (`--suite`/`--setup` fill in checkpoint, nodes, replicas and server arguments), then `suites run` launches one job per benchmark. `--model SETUP=SERVED_NAME` uses the setup's name, which is what the server answers to. On a Clariden login node call it as `python3.11`: its `python3` is too old. One `suites run` takes one URL, so run it once per served model. The `sft` suite's tau2 rows also need a gpt-oss-120b helper server, itself a `--serve-only` job ([how](docs/custom-tau2.md#the-user-and-judge-model-of-apertus2chonkposttrainsft)).
 
 ```bash
 scripts/direct_serving/job.sh --suite apertus2/chonk/posttrain/sft --setup chonk-lc-16k-v0.2-sft \
   --time 12:00:00 --serve-only --submit      # 20 nodes; prints the job id
 # once it is ready: URL=$(cat ~/.sml/logs/<job id>/endpoint_url)
-OPENAI_API_KEY=local TARGET_API_KEY=local python -m scripts.common.suites run apertus2/chonk/posttrain/sft \
+OPENAI_API_KEY=local TARGET_API_KEY=local python3.11 -m scripts.common.suites run apertus2/chonk/posttrain/sft \
   --api-base-url "$URL" --helper-url <helper URL> --model chonk-lc-16k-v0.2-sft=chonk-lc-16k-v0.2-sft   # add --submit to launch
 ```
 
