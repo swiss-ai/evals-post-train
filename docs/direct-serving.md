@@ -22,7 +22,8 @@ The server and the router listen on the node's network address and have no authe
 
 - It is submitted with `--dependency=after:` on the server jobs, so it takes no node while they queue; then it waits for each server's `endpoint_url` (read from `logs/` under `--workdir`, so submit both with the same one).
 - A server job that ends stops the commands against it, which then fail; the other groups go on. The job ends with status 1 if any command failed.
-- `--cancel-servers` cancels a server's job once every command against it has succeeded; otherwise it keeps serving.
+- `--exclusive-eval JOB_ID COMMAND` runs like `--serial-eval`, after the server's other commands, but only while no other server runs its own: for what all servers share, such as Harbor's sandboxes.
+- `--cancel-servers` cancels a server's job once every command against it has exited successfully; otherwise it keeps serving. That is no check of the scores: some runners exit successfully with failed samples.
 - `--time` (default 12:00:00) is its only limit; `--mount` the models' directories (for their tokenizers) and where results go. It takes the other Slurm and image options of `job.py`.
 
 For a suite, [`suites evaluate`](suites.md#serving-first-serve---serve-only-and-evaluate) writes this command.

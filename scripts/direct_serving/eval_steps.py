@@ -124,10 +124,16 @@ def fill(template: str, **values: str) -> str:
 _RUN_EVAL = r"""failed=0
 
 # run_eval <number> <command>: the command in the eval image on the head node, beside
-# the server. Stopped if the server dies, which it would otherwise call until the time limit.
+# the server. Not started against a server that is gone, and stopped if it dies, which it would otherwise call until the time limit.
 # Its output lines carry [eval <number>]: each stream goes through its own sed on a fifo, and the
 # function waits for both seds, so no line comes after the "finished" line or is lost at the job's end.
+# Both fifos are opened here (descriptors 3 and 4) before the step starts: a step killed before it had
+# opened them itself would leave the seds, and this function, waiting for a writer forever.
 run_eval() {
+    if ! server_alive; then
+        echo "== eval $1 does not run, the model server has exited: $2" >&2
+        return 1
+    fi
     echo "== eval $1: $2"
     local fifos eval_pid out_pid err_pid rc=0
     fifos=$(mktemp -d)
@@ -136,9 +142,11 @@ run_eval() {
     out_pid=$!
     sed -u "s/^/[eval $1] /" < "$fifos/err" >&2 &
     err_pid=$!
+    exec 3> "$fifos/out" 4> "$fifos/err"
     srun --overlap --nodes=1 --ntasks=1 --nodelist="${nodes[0]}" \
-        --environment="$eval_edf" bash @@FORWARD_TERM@@ "$2" > "$fifos/out" 2> "$fifos/err" &
+        --environment="$eval_edf" bash @@FORWARD_TERM@@ "$2" >&3 2>&4 3>&- 4>&- &
     eval_pid=$!
+    exec 3>&- 4>&-
     while kill -0 "$eval_pid" 2>/dev/null; do
         if ! server_alive; then
             echo "The model server exited during eval $1; stopping it" >&2

@@ -3,7 +3,8 @@
 
 Every command is given with the job id of its server. The commands of one server run as they would in a serving
 job (preflight, the prebuilt eval image, `--parallel`, $EVAL_API_BASE_URL); the servers' groups run side by side.
-A server that ends stops its group. It needs no venv (Python 3.11 on a Clariden login node):
+A server that ends stops its group. --exclusive-eval commands (e.g. Harbor's, whose sandboxes all servers share) run
+for one server at a time. It needs no venv (Python 3.11 on a Clariden login node):
 
     python3.11 -m scripts.direct_serving.eval_job --eval <job id> '<command>' --serial-eval <job id> '<command>' --submit
 """
@@ -55,6 +56,14 @@ server_ended() {
 }
 
 @@RUN_EVAL@@@@SCHEDULE@@
+# take_turn / end_turn: around a server's --exclusive-eval commands, which run for one server at a time.
+turn="logs/${SLURM_JOB_ID}/turn"
+take_turn() {
+    echo "Server job $server_job waits for its turn"
+    until mkdir "$turn" 2>/dev/null; do sleep @@POLL@@; done
+}
+end_turn() { rmdir "$turn"; }
+
 # attach <server job id>: wait for its URL, then export it as $EVAL_API_BASE_URL and watch the job.
 attach() {
     server_job=$1
@@ -87,6 +96,7 @@ detach() {
 }
 
 mkdir -p "logs/${SLURM_JOB_ID}"
+rmdir "$turn" 2>/dev/null || true  # left by an earlier run of a requeued job
 groups=()
 @@GROUPS@@
 status=0
@@ -102,6 +112,7 @@ class Server(NamedTuple):
     job: str
     evals: list[str]
     serial_evals: list[str]
+    exclusive_evals: list[str]
 
 
 def render(
@@ -129,9 +140,14 @@ def render(
     ]  # fmt: skip
     groups, commands = [], []
     for server in servers:
-        calls = run_calls(parallel, server.evals, server.serial_evals, first=len(commands) + 1)
-        groups.append(f"(\n    failed=0\n    attach {server.job} || exit 1\n{calls}\n    detach\n) &\ngroups+=($!)")
+        steps = [f"    attach {server.job} || exit 1"]
+        if server.evals or server.serial_evals:
+            steps.append(run_calls(parallel, server.evals, server.serial_evals, first=len(commands) + 1))
         commands += [*server.evals, *server.serial_evals]
+        if server.exclusive_evals:
+            steps += ["take_turn", run_calls(1, [], server.exclusive_evals, first=len(commands) + 1), "end_turn"]
+            commands += server.exclusive_evals
+        groups.append("\n".join(["(", "    failed=0", *steps, "    detach", ") &", "groups+=($!)"]))
     return (
         "\n".join(["#!/bin/bash", *(f"#SBATCH {option}" for option in options)])
         + "\n"
@@ -149,16 +165,17 @@ def render(
     )
 
 
-def servers_of(evals: list[list[str]], serial_evals: list[list[str]]) -> list[Server]:
-    """The (job id, command) pairs of --eval and --serial-eval, by server, in the order the job ids first appear."""
+def servers_of(evals: list[list[str]], serial_evals: list[list[str]], exclusive_evals: list[list[str]] = ()) -> list[Server]:
+    """The (job id, command) pairs of --eval, --serial-eval and --exclusive-eval, by server, in the order the job ids
+    first appear."""
     servers: dict[str, Server] = {}
-    for kind, pairs in (("evals", evals), ("serial_evals", serial_evals)):
+    for kind, pairs in (("evals", evals), ("serial_evals", serial_evals), ("exclusive_evals", exclusive_evals)):
         for job, command in pairs:
             if not job.isdigit():
                 raise ValueError(f"{job!r} is not the job id of a --serve-only job")
-            getattr(servers.setdefault(job, Server(job, [], [])), kind).append(command)
+            getattr(servers.setdefault(job, Server(job, [], [], [])), kind).append(command)
     if not servers:
-        raise ValueError("give at least one --eval or --serial-eval")
+        raise ValueError("give at least one --eval, --serial-eval or --exclusive-eval")
     return list(servers.values())
 
 
@@ -183,8 +200,17 @@ def _parser() -> argparse.ArgumentParser:
         metavar=("JOB_ID", "COMMAND"),
         help="Like --eval, but one at a time per server, after that server's --eval commands.",
     )
+    parser.add_argument(
+        "--exclusive-eval",
+        dest="exclusive_evals",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("JOB_ID", "COMMAND"),
+        help="Like --serial-eval, but after that server's other commands and only while no other server runs its --exclusive-eval commands.",
+    )
     parser.add_argument("--parallel", type=int, default=1, metavar="N", help="Run up to N of the --eval commands at once against each server (default 1).")
-    parser.add_argument("--cancel-servers", action="store_true", help="Cancel a server's job once every command against it has succeeded.")
+    parser.add_argument("--cancel-servers", action="store_true", help="Cancel a server's job once every command against it has exited successfully (not a check of the scores).")
     parser.add_argument("--time", default="12:00:00", help="Time limit (default 12:00:00).")
     add_job_arguments(parser)
     return parser
@@ -196,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.parallel < 1:
         parser.error("--parallel must be at least 1")
     try:
-        servers = servers_of(args.evals, args.serial_evals)
+        servers = servers_of(args.evals, args.serial_evals, args.exclusive_evals)
     except ValueError as error:
         parser.error(str(error))
     user = getpass.getuser()

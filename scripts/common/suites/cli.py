@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from scripts.common.suites.flags import flags_for, sampling_for
-from scripts.common.suites.runners import commands
+from scripts.common.suites.runners import HELPER_URL, commands
 from scripts.common.suites.serve import check_frameworks, eval_commands, evaluate_argv, job_argv
 from scripts.common.suites.schema import REPO_ROOT, launch_for, load, setup, suite_names
 
@@ -46,10 +46,10 @@ def _check_rows(args):
         raise ValueError("--parallel must be at least 1")
 
 
-def _rows(suite, args, setup_name, served):
-    """The setup's eval commands that `args` select: (parallel-safe, one at a time)."""
+def _rows(suite, args, setup_name, served, exclusive=()):
+    """The setup's eval commands that `args` select: (parallel-safe, one at a time, of the `exclusive` frameworks)."""
     return eval_commands(suite, setup_name, served, args.framework, args.task, args.limit, args.no_wandb,
-                         args.helper_url, fetch=args.submit)
+                         args.helper_url, fetch=args.submit, exclusive=exclusive)
 
 
 def _run(what, argv, **kwargs):
@@ -64,7 +64,7 @@ def _serving_job(suite, args, name):
     """One setup's serving job: (what it does, its command)."""
     served = args.served_name or name
     parallel = args.parallel or setup(suite, name).get("launch", {}).get("parallel", 1)
-    evals, serial = ([], []) if args.serve_only else _rows(suite, args, name, served)
+    evals, serial, _ = ([], [], []) if args.serve_only else _rows(suite, args, name, served)
     what = "only serving" if args.serve_only else f"{len(evals)} evals up to {parallel} at a time, then {len(serial)} one at a time"
     return what, job_argv(args.suite, name, served, evals, parallel, args.partition, args.qos, args.time,
                           args.job_name, args.submit, serial, args.serve_only)
@@ -96,7 +96,19 @@ def _serve(args):
         if args.serve_only:
             submitted.append(f"--server {name}={done.stdout.strip()}")
     if submitted:
-        print(f"submitted. Evaluate them with: python -m scripts.common.suites evaluate {args.suite} {' '.join(submitted)} --submit")
+        print(f"submitted. Evaluate them with: {_evaluate_line(suite, args, submitted)}")
+
+
+def _evaluate_line(suite, args, servers):
+    """The `evaluate` command for the servers just submitted, with this Python and the same partition and QOS."""
+    words = [sys.executable, "-m", "scripts.common.suites", "evaluate", args.suite, *shlex.split(" ".join(servers))]
+    for flag, value in (("--partition", args.partition), ("--qos", args.qos)):
+        if value:
+            words += [flag, value]
+    helper = any(HELPER_URL in flag for name in args.setup for bench in suite["benchmarks"]
+                 for flag in flags_for(suite, name, bench["task"]))
+    # Unset, $HELPER_URL is empty, which `evaluate` refuses.
+    return shlex.join(words) + (' --helper-url "$HELPER_URL"' if helper else "") + " --submit"
 
 
 def _evaluate(args):
@@ -110,12 +122,13 @@ def _evaluate(args):
         attached[name] = job_id
     launches = {name: launch_for(suite, name) for name in attached}
     parallel = args.parallel or min(launch.get("parallel", 1) for launch in launches.values())
-    servers = [(job_id, *_rows(suite, args, name, name)) for name, job_id in attached.items()]
+    exclusive = ("harbor",) if args.one_harbor_model_at_a_time else ()
+    servers = [(job_id, *_rows(suite, args, name, name, exclusive)) for name, job_id in attached.items()]
     results_dir = suite.get("results_dir")
     mounts = [launch["model_path"] for launch in launches.values()] + ([results_dir] if results_dir else [])
     argv = evaluate_argv(servers, parallel, mounts, args.partition, args.qos, args.time, args.job_name,
                          args.cancel_servers, args.submit)
-    count = sum(len(evals) + len(serial) for _, evals, serial in servers)
+    count = sum(len(rows) for _, *kinds in servers for rows in kinds)
     print(f"1 eval job for {len(servers)} server{'s' * (len(servers) != 1)}: {count} evals, up to {parallel} "
           "at a time against each", file=sys.stderr)
     print(shlex.join(argv), flush=True)
@@ -160,7 +173,8 @@ def main(argv=None):
     eval_p = sub.add_parser("evaluate", help="one one-node job that runs the rows against models that `serve --serve-only` jobs serve")
     eval_p.add_argument("suite")
     eval_p.add_argument("--server", action="append", required=True, metavar="SETUP=JOB_ID", help="a setup and the job serving it, repeatable")
-    eval_p.add_argument("--cancel-servers", action="store_true", help="cancel a server's job once all its rows have succeeded")
+    eval_p.add_argument("--cancel-servers", action="store_true", help="cancel a server's job once all its rows have exited successfully (not a check of the scores)")
+    eval_p.add_argument("--one-harbor-model-at-a-time", action="store_true", help="run the Harbor rows for one server at a time: their sandboxes are shared by all")
     _job_options(eval_p, time="the job's time limit (default 12:00:00)")
     args = parser.parse_args(argv)
     try:

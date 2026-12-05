@@ -533,7 +533,7 @@ class EvalOnlyJobTests(unittest.TestCase):
 
     @staticmethod
     def _group(job_id: str, *evals: str, serial: tuple = ()) -> eval_job.Server:
-        return eval_job.Server(job_id, list(evals), list(serial))
+        return eval_job.Server(job_id, list(evals), list(serial), [])
 
     def _echo(self, label: str) -> str:
         return (f'[ "${{EVAL_PREFLIGHT:-0}}" = 1 ] && exit 0; echo {label} "$EVAL_API_BASE_URL" >> {self.tmp}/ran; '
@@ -564,6 +564,43 @@ class EvalOnlyJobTests(unittest.TestCase):
         self.assertEqual((self.tmp / "ran").read_text().splitlines(), ["after http://a:8090/v1"])
         self.assertFalse((self.tmp / "cancelled").exists())
         self.assertIn("Server job 22 has ended", result.stderr)
+
+    def test_a_server_that_ends_stops_its_eval_and_the_rows_after_it_do_not_start(self) -> None:
+        self._server("11", "http://a:8090/v1")
+        dies = f'[ "${{EVAL_PREFLIGHT:-0}}" = 1 ] && exit 0; rm {self.tmp}/up/11; sleep 30'
+
+        with patch.object(eval_job, "SERVER_WATCH_SECONDS", 1):
+            result = self._run([self._group("11", dies, self._echo("next"), serial=(self._echo("later"),))])
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertFalse((self.tmp / "ran").exists())
+        self.assertIn("The model server exited during eval 1", result.stderr)
+        self.assertEqual(result.stderr.count("does not run, the model server has exited"), 2)
+
+    def test_a_step_stopped_as_it_starts_does_not_leave_run_eval_waiting(self) -> None:
+        # alive when run_eval looks first, gone at its next look: the step is killed before it has done anything
+        script = ("nodes=(nid1); eval_edf=x; looks=0\n"
+                  "server_alive() { (( ++looks < 2 )); }; server_log_tail() { :; }\n"
+                  + eval_steps.run_eval_function() + "run_eval 1 'sleep 30'\n")
+
+        for _ in range(5):
+            result = subprocess.run(["bash"], input=script, capture_output=True, text=True, check=False, timeout=20,
+                                    env={"PATH": f"{self.bin}:/usr/bin:/bin"})
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_exclusive_evals_run_for_one_server_at_a_time(self) -> None:
+        for job in ("11", "22"):
+            self._server(job, f"http://s{job}/v1")
+        alone = (f'[ "${{EVAL_PREFLIGHT:-0}}" = 1 ] && exit 0; mkdir {self.tmp}/busy || exit 7; sleep 1; rmdir {self.tmp}/busy; '
+                 f'echo "$EVAL_API_BASE_URL" >> {self.tmp}/ran')
+
+        result = self._run([eval_job.Server(job, [], [], [alone, alone]) for job in ("11", "22")], cancel_servers=True)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        urls = (self.tmp / "ran").read_text().splitlines()
+        self.assertEqual(len(urls), 4)
+        self.assertEqual((urls[0], urls[2]), (urls[1], urls[3]))  # a server's rows follow each other
+        self.assertEqual(sorted((self.tmp / "cancelled").read_text().split()), ["11", "22"])
 
     def test_the_command_line_groups_the_evals_by_their_servers_job(self) -> None:
         with (

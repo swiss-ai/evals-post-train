@@ -162,19 +162,21 @@ TARGET_API_KEY=local sbatch scripts/inspect_ai/run_inspect_eval.sbatch --task gs
 Serve x models of a suite, then run its y benchmarks against all of them from **one** one-node eval job: x × y scores on the models' nodes plus one.
 
 ```bash
+# python3.11: a Clariden login node's python3 is too old
 # 1. one serving job per model: checkpoint, nodes and server arguments come from the setup
 #    (sft.json takes its setups from models_serving.json; `suites show <suite>` lists them)
-python -m scripts.common.suites serve apertus2/chonk/posttrain/sft \
+python3.11 -m scripts.common.suites serve apertus2/chonk/posttrain/sft \
   --setup chonk-lc-16k-v0.2-sft --setup chonk-lc-131k-v0.3-iter_0017903 \
   --serve-only --time 12:00:00 --submit      # 20 nodes each; ends with the next command, job ids filled in
 
 # 2. one eval job for all of them (it starts once the servers have, and waits until they are ready)
-python -m scripts.common.suites evaluate apertus2/chonk/posttrain/sft \
+export HELPER_URL=<helper URL>
+python3.11 -m scripts.common.suites evaluate apertus2/chonk/posttrain/sft \
   --server chonk-lc-16k-v0.2-sft=<job id> --server chonk-lc-131k-v0.3-iter_0017903=<job id> \
-  --helper-url <helper URL> --cancel-servers --submit
+  --helper-url "$HELPER_URL" --cancel-servers --submit
 ```
 
-The eval job runs the models side by side: against each, up to `--parallel` lm-eval and Inspect rows at once (default: the setups' `launch.parallel`), then BFCL, tau2 and Harbor rows one at a time. `--framework` and `--task` select rows, e.g. to rerun the ones that failed or did not fit into the job's time limit (`--time`, default 12 h); `--limit` and `--no-wandb` make a smoke run. A failed row does not stop the others. Each server gets the load one job would give it, but what the models share gets it once per model: the helper and judge models, and for suites with Harbor rows the sandboxes. The eval job takes its node only once **every** server job has started, so servers that start early wait for the last one. `--cancel-servers` cancels a model's server once all its rows have succeeded. The tau2 rows need the gpt-oss-120b helper server, one more `--serve-only` job ([how](docs/custom-tau2.md#the-user-and-judge-model-of-apertus2chonkposttrainsft)). How long the whole suite takes, and how many models one eval node can drive, has not been measured.
+The eval job runs the models side by side: against each, up to `--parallel` lm-eval and Inspect rows at once (default: the setups' `launch.parallel`), then BFCL, tau2 and Harbor rows one at a time. `--framework` and `--task` select rows, e.g. to rerun the ones that failed or did not fit into the job's time limit (`--time`, default 12 h); `--limit` and `--no-wandb` make a smoke run. A failed row does not stop the others. Each server gets the load one job would give it, but what the models share gets it once per model: the helper and judge models, and for suites with Harbor rows the sandboxes. The eval job takes its node only once **every** server job has started, so servers that start early wait for the last one. `--cancel-servers` cancels a model's server once all its rows have exited successfully. That is no check of the scores (Inspect exits successfully when a task errors, BFCL when requests failed), so without the flag the server stays for a rerun. In a suite with Harbor rows, `--one-harbor-model-at-a-time` runs them for one model at a time, so that the sandboxes see one model's concurrency, not the sum; those rows then take as many times longer. The tau2 rows need the gpt-oss-120b helper server, one more `--serve-only` job ([how](docs/custom-tau2.md#the-user-and-judge-model-of-apertus2chonkposttrainsft)). How long the whole suite takes, and how many models one eval node can drive, has not been measured.
 
 An eval job still queued or running when the server ends fails, so give the server enough time for the queue too. The server has no authentication: anyone who reaches its node on the cluster network can use it.
 
