@@ -22,7 +22,7 @@
 #   sbatch scripts/custom/run_tau2_bench.sbatch --domain retail --model chonk \
 #     --api-base-url https://<server>/v1 --limit 2
 # All arguments are forwarded verbatim; `bash scripts/custom/run_tau2_bench.sh --help` lists them.
-# Without --out-dir the results go to $LOGS_ROOT/tau2/<job id>/ (<repo>/logs by default): <workdir>/tau2-data/simulations/<run>/results.json.
+# Without --out-dir the results go to <run folder>/results/tau2/<job id>/ (scripts/common/artifacts.py): <workdir>/tau2-data/simulations/<run>/results.json.
 #
 # Keys come from the environment, else scripts/secrets.env (scripts/common/secrets.sh):
 # TARGET_API_KEY (default: the CSCS key for the endpoint's URL) for the endpoint, OPENAI_API_KEY for
@@ -55,7 +55,7 @@ srun -n 1 --mpi=pmix -ul --environment="$environment" \
         set -euo pipefail
         cd "$SLURM_SUBMIT_DIR"
         unset SSL_CERT_FILE
-        exec bash scripts/custom/run_tau2_bench.sh --out-dir "${LOGS_ROOT:-logs}/tau2/$SLURM_JOB_ID" "$@"
+        exec bash scripts/custom/run_tau2_bench.sh "$@"
     ' -- "$@"
 
 echo "END TIME: $(date)"

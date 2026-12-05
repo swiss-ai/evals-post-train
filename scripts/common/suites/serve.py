@@ -3,6 +3,7 @@
 import shlex
 import sys
 
+from scripts.common import artifacts
 from scripts.common.suites.runners import RUNNERS, commands
 from scripts.common.suites.schema import FRAMEWORKS
 
@@ -12,7 +13,7 @@ API_PLACEHOLDER = "__EVAL_API_BASE_URL__"
 
 
 def eval_commands(suite, setup_name, served, frameworks=(), tasks=(), limit=None, no_wandb=False, helper_url=None, fetch=False,
-                  exclusive=()):
+                  exclusive=(), artifacts_dir=None):
     """The shell commands of the suite's benchmarks (those of `frameworks` and `tasks` if given), each running its runner
     against $EVAL_API_BASE_URL, in table order: (those that may run beside others, those that run one at a time, those of
     the `exclusive` frameworks, which an eval job runs for one server at a time).
@@ -22,7 +23,7 @@ def eval_commands(suite, setup_name, served, frameworks=(), tasks=(), limit=None
     if not keep:
         raise ValueError("no benchmark of the suite matches --framework/--task")
     rows = commands({**suite, "benchmarks": keep}, {setup_name: served}, API_PLACEHOLDER, None, limit, no_wandb,
-                    fetch=fetch, helper_url=helper_url)
+                    fetch=fetch, helper_url=helper_url, artifacts_dir=artifacts_dir)
     parallel, serial, apart = [], [], []
     for row in rows:
         command = shlex.join(row["argv"]).replace(API_PLACEHOLDER, '"$EVAL_API_BASE_URL"')
@@ -32,11 +33,13 @@ def eval_commands(suite, setup_name, served, frameworks=(), tasks=(), limit=None
 
 
 def job_argv(suite_ref, setup_name, served, evals, parallel=1, partition=None, qos=None, time=None, job_name=None,
-             submit=False, serial_evals=(), serve_only=False):
+             submit=False, serial_evals=(), serve_only=False, artifacts_dir=None):
     """The `job.sh` command line of the serving job: the setup's launch block says how the model is served."""
     argv = ["scripts/direct_serving/job.sh", "--suite", suite_ref, "--setup", setup_name, "--served-model-name", served,
+            "--model-serve-id", artifacts.model_serve_id(served, served),  # the folder its rows write to
             *(["--serve-only"] if serve_only else ["--parallel", str(parallel)])]
-    for flag, value in (("--partition", partition), ("--qos", qos), ("--time", time), ("--job-name", job_name)):
+    for flag, value in (("--partition", partition), ("--qos", qos), ("--time", time), ("--job-name", job_name),
+                        ("--artifacts-dir", artifacts_dir)):
         if value:
             argv += [flag, value]
     for command in evals:
@@ -47,11 +50,12 @@ def job_argv(suite_ref, setup_name, served, evals, parallel=1, partition=None, q
 
 
 def evaluate_argv(servers, parallel, mounts=(), partition=None, qos=None, time=None, job_name=None,
-                  cancel_servers=False, submit=False):
+                  cancel_servers=False, submit=False, artifacts_dir=None):
     """The command line of the eval job (scripts/direct_serving/eval_job.py): `servers` are
     (server job id, evals, serial evals, exclusive evals)."""
     argv = [sys.executable, "-m", "scripts.direct_serving.eval_job", "--parallel", str(parallel)]
-    for flag, value in (("--partition", partition), ("--qos", qos), ("--time", time), ("--job-name", job_name)):
+    for flag, value in (("--partition", partition), ("--qos", qos), ("--time", time), ("--job-name", job_name),
+                        ("--artifacts-dir", artifacts_dir)):
         if value:
             argv += [flag, value]
     for path in dict.fromkeys(mounts):

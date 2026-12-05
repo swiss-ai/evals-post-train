@@ -77,8 +77,9 @@
 #   --save-to <name>           tau2's run name, the results subdirectory (default: <domain>-<date and time>, a new
 #                               run each time). Giving the name of an earlier run resumes it (--auto-resume):
 #                               only with the same domain, model and options, else tau2 refuses.
+#   --artifacts-dir <path>, --model-serve-id <id>  The run folder is <path>/<id> (scripts/common/artifacts.py).
 #   --out-dir <path>           Where the run's data view and results go (default:
-#                               $LOGS_ROOT/tau2/<job id, or the date and time>).
+#                               <run folder>/results/tau2/<job id, or the date and time>).
 #   --cache-dir <path>         Outside the image: where checkouts live (default:
 #                               ${EVAL_ENV_CACHE_ROOT:-$SCRATCH/eval-envs}/tau2-upstream,
 #                               ~/.cache/evals-post-train/eval-envs/tau2-upstream without $SCRATCH).
@@ -163,6 +164,8 @@ while (( $# > 0 )); do
         --save-to) SAVE_TO=$2; shift 2 ;;
         --cache-dir) CACHE_DIR=$2; shift 2 ;;
         --out-dir) WORKDIR=$2; shift 2 ;;
+        --artifacts-dir) export ARTIFACTS_DIR=$2; shift 2 ;;
+        --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         --) shift; EXTRA_ARGS+=("$@"); break ;;
         *) die "Unknown argument: $1 (see --help)" ;;
@@ -322,9 +325,9 @@ fi
 
 # tau2 reads its data from TAU2_DATA_DIR and writes its results next to it: a writable view of the checkout's
 # data in the workdir (the image is read-only), the same way for both sources.
-# shellcheck source=scripts/common/log_dirs.sh
-source scripts/common/log_dirs.sh
-WORKDIR=${WORKDIR:-"$LOGS_ROOT/tau2/${SLURM_JOB_ID:-$(date +%Y%m%d-%H%M%S)}"}
+ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "$MODEL") || exit 1
+eval "$ARTIFACTS_OUT"
+WORKDIR=${WORKDIR:-"$RUN_DIR/results/tau2/${SLURM_JOB_ID:-$(date +%Y%m%d-%H%M%S)}"}
 VIEW="$WORKDIR/tau2-data"
 mkdir -p "$VIEW"
 VIEW=$(cd "$VIEW" && pwd)  # absolute: tau2 runs from the checkout, so a relative --out-dir would point elsewhere

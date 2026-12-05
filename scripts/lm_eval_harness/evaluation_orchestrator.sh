@@ -36,6 +36,18 @@ _eval_prepend_modern_python_path() {
 }
 _eval_prepend_modern_python_path
 
+# The run folder of the model (launch_evaluations.sh exports both).
+_eval_run_dir() {
+    printf '%s/%s' "${ARTIFACTS_DIR:?ARTIFACTS_DIR is required}" "${MODEL_SERVE_ID:?MODEL_SERVE_ID is required}"
+}
+
+# EVAL_SLURM_LOGS: the sbatch flags that put a job's Slurm output in the run folder's logs/<job id>/.
+_eval_set_slurm_logs() {
+    local logs
+    logs="$(_eval_run_dir)/logs/%j"
+    EVAL_SLURM_LOGS=(--output="$logs/%x.out" --error="$logs/%x.err")
+}
+
 _eval_prestart_dependency() {
     # Jobs the first eval wave must wait on: the environment-preparation job. It is
     # one-time setup, so only the attempt==0 / fail-fast submissions need this.
@@ -48,7 +60,7 @@ _eval_prestart_dependency() {
 
 _eval_submit_aggregator() {
     local model="$1" name="$2" eval_dirs_file="$3" incomplete_file="${4:-}"
-    local -a command=(sbatch --parsable --export="ALL,EVAL_DIRS_FILE=$eval_dirs_file")
+    local -a command=(sbatch "${EVAL_SLURM_LOGS[@]}" --parsable --export="ALL,EVAL_DIRS_FILE=$eval_dirs_file")
     if [[ -n "$incomplete_file" ]]; then
         command[2]="--export=ALL,EVAL_DIRS_FILE=$eval_dirs_file,EVAL_INCOMPLETE_TASKS_FILE=$incomplete_file"
     fi
@@ -215,7 +227,7 @@ _eval_schedule_judge_cleanup() {
 
     local dependency=""
     [[ -n "$dependency_job" ]] && dependency="--dependency=afterany:$dependency_job"
-    local -a command=(sbatch --parsable --account="${SBATCH_ACCOUNT:-infra01}" --partition="${SBATCH_PARTITION:-normal}"
+    local -a command=(sbatch "${EVAL_SLURM_LOGS[@]}" --parsable --account="${SBATCH_ACCOUNT:-infra01}" --partition="${SBATCH_PARTITION:-normal}"
         --job-name judge-cleanup --time=00:05:00)
     [[ -n "$dependency" ]] && command+=("$dependency")
     command+=(--wrap="scancel $JUDGE_JOB_IDS")
@@ -233,9 +245,6 @@ _eval_scan() {
     local -a harness_args=(--harness-dir "$EVAL_HARNESS_DIR")
     local pattern
     shift 2
-    if [[ -n "${EVAL_LEGACY_HARNESS_DIR:-}" && "$EVAL_LEGACY_HARNESS_DIR" != "$EVAL_HARNESS_DIR" ]]; then
-        harness_args+=(--harness-dir "$EVAL_LEGACY_HARNESS_DIR")
-    fi
     if [[ -s "$state_dir/force_patterns.txt" ]]; then
         while IFS= read -r pattern; do
             [[ -n "$pattern" ]] && harness_args+=(--force-pattern "$pattern")
@@ -271,14 +280,14 @@ _eval_submit_wave() {
     # evaluation run. The attempt suffix distinguishes retry-wave controllers.
     controller_name="eval-ctrl-${safe_name:0:80}-a${attempt}"
 
-    local -a eval_command=(sbatch --parsable --array="$array_spec"
+    local -a eval_command=(sbatch "${EVAL_SLURM_LOGS[@]}" --parsable --array="$array_spec"
         --job-name="eval-${safe_name}"
         --export="ALL,EVAL_CHUNKS_FILE=$chunks_file,EVAL_ENV_MANIFEST=$EVAL_ENV_MANIFEST,EVAL_CHUNKED=true,WANDB_MODE=disabled"
         "$SBATCH_SCRIPT" "$model" "$name")
     local dependency
     dependency=$(_eval_prestart_dependency)
     if (( attempt == 0 )) && [[ -n "$dependency" ]]; then
-        eval_command=(sbatch --parsable --array="$array_spec"
+        eval_command=(sbatch "${EVAL_SLURM_LOGS[@]}" --parsable --array="$array_spec"
             --job-name="eval-${safe_name}"
             --dependency="$dependency"
             --export="ALL,EVAL_CHUNKS_FILE=$chunks_file,EVAL_ENV_MANIFEST=$EVAL_ENV_MANIFEST,EVAL_CHUNKED=true,WANDB_MODE=disabled"
@@ -292,7 +301,7 @@ _eval_submit_wave() {
         echo "[DRY RUN] sbatch --parsable --job-name=$controller_name --dependency=afterany:$array_job scripts/lm_eval_harness/evaluation_controller.sbatch" >&2
     else
         array_job=$("${eval_command[@]}")
-        controller_job=$(sbatch --parsable --job-name="$controller_name" \
+        controller_job=$(sbatch "${EVAL_SLURM_LOGS[@]}" --parsable --job-name="$controller_name" \
             --dependency="afterany:$array_job" \
             --export=ALL scripts/lm_eval_harness/evaluation_controller.sbatch \
             "$model" "$name" "$state_dir" "$attempt" "$chunk_size")
@@ -422,7 +431,7 @@ _eval_prepare_environment() {
     else
         # The caller runs this under `|| return 1`, which turns set -e off in here: check
         # by hand. An empty ID would drop the eval array's dependency on this job.
-        if ! EVAL_PREP_JOB_ID=$(sbatch --parsable --export=ALL scripts/lm_eval_harness/prepare_eval_env.sbatch) \
+        if ! EVAL_PREP_JOB_ID=$(sbatch "${EVAL_SLURM_LOGS[@]}" --parsable --export=ALL scripts/lm_eval_harness/prepare_eval_env.sbatch) \
             || [[ -z "$EVAL_PREP_JOB_ID" ]]; then
             echo "Error: could not submit the environment preparation job (scripts/lm_eval_harness/prepare_eval_env.sbatch); see the sbatch error above" >&2
             return 1
@@ -434,18 +443,14 @@ _eval_prepare_environment() {
 
 submit_evaluation() {
     local model="$1" name="$2"
-    local repo_root logs_root run_root state_dir missing_count repo legacy_project
+    local repo_root run_root state_dir missing_count repo
     local -a force_patterns=()
     repo_root=$(_eval_repo_root)
     cd "$repo_root"
 
-    logs_root=${LOGS_ROOT:-$PWD/logs}/lm_eval
-    run_root="$logs_root/${WANDB_ENTITY:-apertus}/${WANDB_PROJECT:-swissai-evals-test}/$name"
-    EVAL_HARNESS_DIR="$run_root/harness"
-    legacy_project="${WANDB_PROJECT:-swissai-evals-test}"
-    [[ "$legacy_project" == *-single ]] || legacy_project="${legacy_project}-single"
-    EVAL_LEGACY_HARNESS_DIR="$logs_root/${WANDB_ENTITY:-apertus}/$legacy_project/$name/harness"
-    export EVAL_HARNESS_DIR EVAL_LEGACY_HARNESS_DIR
+    _eval_set_slurm_logs
+    run_root="$(_eval_run_dir)/results/lm_eval/${WANDB_ENTITY:-apertus}/${WANDB_PROJECT:-swissai-evals-test}/$name"
+    export EVAL_HARNESS_DIR="$run_root/harness"
     state_dir="$EVAL_HARNESS_DIR/controller/run_$(date +%Y%m%d_%H%M%S)_$$"
     mkdir -p "$state_dir"
     # All array elements in this launch coordinate request slots through this
@@ -503,7 +508,7 @@ submit_evaluation() {
             echo "[DRY RUN] sbatch evaluate (fail-fast)" >&2
             job_id="dry-evaluation"
         else
-            job_id=$(sbatch --parsable --job-name="eval-${safe_name}" \
+            job_id=$(sbatch "${EVAL_SLURM_LOGS[@]}" --parsable --job-name="eval-${safe_name}" \
                 "${dependency_args[@]}" \
                 --export="ALL,EVAL_ENV_MANIFEST=$EVAL_ENV_MANIFEST,EVAL_CHUNKED=false" \
                 "$SBATCH_SCRIPT" "$model" "$name")
@@ -519,13 +524,11 @@ submit_evaluation() {
 
 evaluation_controller() {
     local model="$1" name="$2" state_dir="$3" attempt="$4" chunk_size="$5"
-    local missing_count completed_count next_attempt next_chunk aggregate_job legacy_project
+    local missing_count completed_count next_attempt next_chunk aggregate_job
     cd "$(_eval_repo_root)"
-    EVAL_HARNESS_DIR="${LOGS_ROOT:-$PWD/logs}/lm_eval/${WANDB_ENTITY:-apertus}/${WANDB_PROJECT:-swissai-evals-test}/$name/harness"
-    legacy_project="${WANDB_PROJECT:-swissai-evals-test}"
-    [[ "$legacy_project" == *-single ]] || legacy_project="${legacy_project}-single"
-    EVAL_LEGACY_HARNESS_DIR="${LOGS_ROOT:-$PWD/logs}/lm_eval/${WANDB_ENTITY:-apertus}/$legacy_project/$name/harness"
-    export EVAL_HARNESS_DIR EVAL_LEGACY_HARNESS_DIR EVAL_ENV_MANIFEST="$state_dir/environment.sh"
+    _eval_set_slurm_logs
+    EVAL_HARNESS_DIR="$(_eval_run_dir)/results/lm_eval/${WANDB_ENTITY:-apertus}/${WANDB_PROJECT:-swissai-evals-test}/$name/harness"
+    export EVAL_HARNESS_DIR EVAL_ENV_MANIFEST="$state_dir/environment.sh"
     export EVAL_RUN_CONFIG="$state_dir/run_config.json"
 
     _eval_scan "$state_dir" "$((attempt + 1))"
