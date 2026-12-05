@@ -523,7 +523,7 @@ class EvalOnlyJobTests(unittest.TestCase):
 
     def _run(self, servers: list, **kwargs) -> subprocess.CompletedProcess:
         script = eval_job.render(
-            servers=servers, server_logs=str(self.tmp / "server-logs"), image_commit="abc", mounts=["/repo"],
+            servers=servers, server_logs={s.job: str(self.tmp / "server-logs" / s.job) for s in servers}, image_commit="abc", mounts=["/repo"],
             account="a", partition="normal", time="01:00:00", job_name="j", **kwargs,
         )  # fmt: skip
         return subprocess.run(
@@ -606,22 +606,34 @@ class EvalOnlyJobTests(unittest.TestCase):
         with (
             contextlib.redirect_stdout(io.StringIO()) as stdout,
             patch.object(eval_steps, "image_published", return_value=True),
+            patch.object(eval_job, "server_logs_of", side_effect=lambda job: f"/runs/s{job}/logs/{job}"),
         ):
             self.assertEqual(eval_job.main(["--account", "a", "--eval-image-commit", "abc", "--eval", "11", "echo x",
-                                            "--serial-eval", "22", "echo y", "--mount", "/store/m"]), 0)
+                                            "--serial-eval", "22", "echo y", "--mount", "/store/m", "--artifacts-dir", "/store/art"]), 0)
         script = stdout.getvalue()
+        self.assertIn('    "/store/art"', script)  # the artifacts dir, mounted in the eval image
+        self.assertIn("export ARTIFACTS_DIR=/store/art\n", script)
+        self.assertIn("attach 11 /runs/s11/logs/11 ||", script)
 
         self.assertIn("#SBATCH --nodes=1\n", script)
         self.assertIn("#SBATCH --dependency=after:11:22\n", script)
         self.assertIn("#SBATCH --time=12:00:00\n", script)
         self.assertIn('    "/store/m"', script)
-        first, second = script.index("attach 11 ||"), script.index("attach 22 ||")
+        first, second = script.index("attach 11 "), script.index("attach 22 ")
         self.assertIn("echo x", script[first:second])
         self.assertIn("echo y", script[second:])
         for argv in (["--eval", "x", "e"], ["--eval", "1"], [], ["--eval", "1", "e", "--parallel", "0"]):
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit):
                     eval_job.main(["--account", "a", "--eval-image-commit", "abc", *argv])
+
+    def test_a_servers_logs_are_in_the_folder_slurm_started_it_in(self) -> None:
+        shown = subprocess.CompletedProcess([], 0, "JobId=11 JobName=s WorkDir=/art/m Command=/art/m/job.sh", "")
+        with patch.object(eval_job.subprocess, "run", return_value=shown):
+            self.assertEqual(eval_job.server_logs_of("11"), "/art/m/logs/11")
+        gone = subprocess.CompletedProcess([], 1, "", "slurm_load_jobs error: Invalid job id specified")
+        with patch.object(eval_job.subprocess, "run", return_value=gone), self.assertRaisesRegex(RuntimeError, "Invalid job id"):
+            eval_job.server_logs_of("11")
 
 
 class MainTests(unittest.TestCase):
@@ -663,23 +675,28 @@ class MainTests(unittest.TestCase):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             job.main(self._suite_argv("--serve-only"))
 
-    def test_the_suites_results_dir_is_mounted_in_the_eval_image(self) -> None:
+    def test_the_suites_artifacts_dir_is_mounted_in_the_eval_image(self) -> None:
         # Outside a mount the container writes to its own disk, and the results are gone when the job ends.
-        results_dir = job.suites.load("apertus2/chonk/posttrain/sft")["results_dir"]
-        self.assertIn(f'"{results_dir}"', self._render_main(self._suite_argv()))
+        root = job.suites.load("apertus2/chonk/posttrain/sft")["artifacts_dir"]
+        script = self._render_main(self._suite_argv())
+        self.assertIn(f'"{root}"', script)
+        # An eval command that names no folder writes into the serving job's.
+        self.assertIn(f"export ARTIFACTS_DIR={root}\nexport MODEL_SERVE_ID=chonk-lc-16k-v0.2-sft\n", script)
 
-    def test_submitting_creates_the_results_dir_the_eval_image_mounts(self) -> None:
+    def test_submitting_runs_the_job_from_the_run_folder_and_keeps_its_script_with_its_logs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            suite = {**job.suites.load("apertus2/chonk/posttrain/sft"), "results_dir": f"{tmp}/results/chonk"}
+            run_dir = Path(tmp, "art", "swiss-ai-m")
             with (
-                contextlib.redirect_stdout(io.StringIO()),
-                patch.object(job.suites, "load", return_value=suite),
+                contextlib.redirect_stdout(io.StringIO()) as stdout,
+                contextlib.redirect_stderr(io.StringIO()),
                 patch.object(eval_steps, "image_published", return_value=True),
-                patch.object(eval_steps.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run,
+                patch.object(eval_steps.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "42\n")) as run,
             ):
-                self.assertEqual(job.main([*self._suite_argv("--workdir", f"{tmp}/work"), "--submit"]), 0)
-                self.assertTrue(Path(tmp, "results", "chonk").is_dir())
-                run.assert_called_once()
+                argv = self._suite_argv("--artifacts-dir", f"{tmp}/art", "--served-model-name", "swiss-ai/m", "--submit")
+                self.assertEqual(job.main(argv), 0)
+            self.assertEqual(stdout.getvalue(), "42\n")  # a caller reads the job id
+            self.assertEqual(run.call_args.args[0][:4], ["sbatch", "--parsable", "--chdir", str(run_dir)])
+            self.assertIn("#SBATCH --output=logs/%j/log.out", (run_dir / "logs" / "42" / "job.sh").read_text())
 
     def test_the_command_line_wins_over_the_suite(self) -> None:
         script = self._render_main(self._suite_argv("--nodes", "3", "--replicas", "1", "--time", "01:00:00", "--served-model-name", "m"))

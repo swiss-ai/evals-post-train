@@ -6,6 +6,7 @@ import shlex
 import subprocess
 import sys
 
+from scripts.common import artifacts
 from scripts.common.suites.flags import flags_for, sampling_for
 from scripts.common.suites.runners import HELPER_URL, commands
 from scripts.common.suites.serve import check_frameworks, eval_commands, evaluate_argv, job_argv
@@ -37,6 +38,7 @@ def _job_options(parser, time):
     parser.add_argument("--qos")
     parser.add_argument("--time", help=time)
     parser.add_argument("--job-name")
+    parser.add_argument("--artifacts-dir", help="where the run folders go (default: the suite's artifacts_dir, else a folder named after the suite under ARTIFACTS_DIR or the default one)")
     parser.add_argument("--submit", action="store_true", help="submit (default: print the command)")
 
 
@@ -49,7 +51,7 @@ def _check_rows(args):
 def _rows(suite, args, setup_name, served, exclusive=()):
     """The setup's eval commands that `args` select: (parallel-safe, one at a time, of the `exclusive` frameworks)."""
     return eval_commands(suite, setup_name, served, args.framework, args.task, args.limit, args.no_wandb,
-                         args.helper_url, fetch=args.submit, exclusive=exclusive)
+                         args.helper_url, fetch=args.submit, exclusive=exclusive, artifacts_dir=args.artifacts_dir)
 
 
 def _run(what, argv, **kwargs):
@@ -67,7 +69,7 @@ def _serving_job(suite, args, name):
     evals, serial, _ = ([], [], []) if args.serve_only else _rows(suite, args, name, served)
     what = "only serving" if args.serve_only else f"{len(evals)} evals up to {parallel} at a time, then {len(serial)} one at a time"
     return what, job_argv(args.suite, name, served, evals, parallel, args.partition, args.qos, args.time,
-                          args.job_name, args.submit, serial, args.serve_only)
+                          args.job_name, args.submit, serial, args.serve_only, args.artifacts_dir)
 
 
 def _serve(args):
@@ -102,7 +104,7 @@ def _serve(args):
 def _evaluate_line(suite, args, servers):
     """The `evaluate` command for the servers just submitted, with this Python and the same partition and QOS."""
     words = [sys.executable, "-m", "scripts.common.suites", "evaluate", args.suite, *shlex.split(" ".join(servers))]
-    for flag, value in (("--partition", args.partition), ("--qos", args.qos)):
+    for flag, value in (("--partition", args.partition), ("--qos", args.qos), ("--artifacts-dir", args.artifacts_dir)):
         if value:
             words += [flag, value]
     helper = any(HELPER_URL in flag for name in args.setup for bench in suite["benchmarks"]
@@ -124,17 +126,15 @@ def _evaluate(args):
     parallel = args.parallel or min(launch.get("parallel", 1) for launch in launches.values())
     exclusive = ("harbor",) if args.one_harbor_model_at_a_time else ()
     servers = [(job_id, *_rows(suite, args, name, name, exclusive)) for name, job_id in attached.items()]
-    results_dir = suite.get("results_dir")
-    mounts = [launch["model_path"] for launch in launches.values()] + ([results_dir] if results_dir else [])
+    root = artifacts.artifacts_dir(args.artifacts_dir or suite.get("artifacts_dir"), below=suite["name"])
+    mounts = [launch["model_path"] for launch in launches.values()]
     argv = evaluate_argv(servers, parallel, mounts, args.partition, args.qos, args.time, args.job_name,
-                         args.cancel_servers, args.submit)
+                         args.cancel_servers, args.submit, root)
     count = sum(len(rows) for _, *kinds in servers for rows in kinds)
     print(f"1 eval job for {len(servers)} server{'s' * (len(servers) != 1)}: {count} evals, up to {parallel} "
           "at a time against each", file=sys.stderr)
     print(shlex.join(argv), flush=True)
     if args.submit:
-        if results_dir:
-            os.makedirs(results_dir, exist_ok=True)  # a mount whose source is missing fails the job at start
         _run("the eval job", argv)
 
 
@@ -163,6 +163,7 @@ def main(argv=None):
     run_p.add_argument("--no-wandb", action="store_true")
     run_p.add_argument("--qos")
     run_p.add_argument("--partition")
+    run_p.add_argument("--artifacts-dir", help="where the run folders go (default: the suite's artifacts_dir, else a folder named after the suite under ARTIFACTS_DIR or the default one)")
     run_p.add_argument("--submit", action="store_true", help="run the commands (default: print them)")
     serve_p = sub.add_parser("serve", help="one direct-serving job per setup: serve its model and run its rows against it, or only serve it")
     serve_p.add_argument("suite")
@@ -211,14 +212,14 @@ def main(argv=None):
                 setup(suite, setup_name)
                 models[setup_name] = served
             rows = commands(suite, models, args.api_base_url, args.api_model_name, args.limit, args.no_wandb,
-                            args.qos, args.partition, fetch=args.submit, helper_url=args.helper_url)
+                            args.qos, args.partition, fetch=args.submit, helper_url=args.helper_url,
+                            artifacts_dir=args.artifacts_dir)
             print(f"{len(rows)} launches: {len(models)} model{'s' * (len(models) != 1)} x "
                   f"{len(suite['benchmarks'])} benchmarks", file=sys.stderr)
-            if args.submit and suite.get("results_dir"):
-                os.makedirs(os.path.join(suite["results_dir"], "slurm"), exist_ok=True)
             for row in rows:
                 print(shlex.join(row["argv"]))
                 if args.submit:
+                    os.makedirs(os.path.join(row["run_dir"], "logs"), exist_ok=True)
                     done = subprocess.run(row["argv"], cwd=REPO_ROOT)
                     if done.returncode:
                         raise ValueError(f"{row['setup']} / {row['label']} failed ({done.returncode}); the later launches were not started")

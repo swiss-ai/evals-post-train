@@ -62,7 +62,8 @@
 #                               its reasoning_effort kwarg; they win over your own --agent-kwarg of the same name.
 #                               so terminus-2 knows a served model's context window.
 #   --name <name>              Run name (default: derived from --model).
-#   --out-dir <path>          Output dir (default: $LOGS_ROOT/harbor/<name>): jobs/<benchmark>/ (Harbor's
+#   --artifacts-dir <path>, --model-serve-id <id>  The run folder is <path>/<id> (scripts/common/artifacts.py).
+#   --out-dir <path>          Output dir (default: <run folder>/results/harbor/<name>): jobs/<benchmark>/ (Harbor's
 #                               trials) and summary.json.
 #   --sandbox docker|k8s|opensandbox  See above.
 #   --limit <n>                 A random subset of n tasks per benchmark (seeded, 42); a fraction < 1 is a
@@ -142,6 +143,8 @@ while (( $# > 0 )); do
         --model) MODEL=$2; shift 2 ;;
         --name) NAME=$2; shift 2 ;;
         --out-dir) WORK_DIR=$2; shift 2 ;;
+        --artifacts-dir) export ARTIFACTS_DIR=$2; shift 2 ;;
+        --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
         --sandbox) SANDBOX=$2; shift 2 ;;
         --api-base-url) API_BASE_URL=$2; shift 2 ;;
         --gold) GOLD=1; shift ;;
@@ -190,9 +193,9 @@ fi
     die "--sandbox must be docker, k8s or opensandbox, got: $SANDBOX"
 
 NAME=${NAME:-$(echo "${MODEL:-gold}" | tr '/: ' '---')}
-# shellcheck source=scripts/common/log_dirs.sh
-source scripts/common/log_dirs.sh
-WORK_DIR=${WORK_DIR:-"$LOGS_ROOT/harbor/$NAME"}
+ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "${MODEL:-gold}") || exit 1
+eval "$ARTIFACTS_OUT"
+WORK_DIR=${WORK_DIR:-"$RUN_DIR/results/harbor/$NAME"}
 
 if [[ "$SANDBOX" == opensandbox && -n "${OPENSANDBOX_API_KEY:-}" ]]; then
     export OPENSANDBOX_API_KEY
