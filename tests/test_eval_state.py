@@ -223,6 +223,27 @@ class EvalStateTests(unittest.TestCase):
         self.assertEqual(len(submitted), 1, submitted)
         self.assertIn("prepare_eval_env.sbatch", submitted[0])
 
+    def test_aggregator_gets_the_incomplete_tasks_and_both_slurm_logs(self) -> None:
+        completed = subprocess.run(
+            [
+                "bash",
+                "-c",
+                "set -euo pipefail; source scripts/lm_eval_harness/evaluation_orchestrator.sh; "
+                "_eval_set_slurm_logs; _eval_submit_aggregator model name dirs.txt incomplete.txt",
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+            env=os.environ | {"ARTIFACTS_DIR": "/a", "MODEL_SERVE_ID": "m", "EVAL_DRY_RUN": "true"},
+            check=True,
+            text=True,
+            capture_output=True,
+        )
+        self.assertIn(
+            "sbatch --output=/a/m/logs/%j/%x.out --error=/a/m/logs/%j/%x.err --parsable "
+            "--export=ALL,EVAL_DIRS_FILE=dirs.txt,EVAL_INCOMPLETE_TASKS_FILE=incomplete.txt "
+            "scripts/lm_eval_harness/aggregate_chunks.sbatch model name\n",
+            completed.stderr,
+        )
+
     def test_merge_prefers_newer_metrics_and_samples(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

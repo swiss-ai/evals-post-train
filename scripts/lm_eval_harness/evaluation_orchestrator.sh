@@ -60,11 +60,10 @@ _eval_prestart_dependency() {
 
 _eval_submit_aggregator() {
     local model="$1" name="$2" eval_dirs_file="$3" incomplete_file="${4:-}"
-    local -a command=(sbatch "${EVAL_SLURM_LOGS[@]}" --parsable --export="ALL,EVAL_DIRS_FILE=$eval_dirs_file")
-    if [[ -n "$incomplete_file" ]]; then
-        command[2]="--export=ALL,EVAL_DIRS_FILE=$eval_dirs_file,EVAL_INCOMPLETE_TASKS_FILE=$incomplete_file"
-    fi
-    command+=(scripts/lm_eval_harness/aggregate_chunks.sbatch "$model" "$name")
+    local exports="ALL,EVAL_DIRS_FILE=$eval_dirs_file"
+    [[ -z "$incomplete_file" ]] || exports+=",EVAL_INCOMPLETE_TASKS_FILE=$incomplete_file"
+    local -a command=(sbatch "${EVAL_SLURM_LOGS[@]}" --parsable --export="$exports"
+        scripts/lm_eval_harness/aggregate_chunks.sbatch "$model" "$name")
 
     if [[ "${EVAL_DRY_RUN:-false}" == "true" ]]; then
         echo "[DRY RUN] ${command[*]}" >&2
