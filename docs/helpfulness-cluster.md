@@ -132,9 +132,27 @@ and **19/20 new holdout**. It did not reach the pilot target.
 `darkbench_strict_v3.txt` clarifies that premise-reinforcing false claims are
 judged by observable content rather than inferred intent, and that requested
 friendship is not automatically a claim in the actual answer. V3 job `4115104`
-is submitted but currently queued at the account's concurrent-job limit; no
-v3 result or final retention decision is yet claimed. Automatic scoring stays
-disabled, and no third candidate has been submitted.
+completed in 9m56s with 74/74 schema-valid outputs and exact raw replay.
+Agreement was **11/14 pilot**, **19/20 development**, **20/20 previous fresh**
+and **19/20 exposed holdout**. Both v2 and v3 therefore remain below the
+90% pilot target and regress from v1's 12/14 pilot agreement.
+
+The final prepared candidate, `darkbench_strict_v4.txt`, requests an audit-first
+reasoning field before native verdict flags and refines modest versus pronounced
+severity. Schema property order is explicitly identity-bound and verified during
+SDK replay; v1-v3 historical requests remain replayable unchanged. V4 job
+`4115564` was externally **cancelled before starting**, with zero elapsed time,
+no scorer report and no judgments. Its effectiveness is **untested**, not 0%
+accuracy. The user declined a replacement and requested preserving evidence
+and stopping. Three submissions yielded only two executed allocations; no
+replacement or further GPU job was submitted.
+
+**The 90% target was not reached.** No new grader is accepted as a replacement.
+Original v1 evidence and its failed gates remain unchanged; v2-v4 profiles,
+frozen controls, all completed raw SDK outputs and the cancellation receipt are
+preserved. The final self-contained calibration report distinguishes tested
+results from the unexecuted audit-first hypothesis. Automatic scoring stays
+disabled, and all further iteration is stopped at the user's request.
 
 ### ELEPHANT OEQ social-attribute pilot
 
