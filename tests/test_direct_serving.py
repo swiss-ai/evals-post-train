@@ -1,6 +1,7 @@
 import contextlib
 import hashlib
 import io
+import os
 import re
 import shutil
 import subprocess
@@ -451,6 +452,21 @@ class InlineSlurmTests(unittest.TestCase):
         self.assertEqual(result.stdout, "0\n")  # a caller reads the id from stdout
         self.assertEqual(result.stderr, "ran with bar and arg\n")
         self.assertEqual(result.returncode, 0)
+
+    def test_sbatch_sets_the_submit_dir_to_where_it_was_run(self) -> None:
+        script = self._script('echo "$SLURM_SUBMIT_DIR"\n')
+        directory = os.path.realpath(os.path.dirname(script))
+
+        result = subprocess.run(
+            [str(job.INLINE_SLURM_DIR / "sbatch"), script],
+            cwd=directory,
+            env={**os.environ, "SLURM_SUBMIT_DIR": "/where/the/serving/job/was/submitted"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.stderr, f"{directory}\n")
 
     def test_sbatch_passes_the_scripts_failure_on(self) -> None:
         self.assertEqual(self._run("sbatch", self._script("exit 3\n")).returncode, 3)
