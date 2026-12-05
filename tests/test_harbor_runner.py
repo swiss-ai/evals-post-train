@@ -290,6 +290,25 @@ class HarborCommandTest(unittest.TestCase):
                 self.assertEqual(command[command.index("-m") + 1], "openai/m")
 
     @unittest.skipUnless(HAS_HARBOR, "needs harbor")
+    def test_openhands_never_imports_the_tasks_own_modules(self):
+        from scripts.harbor import openhands_agent as oh
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"LLM_API_KEY": "k"}):
+            agent = oh.IsolatedOpenHands(logs_dir=Path(tmp), model_name="openai/m", version="1.2.0")
+            # What reaches the sandbox from Harbor's own install and run.
+            with mock.patch.object(agent, "ensure_system_dependencies", new=mock.AsyncMock()), \
+                    mock.patch.object(agent, "exec_as_root", new=mock.AsyncMock()), \
+                    mock.patch.object(agent, "_exec", new=mock.AsyncMock()) as run_in_sandbox:
+                asyncio.run(agent.install(mock.Mock()))
+                asyncio.run(agent.run("fix it", mock.Mock(), mock.Mock()))
+            commands = [call.args[1] for call in run_in_sandbox.await_args_list]
+            started = [command for command in commands if "openhands.core.main" in command]
+            self.assertEqual(len(started), 2, commands)  # the install check and the run
+            for command in started:
+                self.assertIn(oh.SAFE_START, command)
+                self.assertNotIn(oh.START, command)
+
+    @unittest.skipUnless(HAS_HARBOR, "needs harbor")
     def test_openhands_keeps_its_own_python_out_of_the_tasks_shell(self):
         from scripts.harbor import openhands_agent as oh
 
