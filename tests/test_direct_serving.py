@@ -66,6 +66,21 @@ class LauncherEnvironmentTest(unittest.TestCase):
         self.assertEqual(self._pin("requirements/direct-serving.txt"), ci)
         self.assertEqual(self._pin("requirements/direct-serving.lock"), ci)
 
+    def test_installing_the_launcher_venv_leaves_stdout_to_the_job(self):
+        script = (Path(__file__).resolve().parent.parent / "scripts/direct_serving/job.sh").read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "locked_venv.sh").write_text(
+                'locked_venv() { echo "Installing $1"; mkdir -p "$ROOT/bin"; printf "#!/bin/sh\\necho 4107297\\n" > "$ROOT/bin/python"; '
+                'chmod +x "$ROOT/bin/python"; LOCKED_VENV=$ROOT; }\n')
+            wrapper = Path(tmp, "job.sh")
+            wrapper.write_text(script.replace("source scripts/common/locked_venv.sh", f"source {tmp}/locked_venv.sh")
+                               .replace('cd "$(dirname "${BASH_SOURCE[0]}")/../.."', ":"))
+            result = subprocess.run(["bash", str(wrapper)], env={"PATH": "/usr/bin:/bin", "ROOT": f"{tmp}/venv"},
+                                    capture_output=True, text=True, timeout=60)
+
+        self.assertEqual((result.stdout, result.returncode), ("4107297\n", 0), result.stderr)
+        self.assertIn("Installing requirements/direct-serving.lock", result.stderr)
+
     def test_the_wrapper_refuses_a_venv_without_python(self):
         with tempfile.TemporaryDirectory() as empty:
             result = subprocess.run(
