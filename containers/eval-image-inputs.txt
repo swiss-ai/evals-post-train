@@ -1,0 +1,21 @@
+# The files the evaluation image is built from, sorted: everything
+# containers/Dockerfile.eval copies from the repository, the Dockerfile, the
+# workflow that builds it and this list. CI also tags each image
+# inputs-<hash of these files> (scripts/common/eval_image_inputs_tag.sh).
+.github/workflows/eval-image.yml
+containers/Dockerfile.eval
+containers/eval-image-inputs.txt
+requirements/apertus2.txt
+requirements/bfcl-eval.txt
+requirements/bfcl-runtime.lock
+requirements/evalscope-runtime.lock
+requirements/gdpval-runtime.lock
+requirements/harbor-adapters.lock
+requirements/harbor-runtime.lock
+requirements/inspect-ifeval.txt
+requirements/inspect-runtime.lock
+requirements/lm-eval-harness.txt
+requirements/lm-eval-runtime.lock
+requirements/tau2-runtime.lock
+requirements/tau2-upstream.commit
+scripts/harbor/fetch_chisel.sh

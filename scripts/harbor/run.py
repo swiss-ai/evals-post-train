@@ -24,6 +24,7 @@ document tasks whose reference solution does not, e.g. flaky tests).
 from __future__ import annotations
 
 import argparse
+import ast
 import asyncio
 import glob
 import json
@@ -405,11 +406,11 @@ def merge_config(base: dict, over: dict) -> dict:
 
 
 def openhands_kwargs(args, kwargs, explicit, values, thinking_values, chosen) -> List[str]:
-    """OpenHands' --ak entries: the same sampling profile and reasoning effort as terminus-2 gets, as the
-    kwargs OpenHands reads (temperature, top_p, reasoning_effort: its LLM_TEMPERATURE, LLM_TOP_P and
-    LLM_REASONING_EFFORT). It has no way to carry the other samplers or a chat-template switch, so
-    those are refused. Over the sampling defaults the user's own --agent-kwarg wins; the sampling flags
-    win over both; the thinking flags win over the user's own."""
+    """OpenHands' --ak entries: the same sampling profile as terminus-2 gets, as the kwargs OpenHands
+    reads (temperature, top_p: its LLM_TEMPERATURE and LLM_TOP_P). The reasoning effort travels in its
+    environment instead (agent_envs). It has no way to carry the other samplers or a chat-template
+    switch, so those are refused. Over the sampling defaults the user's own --agent-kwarg wins; the
+    sampling flags win over both."""
     from scripts.common import sampling
 
     unsupported = [n for n in sampling.SAMPLERS if n in values and n not in ("temperature", "top_p")]
@@ -424,10 +425,29 @@ def openhands_kwargs(args, kwargs, explicit, values, thinking_values, chosen) ->
         if name in values and name not in kwargs:
             kwargs[name] = str(values[name])
     if "reasoning_effort" in thinking_values:
-        kwargs["reasoning_effort"] = thinking_values["reasoning_effort"]
+        kwargs.pop("reasoning_effort", None)  # the flag wins, through agent_envs
     if chosen and (warning := sampling.greedy_warning(values)):
         print(warning, file=sys.stderr)
     return tunnel_agent_kwargs(args, [f"{key}={value}" for key, value in kwargs.items()])
+
+
+def agent_envs(args: argparse.Namespace) -> List[str]:
+    """The --ae entries: the user's own --agent-env, plus OpenHands' reasoning effort. OpenHands puts
+    its own LLM_REASONING_EFFORT on a request only for model names it knows and silently drops it for
+    any other, so the --reasoning-effort flag goes in LLM_COMPLETION_KWARGS, which every request gets;
+    allowed_openai_params keeps litellm from dropping it in turn. Merged into the user's own
+    LLM_COMPLETION_KWARGS (a Python literal, which is how OpenHands reads it)."""
+    if args.agent != "openhands" or args.reasoning_effort is None:
+        return list(args.agent_env)
+    envs = dict(kv.partition("=")[::2] for kv in args.agent_env)
+    try:
+        completion = dict(ast.literal_eval(envs.get("LLM_COMPLETION_KWARGS") or "{}"))
+    except (ValueError, TypeError, SyntaxError):
+        raise SystemExit("--agent-env LLM_COMPLETION_KWARGS must be a Python dict literal")
+    completion["reasoning_effort"] = args.reasoning_effort
+    completion["allowed_openai_params"] = sorted({*completion.get("allowed_openai_params", []), "reasoning_effort"})
+    envs["LLM_COMPLETION_KWARGS"] = repr(completion)
+    return [f"{key}={value}" for key, value in envs.items()]
 
 
 def agent_kwargs(args: argparse.Namespace) -> List[str]:
@@ -533,7 +553,7 @@ def harbor_command(args: argparse.Namespace, name: str, jobs_dir: Path) -> List[
     cmd += ["-n", str(args.max_concurrency), "-k", str(args.attempts), "--timeout-multiplier", str(args.timeout_multiplier)]
     for kv in agent_kwargs(args):
         cmd += ["--ak", kv]
-    for kv in args.agent_env:
+    for kv in agent_envs(args):
         cmd += ["--ae", kv]
     cmd += ["--env", ENVIRONMENTS[args.sandbox]]
     return cmd
