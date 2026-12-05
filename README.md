@@ -167,9 +167,10 @@ Serve x models of a suite, then run its y benchmarks against all of them from **
 #    (sft.json takes its setups from models_serving.json; `suites show <suite>` lists them)
 python3.11 -m scripts.common.suites serve apertus2/chonk/posttrain/sft \
   --setup chonk-lc-16k-v0.2-sft --setup chonk-lc-131k-v0.3-iter_0017903 \
-  --serve-only --time 12:00:00 --submit      # 20 nodes each; ends with the next command, job ids filled in
+  --serve-only --time 12:00:00 --submit      # 20 nodes each; prints the next command with the job ids
 
-# 2. one eval job for all of them (it starts once the servers have, and waits until they are ready)
+# 2. one eval job for all of them (it starts once the servers have, and waits until they are ready).
+#    --cancel-servers is not in the printed command: add it, or the servers run until their time limit or scancel
 export HELPER_URL=<helper URL>
 python3.11 -m scripts.common.suites evaluate apertus2/chonk/posttrain/sft \
   --server chonk-lc-16k-v0.2-sft=<job id> --server chonk-lc-131k-v0.3-iter_0017903=<job id> \

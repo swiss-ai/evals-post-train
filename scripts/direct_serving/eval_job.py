@@ -42,8 +42,9 @@ SERVER_WATCH_SECONDS = 60
 # that server wrote (job.py --serve-only). A server that ends stops its group's commands; the other groups go on.
 _SCRIPT = r"""
 nodes=($(scontrol show hostnames "$SLURM_NODELIST"))
-# lm-eval would else send the CSCS key to these servers: plain HTTP to another node, and they check none.
-export OPENAI_API_KEY="${OPENAI_API_KEY:-local}"
+# lm-eval would else send the CSCS key to these servers: plain HTTP to another node, and they check none. Not as
+# OPENAI_API_KEY, which other evals need for OpenAI itself (a judge, say), from the environment or scripts/secrets.env.
+export EVAL_ENDPOINT_KEY="${EVAL_ENDPOINT_KEY:-local}"
 
 # server_ended <job id>: the job is neither queued nor running. A Slurm that cannot be asked says nothing about it.
 server_ended() {

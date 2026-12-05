@@ -537,7 +537,7 @@ class EvalOnlyJobTests(unittest.TestCase):
 
     def _echo(self, label: str) -> str:
         return (f'[ "${{EVAL_PREFLIGHT:-0}}" = 1 ] && exit 0; echo {label} "$EVAL_API_BASE_URL" >> {self.tmp}/ran; '
-                f'echo "$OPENAI_API_KEY $TARGET_API_KEY" >> {self.tmp}/keys')
+                f'echo "$EVAL_ENDPOINT_KEY $TARGET_API_KEY ${{OPENAI_API_KEY-unset}}" >> {self.tmp}/keys')
 
     def test_each_server_gets_its_own_evals_at_its_own_url_and_is_cancelled_when_they_succeed(self) -> None:
         self._server("11", "http://a:8090/v1")
@@ -550,7 +550,7 @@ class EvalOnlyJobTests(unittest.TestCase):
         self.assertEqual(sorted((self.tmp / "ran").read_text().splitlines()),
                          ["one http://a:8090/v1", "one http://b:8090/v1", "two http://a:8090/v1"])
         self.assertEqual(sorted((self.tmp / "cancelled").read_text().split()), ["11", "22"])
-        self.assertEqual(set((self.tmp / "keys").read_text().splitlines()), {"local local"})
+        self.assertEqual(set((self.tmp / "keys").read_text().splitlines()), {"local local unset"})
 
     def test_a_failed_eval_keeps_its_server_and_an_ended_server_runs_nothing(self) -> None:
         self._server("11", "http://a:8090/v1")

@@ -96,6 +96,8 @@ def _serve(args):
         if args.serve_only:
             submitted.append(f"--server {name}={done.stdout.strip()}")
     if submitted:
+        print("The servers run until their time limit or scancel; with --cancel-servers the eval job cancels each one "
+              "whose rows all exit successfully.", file=sys.stderr)
         print(f"submitted. Evaluate them with: {_evaluate_line(suite, args, submitted)}")
 
 
