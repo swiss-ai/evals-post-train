@@ -310,12 +310,12 @@ def search_calls() -> Metric:
 
 @metric
 def calibration_error(beta: int = 100) -> Metric:
-    """The authors' RMS calibration error (from Humanity's Last Exam), as a fraction, over the judged answers: 0 below
-    `beta` of them. As in their code, the last bin of `beta` or more answers is left out."""
+    """The authors' RMS calibration error (from Humanity's Last Exam), as a fraction, over the judged answers. As in
+    their code, the last bin of `beta` or more answers is left out, so it is 0 below 2 * `beta` of them."""
 
     def compute(scores: list[SampleScore]) -> float:
         judged = [s.score for s in scores if s.score.metadata["judged"]]
-        if len(judged) < beta:
+        if len(judged) < 2 * beta:
             return 0.0
         confidence = np.asarray([s.metadata["confidence"] for s in judged]) / 100
         # Metrics get the scores after Inspect's epoch reducer, which turns CORRECT into 1.0

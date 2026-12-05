@@ -84,8 +84,8 @@ class CalibrationErrorTests(unittest.TestCase):
         metrics, _ = _eval([_reply()] * 200, grades)
         self.assertAlmostEqual(metrics["calibration_error"].value, 0.707107, places=5)
 
-    def test_fewer_than_100_judged_answers_give_0(self):
-        metrics, _ = _eval([_reply()] * 99, ["correct: yes\nconfidence: 0"] * 99)
+    def test_fewer_than_200_judged_answers_give_0(self):
+        metrics, _ = _eval([_reply()] * 199, ["correct: yes\nconfidence: 0"] * 199)
         self.assertEqual(metrics["calibration_error"].value, 0.0)
 
 
