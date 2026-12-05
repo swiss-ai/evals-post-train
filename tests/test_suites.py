@@ -1,3 +1,4 @@
+import contextlib
 import copy
 import io
 import json
@@ -652,6 +653,68 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(sum(a == "--eval" for a in argv), 2)
         _, argv, _ = self._serve("--framework", "bfcl")  # an agentic row: one at a time
         self.assertEqual((sum(a == "--eval" for a in argv), sum(a == "--serial-eval" for a in argv)), (0, 2))
+
+    def _main(self, *argv):
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            return suites.main(list(argv)), out.getvalue(), err.getvalue()
+
+    def test_serve_only_makes_one_serving_job_per_setup_and_no_rows(self):
+        code, out, err = self._main("serve", SUITE, "--setup", "chonk-lc-16k-v0.2-sft", "--setup", THINK, "--serve-only")
+        jobs = [shlex.split(line) for line in out.splitlines()]
+        self.assertEqual(code, 0, err)
+        self.assertEqual([job[job.index("--setup") + 1] for job in jobs], ["chonk-lc-16k-v0.2-sft", THINK])
+        for job in jobs:
+            self.assertIn("--serve-only", job)
+            self.assertNotIn("--eval", job)
+        self.assertEqual(self._main("serve", SUITE, "--setup", THINK, "--serve-only", "--task", "aime25_think")[0], 1)
+        self.assertEqual(self._main("serve", SUITE, "--setup", THINK, "--serve-only", "--served-name", "x")[0], 1)
+
+    def test_a_failed_serve_only_submission_names_the_servers_already_submitted(self):
+        done = [subprocess.CompletedProcess([], 0, stdout="41\n"), subprocess.CompletedProcess([], 1, stdout="")]
+        with mock.patch("subprocess.run", side_effect=done):
+            code, _, err = self._main("serve", SUITE, "--setup", "chonk-lc-16k-v0.2-sft", "--setup", THINK, "--serve-only", "--submit")
+        self.assertEqual(code, 1)
+        self.assertIn("--server chonk-lc-16k-v0.2-sft=41", err)
+
+    def test_serve_only_ends_with_an_evaluate_command_for_its_servers(self):
+        done = [subprocess.CompletedProcess([], 0, stdout="41\n"), subprocess.CompletedProcess([], 0, stdout="42\n")]
+        with mock.patch("subprocess.run", side_effect=done):
+            code, out, err = self._main("serve", SUITE, "--setup", "chonk-lc-16k-v0.2-sft", "--setup", THINK, "--serve-only",
+                                        "--partition", "highprio", "--qos", "highprio2", "--submit")
+        self.assertEqual(code, 0, err)
+        line = out.splitlines()[-1].split("Evaluate them with: ")[1]
+        words = shlex.split(line)
+        # as printed, with the helper's endpoint filled in, it makes the eval job
+        words[words.index("$HELPER_URL")] = "http://h:8080/v1"
+        self.assertIn("--submit", words)
+        code, out, err = self._main(*[word for word in words[words.index("evaluate"):] if word != "--submit"])
+        self.assertEqual(code, 0, err)
+        argv = shlex.split(out)
+        self.assertEqual((argv[argv.index("--partition") + 1], argv[argv.index("--qos") + 1]), ("highprio", "highprio2"))
+        self.assertEqual({argv[i + 1] for i, word in enumerate(argv) if word == "--eval"}, {"41", "42"})
+
+    def test_evaluate_can_run_the_harbor_rows_for_one_server_at_a_time(self):
+        rows = sum(b["framework"] == "harbor" for b in suites.load(SWE_SUITE)["benchmarks"])
+        setup = next(iter(suites.load(SWE_SUITE)["setups"]))
+        for extra, flag in (((), "--serial-eval"), (("--one-harbor-model-at-a-time",), "--exclusive-eval")):
+            code, out, err = self._main("evaluate", SWE_SUITE, "--server", f"{setup}=11", "--framework", "harbor", *extra)
+            self.assertEqual(code, 0, err)
+            argv = shlex.split(out)
+            self.assertEqual([word for word in argv if word in ("--eval", "--serial-eval", "--exclusive-eval")], [flag] * rows)
+
+    def test_evaluate_makes_one_job_with_every_row_for_every_server(self):
+        code, out, err = self._main("evaluate", SUITE, "--server", "chonk-lc-16k-v0.2-sft=11", "--server", f"{THINK}=22",
+                                    "--framework", "inspect", "--cancel-servers")
+        self.assertEqual(code, 0, err)
+        argv = shlex.split(out)
+        self.assertEqual(argv[1:3], ["-m", "scripts.direct_serving.eval_job"])
+        self.assertIn("--cancel-servers", argv)
+        rows = {job: [argv[i + 2] for i, word in enumerate(argv) if word == "--eval" and argv[i + 1] == job] for job in ("11", "22")}
+        self.assertEqual(len(rows["11"]), len(rows["22"]))
+        self.assertTrue(rows["11"])
+        self.assertTrue(all("--model chonk-lc-16k-v0.2-sft " in row for row in rows["11"]))
+        self.assertTrue(all(f"--model {THINK} " in row for row in rows["22"]))
+        self.assertEqual(self._main("evaluate", SUITE, "--server", "chonk-lc-16k-v0.2-sft=abc")[0], 1)
 
     def test_serve_refuses_what_cannot_run(self):
         self.assertEqual(self._serve("--task", "nonsense")[0], 1)  # no row left

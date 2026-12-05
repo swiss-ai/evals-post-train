@@ -1,6 +1,7 @@
-"""`suites serve`: one direct-serving job (scripts/direct_serving/job.py) for a setup, with the suite's rows as its evals."""
+"""`suites serve` and `suites evaluate`: the direct-serving jobs (scripts/direct_serving/) with a suite's rows as evals."""
 
 import shlex
+import sys
 
 from scripts.common.suites.runners import RUNNERS, commands
 from scripts.common.suites.schema import FRAMEWORKS
@@ -10,9 +11,11 @@ from scripts.common.suites.schema import FRAMEWORKS
 API_PLACEHOLDER = "__EVAL_API_BASE_URL__"
 
 
-def eval_commands(suite, setup_name, served, frameworks=(), tasks=(), limit=None, no_wandb=False, helper_url=None, fetch=False):
+def eval_commands(suite, setup_name, served, frameworks=(), tasks=(), limit=None, no_wandb=False, helper_url=None, fetch=False,
+                  exclusive=()):
     """The shell commands of the suite's benchmarks (those of `frameworks` and `tasks` if given), each running its runner
-    against $EVAL_API_BASE_URL, in table order: (those that may run beside others, those that run one at a time).
+    against $EVAL_API_BASE_URL, in table order: (those that may run beside others, those that run one at a time, those of
+    the `exclusive` frameworks, which an eval job runs for one server at a time).
     They run inside the serving job: its sbatch and srun run in place."""
     keep = [b for b in suite["benchmarks"]
             if (not frameworks or b["framework"] in frameworks) and (not tasks or b["task"] in tasks)]
@@ -20,18 +23,19 @@ def eval_commands(suite, setup_name, served, frameworks=(), tasks=(), limit=None
         raise ValueError("no benchmark of the suite matches --framework/--task")
     rows = commands({**suite, "benchmarks": keep}, {setup_name: served}, API_PLACEHOLDER, None, limit, no_wandb,
                     fetch=fetch, helper_url=helper_url)
-    parallel, serial = [], []
+    parallel, serial, apart = [], [], []
     for row in rows:
         command = shlex.join(row["argv"]).replace(API_PLACEHOLDER, '"$EVAL_API_BASE_URL"')
-        (parallel if RUNNERS[row["framework"]].parallel else serial).append(command)
-    return parallel, serial
+        kind = apart if row["framework"] in exclusive else parallel if RUNNERS[row["framework"]].parallel else serial
+        kind.append(command)
+    return parallel, serial, apart
 
 
 def job_argv(suite_ref, setup_name, served, evals, parallel=1, partition=None, qos=None, time=None, job_name=None,
-             submit=False, serial_evals=()):
+             submit=False, serial_evals=(), serve_only=False):
     """The `job.sh` command line of the serving job: the setup's launch block says how the model is served."""
     argv = ["scripts/direct_serving/job.sh", "--suite", suite_ref, "--setup", setup_name, "--served-model-name", served,
-            "--parallel", str(parallel)]
+            *(["--serve-only"] if serve_only else ["--parallel", str(parallel)])]
     for flag, value in (("--partition", partition), ("--qos", qos), ("--time", time), ("--job-name", job_name)):
         if value:
             argv += [flag, value]
@@ -39,6 +43,24 @@ def job_argv(suite_ref, setup_name, served, evals, parallel=1, partition=None, q
         argv += ["--eval", command]
     for command in serial_evals:
         argv += ["--serial-eval", command]
+    return [*argv, "--submit"] if submit else argv
+
+
+def evaluate_argv(servers, parallel, mounts=(), partition=None, qos=None, time=None, job_name=None,
+                  cancel_servers=False, submit=False):
+    """The command line of the eval job (scripts/direct_serving/eval_job.py): `servers` are
+    (server job id, evals, serial evals, exclusive evals)."""
+    argv = [sys.executable, "-m", "scripts.direct_serving.eval_job", "--parallel", str(parallel)]
+    for flag, value in (("--partition", partition), ("--qos", qos), ("--time", time), ("--job-name", job_name)):
+        if value:
+            argv += [flag, value]
+    for path in dict.fromkeys(mounts):
+        argv += ["--mount", path]
+    for job_id, evals, serial_evals, exclusive_evals in servers:
+        for flag, commands_ in (("--eval", evals), ("--serial-eval", serial_evals), ("--exclusive-eval", exclusive_evals)):
+            for command in commands_:
+                argv += [flag, job_id, command]
+    argv += ["--cancel-servers"] if cancel_servers else []
     return [*argv, "--submit"] if submit else argv
 
 

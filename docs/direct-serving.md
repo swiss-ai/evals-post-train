@@ -16,6 +16,18 @@ With `--serve-only` (instead of `--eval`/`--serial-eval`) the job loads the mode
 
 The server and the router listen on the node's network address and have no authentication: whoever reaches the node on the cluster network can use them. The job does not end by itself when the evals are done, so cancel it then.
 
+## The eval job: one node for several servers
+
+`scripts/direct_serving/eval_job.py` makes a one-node job that serves nothing: each `--eval JOB_ID COMMAND` (and `--serial-eval`) runs against the server of that `--serve-only` job, as it would inside a serving job (preflight first, the prebuilt eval image, lm-eval's jobs in place, `--parallel N` per server, `$EVAL_API_BASE_URL`). The groups of the servers run side by side, so judge endpoints, helper models and sandboxes see every group's load at once. The servers check no key, so lm-eval, which would else send them the CSCS key, gets `EVAL_ENDPOINT_KEY=local` (unless set) as the endpoint's key; an `OPENAI_API_KEY` you export still wins. `OPENAI_API_KEY` itself is left alone, so a row that needs OpenAI (an Inspect `openai/...` role, say) finds yours in the environment or `scripts/secrets.env`. It needs no venv: `python3.11 -m scripts.direct_serving.eval_job` on a Clariden login node.
+
+- It is submitted with `--dependency=after:` on the server jobs, so it takes no node while they queue; then it waits for each server's `endpoint_url` (read from `logs/` under `--workdir`, so submit both with the same one).
+- A server job that ends stops the commands against it, which then fail; the other groups go on. The job ends with status 1 if any command failed.
+- `--exclusive-eval JOB_ID COMMAND` runs like `--serial-eval`, after the server's other commands, but only while no other server runs its own: for what all servers share, such as Harbor's sandboxes.
+- `--cancel-servers` cancels a server's job once every command against it has exited successfully; otherwise it keeps serving. That is no check of the scores: some runners exit successfully with failed samples.
+- `--time` (default 12:00:00) is its only limit; `--mount` the models' directories (for their tokenizers) and where results go. It takes the other Slurm and image options of `job.py`.
+
+For a suite, [`suites evaluate`](suites.md#serving-first-serve---serve-only-and-evaluate) writes this command.
+
 ## Several replicas
 
 `--replicas N` (or a setup's `launch.replicas`) serves N copies of the model in the one job, each on `--nodes` nodes, so the job takes N times as many. The evals then call `scripts/direct_serving/router.py` on the head node (port 8090; `$EVAL_API_BASE_URL` points at it, its log is `logs/<job>/router.log`). The job counts the server as ready once every replica's `/health` answers, and ends with status 1 if a replica or the router dies.
