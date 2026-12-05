@@ -144,7 +144,7 @@
       "parallel": 4,
       "time": "24:00:00",
       "env": {"VLLM_ALLOW_LONG_MAX_MODEL_LEN": "1"},
-      "framework_args": ["--trust-remote-code", "--dtype", "bfloat16", "--max-model-len", "262144", "--tensor-parallel-size", "1", "--data-parallel-size", "4", "--data-parallel-size-local", "4", "--data-parallel-backend", "mp", "--enable-expert-parallel", "--all2all-backend", "allgather_reducescatter", "--moe-backend", "triton", "--numa-bind", "--load-format", "runai_streamer", "--gpu-memory-utilization", "0.95", "--max-num-seqs", "32", "--max-num-batched-tokens", "4096", "--api-server-count", "4"]
+      "framework_args": ["--trust-remote-code", "--dtype", "bfloat16", "--max-model-len", "262144", "--tensor-parallel-size", "1", "--data-parallel-size", "4", "--data-parallel-size-local", "4", "--data-parallel-backend", "mp", "--enable-expert-parallel", "--all2all-backend", "allgather_reducescatter", "--moe-backend", "triton", "--numa-bind", "--load-format", "runai_streamer", "--gpu-memory-utilization", "0.90", "--max-num-seqs", "32", "--max-num-batched-tokens", "4096", "--api-server-count", "4"]
     },
     "flags": {
       "lm_eval": ["--chat-format", "apertus2", "--max-length", "131072", "--api-num-concurrent", "640", "--api-request-timeout", "21600"],

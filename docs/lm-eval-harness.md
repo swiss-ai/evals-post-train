@@ -506,7 +506,7 @@ bash scripts/lm_eval_harness/launch_evaluations.sh custom \
   model lowers the budget of long prompts instead of the server rejecting them.
 - **Answer prefills** (bbh cot, `arc_challenge_chat`, `drop`, `humaneval_instruct`,
   `mbpp_instruct`): `--prefill-mode after_think` (default; thinks, then continues the prefix) or
-  `empty_think` (no reasoning under a prefix, like other thinking models: cross-model tables).
+  `empty_think` (no reasoning under a prefix: for comparisons with models that cannot reason under one).
 - **Answer frame:** tasks score the reply by default. `--answer-frame claim` scores the payload of
   the last claim instead, as the Apertus 2 RL math reward does: no claim, or an answer cut at the
   token limit, scores as an empty answer. The run's name gets `-claim`. Needs a harness whose
@@ -641,8 +641,10 @@ produces). lm-eval's own packages live in `/opt/lm-eval-venv` (`LM_EVAL_VENV`),
 which comes first on `PATH`, so the image's `python` is that venv's (Python 3.13, as
 `apertus-common` requires). CI (`.github/workflows/eval-image.yml`) publishes it as
 `ghcr.io/swiss-ai/evals-post-train-eval:<commit>` for every pushed commit that changes what it is built from
-(`containers/Dockerfile.eval`, `requirements/`, `scripts/harbor/fetch_chisel.sh`, the workflow). A commit that changes none of them runs in the image of the
-last one that did: `git log -1 --format=%H -- containers/Dockerfile.eval requirements scripts/harbor/fetch_chisel.sh .github/workflows/eval-image.yml`.
+(`containers/Dockerfile.eval`, `containers/eval-image-inputs.txt`, `requirements/`, `scripts/harbor/fetch_chisel.sh`, the workflow). A commit that changes none of them runs in the image of the
+last one that did: `git log -1 --format=%H -- containers/Dockerfile.eval containers/eval-image-inputs.txt requirements scripts/harbor/fetch_chisel.sh .github/workflows/eval-image.yml`.
+Each image is also tagged `inputs-<hash>` after the files listed in `containers/eval-image-inputs.txt`, so any checkout can name
+its image without the git history: `scripts/common/eval_image_inputs_tag.sh`. A file the Dockerfile newly copies goes in that list.
 
 On a Slurm cluster, `EVAL_PREBUILT_ENV=1` also needs the EDF that starts that image: set
 `EVAL_PREBUILT_CONTAINER_CONFIG` to a file with `image = "ghcr.io#swiss-ai/evals-post-train-eval:<commit>"`

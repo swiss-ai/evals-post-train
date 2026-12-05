@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import re
 import shutil
@@ -345,6 +346,40 @@ class EvalImageTests(unittest.TestCase):
         listed = {line.strip()[2:].removesuffix("/**") for line in paths.group(1).splitlines()}
 
         self.assertEqual(listed, set(eval_steps.IMAGE_INPUTS))
+
+    def test_the_inputs_list_names_everything_the_image_is_built_from(self) -> None:
+        dockerfile = (eval_steps.REPO_ROOT / "containers" / "Dockerfile.eval").read_text()
+        copied = {source for line in re.findall(r"^COPY (?!--from=)(.+)$", dockerfile, re.M) for source in line.split()[:-1]}
+        lines = (eval_steps.REPO_ROOT / "containers" / "eval-image-inputs.txt").read_text().splitlines()
+        listed = [line for line in lines if line and not line.startswith("#")]
+
+        self.assertEqual(listed, sorted(copied | {"containers/Dockerfile.eval", "containers/eval-image-inputs.txt", ".github/workflows/eval-image.yml"}))
+
+    def test_the_inputs_tag_is_the_hash_of_the_listed_files(self) -> None:
+        lines = (eval_steps.REPO_ROOT / "containers" / "eval-image-inputs.txt").read_text().splitlines()
+        listed = [line for line in lines if line and not line.startswith("#")]
+        sums = "".join(f"{hashlib.sha256((eval_steps.REPO_ROOT / name).read_bytes()).hexdigest()}  {name}\n" for name in listed)
+
+        tag = subprocess.run(["bash", str(eval_steps.REPO_ROOT / "scripts" / "common" / "eval_image_inputs_tag.sh")], capture_output=True, text=True, check=True).stdout.strip()
+
+        self.assertEqual(tag, f"inputs-{hashlib.sha256(sums.encode()).hexdigest()}")
+
+    def test_the_inputs_tag_counts_a_last_line_without_a_newline(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        repo = Path(directory.name)
+        (repo / "containers").mkdir()
+        (repo / "scripts" / "common").mkdir(parents=True)
+        script = repo / "scripts" / "common" / "eval_image_inputs_tag.sh"
+        shutil.copy(eval_steps.REPO_ROOT / "scripts" / "common" / script.name, script)
+        (repo / "a").write_text("1")
+        (repo / "b").write_text("2")
+
+        def tag(listing: str) -> str:
+            (repo / "containers" / "eval-image-inputs.txt").write_text(listing)
+            return subprocess.run(["bash", str(script)], capture_output=True, text=True, check=True).stdout
+
+        self.assertEqual(tag("a\nb"), tag("a\nb\n"))
 
     def _repo(self) -> tuple[Path, "callable"]:
         directory = tempfile.TemporaryDirectory()
