@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from swiss_ai_model_launch.launchers import framework as ml_framework
 
-from scripts.direct_serving import job
+from scripts.direct_serving import eval_job, eval_steps, job
 
 
 def _env_file(test: unittest.TestCase) -> str:
@@ -127,9 +127,9 @@ class RenderTests(unittest.TestCase):
         script = _render(self, ["echo one", "echo 'two words'"])
 
         self.assertLess(script.index("&& echo one'"), script.index("two words"))  # started in the order given
-        self.assertIn(f"cd {job.REPO_ROOT} && export EVAL_INLINE_SLURM=1 PATH={job.INLINE_SLURM_DIR}:$PATH && echo one'", script)
+        self.assertIn(f"cd {eval_steps.REPO_ROOT} && export EVAL_INLINE_SLURM=1 PATH={eval_steps.INLINE_SLURM_DIR}:$PATH && echo one'", script)
         self.assertIn("&& echo '\"'\"'two words'\"'\"''", script)  # the command's quoting survives
-        self.assertIn(f'--environment="$eval_edf" bash {job.FORWARD_TERM} "$2"', script)
+        self.assertIn(f'--environment="$eval_edf" bash {eval_steps.FORWARD_TERM} "$2"', script)
         self.assertIn("export EVAL_API_BASE_URL=http://127.0.0.1:8080/v1", script)
 
     def test_evals_run_one_at_a_time_unless_parallel_says_more(self) -> None:
@@ -163,7 +163,7 @@ run_eval() {{
     sleep 1; rm {tmp}/running/$1
     [ "$1" != 3 ] || return 7
 }}
-{job._SCHEDULE}
+{eval_steps.SCHEDULE}
 mkdir -p {tmp}/running
 run_all 2 1 a b c d e
 echo "failed=$failed"
@@ -180,7 +180,7 @@ echo "failed=$failed"
         body = f"""
 failed=0
 run_eval() {{ echo "ran $1 $2"; }}
-{job._SCHEDULE}
+{eval_steps.SCHEDULE}
 run_all 1 4 a b
 """
         result = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=False, timeout=60)
@@ -188,7 +188,7 @@ run_all 1 4 a b
         self.assertEqual(result.stdout.splitlines(), ["ran 4 a", "ran 5 b"])
 
     def test_run_eval_prefixes_both_streams_and_prints_every_line_before_finished(self) -> None:
-        function = re.search(r"^run_eval\(\) \{\n.*?^\}\n", job.run_eval_function(), re.MULTILINE | re.DOTALL).group(0)
+        function = re.search(r"^run_eval\(\) \{\n.*?^\}\n", eval_steps.run_eval_function(), re.MULTILINE | re.DOTALL).group(0)
         body = f"""
 nodes=(n); eval_edf=x
 server_alive() {{ return 0; }}
@@ -213,7 +213,7 @@ echo "rc=$?"
             child = Path(tmp, "child.sh")
             child.write_text(f"trap 'sleep 1; touch {tmp}/cleaned; exit 0' TERM\ntouch {tmp}/up\n"
                              "while :; do sleep 0.1; done\n")
-            step = subprocess.Popen(["bash", str(job.FORWARD_TERM), f"bash {child}; echo done"])
+            step = subprocess.Popen(["bash", str(eval_steps.FORWARD_TERM), f"bash {child}; echo done"])
             deadline = time.monotonic() + 30
             while not Path(tmp, "up").exists() and time.monotonic() < deadline:
                 time.sleep(0.05)
@@ -224,7 +224,7 @@ echo "rc=$?"
         self.assertEqual(code, 143)
 
     def test_a_step_ends_with_its_commands_exit_code(self) -> None:
-        result = subprocess.run(["bash", str(job.FORWARD_TERM), "echo out; exit 4"], capture_output=True,
+        result = subprocess.run(["bash", str(eval_steps.FORWARD_TERM), "echo out; exit 4"], capture_output=True,
                                 text=True, check=False, timeout=60)
 
         self.assertEqual((result.returncode, result.stdout), (4, "out\n"))
@@ -241,7 +241,7 @@ SLURM_JOB_ID=7; nodes=(nid001); checks=0
 server_alive() {{ checks=$((checks + 1)); (( checks < 3 )); }}
 server_log_tail() {{ :; }}
 sleep() {{ :; }}
-{job._fill(job._SERVE, PORT="8080", POLL="1")}
+{job.fill(job._SERVE, PORT="8080", POLL="1")}
 """
             result = subprocess.run(["bash", "-c", body], cwd=tmp, capture_output=True, text=True, check=False, timeout=60)
             url = Path(tmp, "logs", "7", "endpoint_url").read_text()
@@ -278,7 +278,7 @@ sleep() {{ :; }}
                 timeout = Path(d, "timeout")  # macOS has none; the limit itself is not what is tested
                 timeout.write_text('#!/bin/bash\nshift\nexec "$@"\n')
                 timeout.chmod(0o755)
-                script = job.preamble("edf\n", list(evals)) + "echo MODEL LOADS\n"
+                script = eval_steps.preamble("edf\n", list(evals), "http://127.0.0.1:8080/v1", "Not loading the model") + "echo MODEL LOADS\n"
                 return subprocess.run(
                     ["bash", "-c", script], capture_output=True, text=True, cwd=d, timeout=60,
                     env={"PATH": f"{d}:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "SLURM_JOB_ID": "1"},
@@ -317,7 +317,7 @@ sleep() {{ :; }}
 
 class EvalImageTests(unittest.TestCase):
     def test_edf_starts_the_image_of_the_commit_with_the_mounts_once_each(self) -> None:
-        edf = job.eval_edf("abc123", ["/repo", "/scratch/${USER}", "/repo"])
+        edf = eval_steps.eval_edf("abc123", ["/repo", "/scratch/${USER}", "/repo"])
 
         self.assertIn('image = "ghcr.io#swiss-ai/evals-post-train-eval:abc123"', edf)
         self.assertEqual(edf.count('"/repo"'), 1)
@@ -326,11 +326,11 @@ class EvalImageTests(unittest.TestCase):
 
     def test_the_models_directory_is_mounted_unless_a_default_mount_holds_it(self) -> None:
         store = "/capstor/store/x/hf_models/m"
-        self.assertEqual(job.mount_unless_held(store + "/", "me"), [store])
-        for held in ("/users/me/ckpt", "/capstor/scratch/cscs/me/m/", "/iopsstor/scratch/cscs/me/m", str(job.REPO_ROOT / "m")):
-            self.assertEqual(job.mount_unless_held(held, "me"), [], held)
-        self.assertEqual(job.mount_unless_held("/users/other/ckpt", "me"), ["/users/other/ckpt"])  # only the user's own home is mounted
-        self.assertEqual(job.mount_unless_held("Qwen/Qwen3-8B", "me"), [])  # a Hugging Face name is not a path
+        self.assertEqual(eval_steps.mount_unless_held(store + "/", "me"), [store])
+        for held in ("/users/me/ckpt", "/capstor/scratch/cscs/me/m/", "/iopsstor/scratch/cscs/me/m", str(eval_steps.REPO_ROOT / "m")):
+            self.assertEqual(eval_steps.mount_unless_held(held, "me"), [], held)
+        self.assertEqual(eval_steps.mount_unless_held("/users/other/ckpt", "me"), ["/users/other/ckpt"])  # only the user's own home is mounted
+        self.assertEqual(eval_steps.mount_unless_held("Qwen/Qwen3-8B", "me"), [])  # a Hugging Face name is not a path
 
     def test_job_writes_the_edf_before_the_first_eval(self) -> None:
         script = _render(self, ["echo hi"])
@@ -339,12 +339,12 @@ class EvalImageTests(unittest.TestCase):
         self.assertLess(script.index("EVAL_EDF_EOF'"), script.index("preflight 1 "))
 
     def test_image_inputs_are_the_paths_ci_builds_the_image_for(self) -> None:
-        workflow = (job.REPO_ROOT / ".github" / "workflows" / "eval-image.yml").read_text()
+        workflow = (eval_steps.REPO_ROOT / ".github" / "workflows" / "eval-image.yml").read_text()
         paths = re.search(r"push:\n\s+paths:\n((?:\s+- .+\n)+)", workflow)
         self.assertIsNotNone(paths)
         listed = {line.strip()[2:].removesuffix("/**") for line in paths.group(1).splitlines()}
 
-        self.assertEqual(listed, set(job.IMAGE_INPUTS))
+        self.assertEqual(listed, set(eval_steps.IMAGE_INPUTS))
 
     def _repo(self) -> tuple[Path, "callable"]:
         directory = tempfile.TemporaryDirectory()
@@ -371,7 +371,7 @@ class EvalImageTests(unittest.TestCase):
     def test_image_commit_is_the_last_one_that_changed_its_inputs(self) -> None:
         repo, git = self._repo()
 
-        self.assertEqual(job.eval_image_commit(repo), git("rev-parse", "HEAD~1"))
+        self.assertEqual(eval_steps.eval_image_commit(repo), git("rev-parse", "HEAD~1"))
 
     def test_image_commit_is_refused_in_a_shallow_clone(self) -> None:
         repo, git = self._repo()
@@ -379,23 +379,23 @@ class EvalImageTests(unittest.TestCase):
         git("clone", "-q", "--depth", "1", f"file://{repo}", str(shallow))
 
         with self.assertRaisesRegex(RuntimeError, "shallow clone"):
-            job.eval_image_commit(shallow)
+            eval_steps.eval_image_commit(shallow)
 
     def test_published_is_false_for_a_missing_image_and_none_when_ghcr_is_unreachable(self) -> None:
         token = io.BytesIO(b'{"token": "t"}')
         missing = urllib.error.HTTPError("u", 404, "not found", {}, None)
-        with patch.object(job.urllib.request, "urlopen", side_effect=[token, missing]):
-            self.assertIs(job.image_published("abc123"), False)
-        with patch.object(job.urllib.request, "urlopen", side_effect=urllib.error.URLError("down")):
-            self.assertIsNone(job.image_published("abc123"))
+        with patch.object(eval_steps.urllib.request, "urlopen", side_effect=[token, missing]):
+            self.assertIs(eval_steps.image_published("abc123"), False)
+        with patch.object(eval_steps.urllib.request, "urlopen", side_effect=urllib.error.URLError("down")):
+            self.assertIsNone(eval_steps.image_published("abc123"))
 
     def test_check_refuses_a_missing_image_and_only_warns_when_ghcr_cannot_be_asked(self) -> None:
-        with patch.object(job, "image_published", return_value=False):
+        with patch.object(eval_steps, "image_published", return_value=False):
             with self.assertRaisesRegex(RuntimeError, "abc123 does not exist"):
-                job.check_eval_image("abc123")
-        with patch.object(job, "image_published", return_value=None):
+                eval_steps.check_eval_image("abc123")
+        with patch.object(eval_steps, "image_published", return_value=None):
             with contextlib.redirect_stderr(io.StringIO()) as stderr:
-                job.check_eval_image("abc123")
+                eval_steps.check_eval_image("abc123")
         self.assertIn("could not check", stderr.getvalue())
 
 
@@ -428,7 +428,7 @@ class ReplicaTests(unittest.TestCase):
 class InlineSlurmTests(unittest.TestCase):
     def _run(self, tool: str, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
-            [str(job.INLINE_SLURM_DIR / tool), *args], capture_output=True, text=True, check=False
+            [str(eval_steps.INLINE_SLURM_DIR / tool), *args], capture_output=True, text=True, check=False
         )
 
     def _script(self, body: str) -> str:
@@ -458,7 +458,7 @@ class InlineSlurmTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("bash"), "bash is needed")
 class EvalOnlyJobTests(unittest.TestCase):
-    """The job of --attach, run with stand-ins for Slurm."""
+    """eval_job.py's script, run with stand-ins for Slurm."""
 
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -486,8 +486,8 @@ class EvalOnlyJobTests(unittest.TestCase):
         if up:
             (self.tmp / "up" / job_id).touch()
 
-    def _run(self, servers: list[dict], **kwargs) -> subprocess.CompletedProcess:
-        script = job.render_client(
+    def _run(self, servers: list, **kwargs) -> subprocess.CompletedProcess:
+        script = eval_job.render(
             servers=servers, server_logs=str(self.tmp / "server-logs"), image_commit="abc", mounts=["/repo"],
             account="a", partition="normal", time="01:00:00", job_name="j", **kwargs,
         )  # fmt: skip
@@ -497,8 +497,8 @@ class EvalOnlyJobTests(unittest.TestCase):
         )
 
     @staticmethod
-    def _group(job_id: str, *evals: str, serial: tuple = ()) -> dict:
-        return {"job": job_id, "evals": list(evals), "serial_evals": list(serial)}
+    def _group(job_id: str, *evals: str, serial: tuple = ()) -> eval_job.Server:
+        return eval_job.Server(job_id, list(evals), list(serial))
 
     def _echo(self, label: str) -> str:
         return (f'[ "${{EVAL_PREFLIGHT:-0}}" = 1 ] && exit 0; echo {label} "$EVAL_API_BASE_URL" >> {self.tmp}/ran; '
@@ -530,13 +530,13 @@ class EvalOnlyJobTests(unittest.TestCase):
         self.assertFalse((self.tmp / "cancelled").exists())
         self.assertIn("Server job 22 has ended", result.stderr)
 
-    def test_the_command_line_groups_the_evals_by_the_attach_before_them(self) -> None:
+    def test_the_command_line_groups_the_evals_by_their_servers_job(self) -> None:
         with (
             contextlib.redirect_stdout(io.StringIO()) as stdout,
-            patch.object(job, "image_published", return_value=True),
+            patch.object(eval_steps, "image_published", return_value=True),
         ):
-            self.assertEqual(job.main(["--account", "a", "--eval-image-commit", "abc", "--attach", "11", "--eval", "echo x",
-                                       "--attach", "22", "--serial-eval", "echo y", "--mount", "/store/m"]), 0)
+            self.assertEqual(eval_job.main(["--account", "a", "--eval-image-commit", "abc", "--eval", "11", "echo x",
+                                            "--serial-eval", "22", "echo y", "--mount", "/store/m"]), 0)
         script = stdout.getvalue()
 
         self.assertIn("#SBATCH --nodes=1\n", script)
@@ -546,18 +546,17 @@ class EvalOnlyJobTests(unittest.TestCase):
         first, second = script.index("attach 11 ||"), script.index("attach 22 ||")
         self.assertIn("echo x", script[first:second])
         self.assertIn("echo y", script[second:])
-        for argv in (["--attach", "x", "--eval", "e"], ["--attach", "1"], ["--eval", "e", "--attach", "1", "--eval", "f"],
-                     ["--attach", "1", "--eval", "e", "--model", "/m"]):
+        for argv in (["--eval", "x", "e"], ["--eval", "1"], [], ["--eval", "1", "e", "--parallel", "0"]):
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit):
-                    job.main(["--account", "a", "--eval-image-commit", "abc", *argv])
+                    eval_job.main(["--account", "a", "--eval-image-commit", "abc", *argv])
 
 
 class MainTests(unittest.TestCase):
     def _render_main(self, argv: list[str]) -> str:
         with (
             contextlib.redirect_stdout(io.StringIO()) as stdout,
-            patch.object(job, "image_published", return_value=True),
+            patch.object(eval_steps, "image_published", return_value=True),
         ):
             self.assertEqual(job.main(argv), 0)
         return stdout.getvalue()
@@ -603,8 +602,8 @@ class MainTests(unittest.TestCase):
             with (
                 contextlib.redirect_stdout(io.StringIO()),
                 patch.object(job.suites, "load", return_value=suite),
-                patch.object(job, "image_published", return_value=True),
-                patch.object(job.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run,
+                patch.object(eval_steps, "image_published", return_value=True),
+                patch.object(eval_steps.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run,
             ):
                 self.assertEqual(job.main([*self._suite_argv("--workdir", f"{tmp}/work"), "--submit"]), 0)
                 self.assertTrue(Path(tmp, "results", "chonk").is_dir())
@@ -665,8 +664,8 @@ class MainTests(unittest.TestCase):
         argv = self._argv("--eval-image-commit", "abc123", "--eval", "echo hi", "--mount", "/extra")
         with (
             contextlib.redirect_stdout(io.StringIO()) as stdout,
-            patch.object(job.subprocess, "run") as run,
-            patch.object(job, "image_published", return_value=True),
+            patch.object(eval_steps.subprocess, "run") as run,
+            patch.object(eval_steps, "image_published", return_value=True),
         ):
             self.assertEqual(job.main(argv), 0)
 
@@ -677,8 +676,8 @@ class MainTests(unittest.TestCase):
 
     def test_missing_image_stops_before_a_script_is_made(self) -> None:
         with (
-            patch.object(job, "eval_image_commit", return_value="abc123"),
-            patch.object(job, "image_published", return_value=False),
+            patch.object(eval_steps, "eval_image_commit", return_value="abc123"),
+            patch.object(eval_steps, "image_published", return_value=False),
             contextlib.redirect_stdout(io.StringIO()) as stdout,
         ):
             with self.assertRaisesRegex(SystemExit, "abc123 does not exist"):

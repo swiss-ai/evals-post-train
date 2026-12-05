@@ -1,6 +1,7 @@
-"""`suites serve`: one direct-serving job (scripts/direct_serving/job.py) for a setup, with the suite's rows as its evals."""
+"""`suites serve` and `suites evaluate`: the direct-serving jobs (scripts/direct_serving/) with a suite's rows as evals."""
 
 import shlex
+import sys
 
 from scripts.common.suites.runners import RUNNERS, commands
 from scripts.common.suites.schema import FRAMEWORKS
@@ -44,19 +45,18 @@ def job_argv(suite_ref, setup_name, served, evals, parallel=1, partition=None, q
 
 def evaluate_argv(servers, parallel, mounts=(), partition=None, qos=None, time=None, job_name=None,
                   cancel_servers=False, submit=False):
-    """The `job.sh` command line of the eval-only job: `servers` are (server job id, evals, serial evals)."""
-    argv = ["scripts/direct_serving/job.sh", "--parallel", str(parallel)]
+    """The command line of the eval job (scripts/direct_serving/eval_job.py): `servers` are
+    (server job id, evals, serial evals)."""
+    argv = [sys.executable, "-m", "scripts.direct_serving.eval_job", "--parallel", str(parallel)]
     for flag, value in (("--partition", partition), ("--qos", qos), ("--time", time), ("--job-name", job_name)):
         if value:
             argv += [flag, value]
     for path in dict.fromkeys(mounts):
         argv += ["--mount", path]
     for job_id, evals, serial_evals in servers:
-        argv += ["--attach", job_id]
-        for command in evals:
-            argv += ["--eval", command]
-        for command in serial_evals:
-            argv += ["--serial-eval", command]
+        for flag, commands_ in (("--eval", evals), ("--serial-eval", serial_evals)):
+            for command in commands_:
+                argv += [flag, job_id, command]
     argv += ["--cancel-servers"] if cancel_servers else []
     return [*argv, "--submit"] if submit else argv
 

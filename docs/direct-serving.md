@@ -18,12 +18,12 @@ The server and the router listen on the node's network address and have no authe
 
 ## The eval job: one node for several servers
 
-`--attach JOB_ID` (repeatable) makes a one-node job that serves nothing: the `--eval` and `--serial-eval` commands after an `--attach` run against the server of that `--serve-only` job, as they would inside a serving job (preflight first, the prebuilt eval image, lm-eval's jobs in place, `--parallel N` per server, `$EVAL_API_BASE_URL`). The groups of the servers run side by side, so judge endpoints, helper models and sandboxes see every group's load at once. `OPENAI_API_KEY` is set to `local` too (unless set): the servers check no key.
+`scripts/direct_serving/eval_job.py` makes a one-node job that serves nothing: each `--eval JOB_ID COMMAND` (and `--serial-eval`) runs against the server of that `--serve-only` job, as it would inside a serving job (preflight first, the prebuilt eval image, lm-eval's jobs in place, `--parallel N` per server, `$EVAL_API_BASE_URL`). The groups of the servers run side by side, so judge endpoints, helper models and sandboxes see every group's load at once. `OPENAI_API_KEY` is set to `local` too (unless set): the servers check no key. It needs no venv: `python3.11 -m scripts.direct_serving.eval_job` on a Clariden login node.
 
 - It is submitted with `--dependency=after:` on the server jobs, so it takes no node while they queue; then it waits for each server's `endpoint_url` (read from `logs/` under `--workdir`, so submit both with the same one).
 - A server job that ends stops the commands against it, which then fail; the other groups go on. The job ends with status 1 if any command failed.
 - `--cancel-servers` cancels a server's job once every command against it has succeeded; otherwise it keeps serving.
-- `--time` (default 12:00:00) is its only limit; `--mount` the models' directories (for their tokenizers) and where results go.
+- `--time` (default 12:00:00) is its only limit; `--mount` the models' directories (for their tokenizers) and where results go. It takes the other Slurm and image options of `job.py`.
 
 For a suite, [`suites evaluate`](suites.md#serving-first-serve---serve-only-and-evaluate) writes this command.
 
@@ -122,7 +122,6 @@ The Chonk setups' `serving` arguments need the `apertus-common` plugin, which th
 | `--eval-image-commit` | The [prebuilt eval image](lm-eval-harness.md#prebuilt-evaluation-image-no-installs-at-run-time) the commands run in. Default: the last commit of this checkout that changed what the image is built from (`containers/Dockerfile.eval`, `requirements/`, the workflow), since CI builds an image only for those. The job refuses to start when ghcr does not have it yet (its build is still running, or the commit was never pushed), and writes the EDF that starts it. |
 | `--mount` | A directory to mount in the eval image besides this checkout, `/users/$USER`, the scratch directories, the model's directory (`--model`, or the setup's `launch.model_path`; so the evals can read its tokenizer) and the suite's `results_dir` (so the evals' results outlive the job; `--submit` creates it). A directory one of the others already holds is skipped. Repeatable. |
 | `--serve-only` | Run no evals, [only serve](#serving-only-evals-in-jobs-of-their-own). |
-| `--attach JOB_ID`, `--cancel-servers` | [Serve nothing and evaluate against `--serve-only` jobs](#the-eval-job-one-node-for-several-servers). |
 | `--parallel N` | Run up to N of the `--eval` commands at once against the server (default: the setup's `launch.parallel` with `--suite`/`--setup`, else 1: one after another, each starting when the one before it is done). A small command (a `--limit` smoke) uses a fraction of what the server can take, so this is the way to use it. They start in the order given, share the server and its settings, and must not write to the same output directory. Each output line carries `[eval N]`; `== eval N finished` marks the end. |
 | `--serial-eval COMMAND` | Like `--eval`, repeatable, but run one at a time **after** every `--eval` has finished (numbered after them). For the heavy agentic or sandboxed commands (tau2, BFCL, Harbor) that should not run beside others. At least one `--eval` or `--serial-eval` is needed, unless `--serve-only`. |
 | `--time` | The model's load plus every command (the job has no other limit), or how long a `--serve-only` job serves. |

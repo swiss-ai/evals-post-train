@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
 from pathlib import Path
 from unittest import mock
 
@@ -662,8 +661,7 @@ class SuiteTests(unittest.TestCase):
     def test_serve_only_makes_one_serving_job_per_setup_and_no_rows(self):
         code, out, err = self._main("serve", SUITE, "--setup", "chonk-lc-16k-v0.2-sft", "--setup", THINK, "--serve-only")
         jobs = [shlex.split(line) for line in out.splitlines()]
-        if code:  # THINK has no launch block in every suite
-            self.fail(err)
+        self.assertEqual(code, 0, err)
         self.assertEqual([job[job.index("--setup") + 1] for job in jobs], ["chonk-lc-16k-v0.2-sft", THINK])
         for job in jobs:
             self.assertIn("--serve-only", job)
@@ -673,7 +671,7 @@ class SuiteTests(unittest.TestCase):
 
     def test_a_failed_serve_only_submission_names_the_servers_already_submitted(self):
         done = [subprocess.CompletedProcess([], 0, stdout="41\n"), subprocess.CompletedProcess([], 1, stdout="")]
-        with patch("subprocess.run", side_effect=done):
+        with mock.patch("subprocess.run", side_effect=done):
             code, _, err = self._main("serve", SUITE, "--setup", "chonk-lc-16k-v0.2-sft", "--setup", THINK, "--serve-only", "--submit")
         self.assertEqual(code, 1)
         self.assertIn("--server chonk-lc-16k-v0.2-sft=41", err)
@@ -683,14 +681,13 @@ class SuiteTests(unittest.TestCase):
                                     "--framework", "inspect", "--cancel-servers")
         self.assertEqual(code, 0, err)
         argv = shlex.split(out)
-        self.assertEqual(argv[0], "scripts/direct_serving/job.sh")
-        self.assertEqual([argv[i + 1] for i, word in enumerate(argv) if word == "--attach"], ["11", "22"])
+        self.assertEqual(argv[1:3], ["-m", "scripts.direct_serving.eval_job"])
         self.assertIn("--cancel-servers", argv)
-        first, second = (i for i, word in enumerate(argv) if word == "--attach")
-        rows = lambda words: [w for w in words if "run_inspect_eval" in w]
-        self.assertEqual(len(rows(argv[first:second])), len(rows(argv[second:])))
-        self.assertTrue(all("--model chonk-lc-16k-v0.2-sft " in row for row in rows(argv[first:second])))
-        self.assertTrue(all(f"--model {THINK} " in row for row in rows(argv[second:])))
+        rows = {job: [argv[i + 2] for i, word in enumerate(argv) if word == "--eval" and argv[i + 1] == job] for job in ("11", "22")}
+        self.assertEqual(len(rows["11"]), len(rows["22"]))
+        self.assertTrue(rows["11"])
+        self.assertTrue(all("--model chonk-lc-16k-v0.2-sft " in row for row in rows["11"]))
+        self.assertTrue(all(f"--model {THINK} " in row for row in rows["22"]))
         self.assertEqual(self._main("evaluate", SUITE, "--server", "chonk-lc-16k-v0.2-sft=abc")[0], 1)
 
     def test_serve_refuses_what_cannot_run(self):
