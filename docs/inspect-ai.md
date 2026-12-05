@@ -217,8 +217,9 @@ INSPECT_HTTP_POOL_KEEPALIVE_CONNECTIONS=0 JUDGE_BASE_URL=http://<node>:8002/v1 J
 
 The metrics are those of the authors' `scripts_evaluation/evaluate_run.py`: `accuracy`, `recall` (the share of a question's evidence documents that its searches returned), `search_calls` and `calibration_error`. Accuracy, recall and calibration error are fractions; the authors give them in percent. The first run downloads about 4.5 GB into the Hugging Face cache: the questions and the corpus. The retriever downloads its index, 2.2 GB.
 
-An episode is long: dozens of model calls, with a conversation that grows to the model's context. Two settings keep a run fast:
+An episode is long: dozens of model calls, with a conversation that grows to the model's context. Three settings keep a run fast:
 
+- The model's server: the retriever runs on CPUs, so the server can give the GPUs' memory to its KV cache (`--gpu-memory-utilization`), and a larger cache holds more episodes. A server with several data-parallel engines needs `scripts/direct_serving/router.py` in front ([Several replicas](direct-serving.md#several-replicas)): it sends each episode back to the engine that holds its conversation.
 - `--max-connections`: at most as many episodes as the server's KV cache holds together (its size is in the server's log). Otherwise the cache drops the conversations that wait for a search, and each next call reads its whole conversation again.
 - `-- --no-log-realtime` where the home directory is on a network file system, as on Clariden: Inspect writes the live events of each episode to a SQLite file in `$HOME`, and these writes stop all episodes.
 
