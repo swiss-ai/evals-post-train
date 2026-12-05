@@ -28,10 +28,10 @@ def eval_commands(suite, setup_name, served, frameworks=(), tasks=(), limit=None
 
 
 def job_argv(suite_ref, setup_name, served, evals, parallel=1, partition=None, qos=None, time=None, job_name=None,
-             submit=False, serial_evals=()):
+             submit=False, serial_evals=(), serve_only=False):
     """The `job.sh` command line of the serving job: the setup's launch block says how the model is served."""
     argv = ["scripts/direct_serving/job.sh", "--suite", suite_ref, "--setup", setup_name, "--served-model-name", served,
-            "--parallel", str(parallel)]
+            *(["--serve-only"] if serve_only else ["--parallel", str(parallel)])]
     for flag, value in (("--partition", partition), ("--qos", qos), ("--time", time), ("--job-name", job_name)):
         if value:
             argv += [flag, value]
@@ -39,6 +39,25 @@ def job_argv(suite_ref, setup_name, served, evals, parallel=1, partition=None, q
         argv += ["--eval", command]
     for command in serial_evals:
         argv += ["--serial-eval", command]
+    return [*argv, "--submit"] if submit else argv
+
+
+def evaluate_argv(servers, parallel, mounts=(), partition=None, qos=None, time=None, job_name=None,
+                  cancel_servers=False, submit=False):
+    """The `job.sh` command line of the eval-only job: `servers` are (server job id, evals, serial evals)."""
+    argv = ["scripts/direct_serving/job.sh", "--parallel", str(parallel)]
+    for flag, value in (("--partition", partition), ("--qos", qos), ("--time", time), ("--job-name", job_name)):
+        if value:
+            argv += [flag, value]
+    for path in dict.fromkeys(mounts):
+        argv += ["--mount", path]
+    for job_id, evals, serial_evals in servers:
+        argv += ["--attach", job_id]
+        for command in evals:
+            argv += ["--eval", command]
+        for command in serial_evals:
+            argv += ["--serial-eval", command]
+    argv += ["--cancel-servers"] if cancel_servers else []
     return [*argv, "--submit"] if submit else argv
 
 

@@ -1,4 +1,4 @@
-"""`python -m scripts.common.suites`: list, show, plan, flags, run and serve."""
+"""`python -m scripts.common.suites`: list, show, plan, flags, run, serve and evaluate."""
 
 import argparse
 import os
@@ -8,8 +8,8 @@ import sys
 
 from scripts.common.suites.flags import flags_for, sampling_for
 from scripts.common.suites.runners import commands
-from scripts.common.suites.serve import check_frameworks, eval_commands, job_argv
-from scripts.common.suites.schema import REPO_ROOT, load, setup, suite_names
+from scripts.common.suites.serve import check_frameworks, eval_commands, evaluate_argv, job_argv
+from scripts.common.suites.schema import REPO_ROOT, launch_for, load, setup, suite_names
 
 
 def plan(suite, setup_name):
@@ -51,9 +51,10 @@ def main(argv=None):
     run_p.add_argument("--qos")
     run_p.add_argument("--partition")
     run_p.add_argument("--submit", action="store_true", help="run the commands (default: print them)")
-    serve_p = sub.add_parser("serve", help="one direct-serving job: serve a setup's model and run its rows against it")
+    serve_p = sub.add_parser("serve", help="one direct-serving job per setup: serve its model and run its rows against it, or only serve it")
     serve_p.add_argument("suite")
-    serve_p.add_argument("--setup", required=True)
+    serve_p.add_argument("--setup", action="append", required=True, help="repeatable: one job each")
+    serve_p.add_argument("--serve-only", action="store_true", help="run no rows: serve for an `evaluate` job")
     serve_p.add_argument("--served-name", help="the name the model is served under (default: the setup's name)")
     serve_p.add_argument("--parallel", type=int, metavar="N", help="run up to N of the parallel-safe rows (lm_eval, inspect) at once (default: the setup's launch.parallel, else 1); the others follow one at a time")
     serve_p.add_argument("--framework", action="append", default=[], help="only the rows of this framework, repeatable")
@@ -66,6 +67,21 @@ def main(argv=None):
     serve_p.add_argument("--time", help="the job's time limit (default: the setup's launch block)")
     serve_p.add_argument("--job-name")
     serve_p.add_argument("--submit", action="store_true", help="submit the job (default: print the command)")
+    eval_p = sub.add_parser("evaluate", help="one one-node job that runs the rows against models that `serve --serve-only` jobs serve")
+    eval_p.add_argument("suite")
+    eval_p.add_argument("--server", action="append", required=True, metavar="SETUP=JOB_ID", help="a setup and the job serving it, repeatable")
+    eval_p.add_argument("--parallel", type=int, metavar="N", help="run up to N of the parallel-safe rows (lm_eval, inspect) at once against each server (default: the setups' launch.parallel, else 1)")
+    eval_p.add_argument("--framework", action="append", default=[], help="only the rows of this framework, repeatable")
+    eval_p.add_argument("--task", action="append", default=[], help="only the rows of this task, repeatable")
+    eval_p.add_argument("--helper-url", help="endpoint of the helper model (tau2's simulated user and judge)")
+    eval_p.add_argument("--limit", type=int)
+    eval_p.add_argument("--no-wandb", action="store_true")
+    eval_p.add_argument("--partition")
+    eval_p.add_argument("--qos")
+    eval_p.add_argument("--time", help="the job's time limit (default 12:00:00)")
+    eval_p.add_argument("--job-name")
+    eval_p.add_argument("--cancel-servers", action="store_true", help="cancel a server's job once all its rows have succeeded")
+    eval_p.add_argument("--submit", action="store_true", help="submit the job (default: print the command)")
     args = parser.parse_args(argv)
     try:
         if args.command == "list":
@@ -114,23 +130,72 @@ def main(argv=None):
                         raise ValueError(f"{row['setup']} / {row['label']} failed ({done.returncode}); the later launches were not started")
         elif args.command == "serve":
             suite = load(args.suite)
-            setup(suite, args.setup)
+            for name in args.setup:
+                setup(suite, name)
+            if len(set(args.setup)) != len(args.setup):
+                raise ValueError("--setup: each setup once")
+            if args.served_name and (len(args.setup) > 1 or args.serve_only):
+                raise ValueError("--served-name goes with one setup and its own rows; `evaluate` calls a model by its setup's name")
+            if args.serve_only and (args.framework or args.task or args.parallel or args.helper_url or args.limit or args.no_wandb):
+                raise ValueError("--serve-only runs no rows: give the row options to `evaluate`")
             check_frameworks(args.framework)
             if args.parallel is not None and args.parallel < 1:
                 raise ValueError("--parallel must be at least 1")
-            parallel = args.parallel or setup(suite, args.setup).get("launch", {}).get("parallel", 1)
-            served = args.served_name or args.setup
-            evals, serial = eval_commands(suite, args.setup, served, args.framework, args.task, args.limit,
-                                          args.no_wandb, args.helper_url, fetch=args.submit)
-            job = job_argv(args.suite, args.setup, served, evals, parallel, args.partition, args.qos, args.time,
-                           args.job_name, args.submit, serial)
-            print(f"1 job serving {args.setup}: {len(evals)} evals up to {parallel} at a time, then "
-                  f"{len(serial)} one at a time", file=sys.stderr)
-            print(shlex.join(job))
+            jobs = []
+            for name in args.setup:
+                served = args.served_name or name
+                parallel = args.parallel or setup(suite, name).get("launch", {}).get("parallel", 1)
+                evals, serial = ([], []) if args.serve_only else eval_commands(
+                    suite, name, served, args.framework, args.task, args.limit, args.no_wandb, args.helper_url, fetch=args.submit)
+                job = job_argv(args.suite, name, served, evals, parallel, args.partition, args.qos, args.time,
+                               args.job_name, args.submit, serial, args.serve_only)
+                what = "only serving" if args.serve_only else f"{len(evals)} evals up to {parallel} at a time, then {len(serial)} one at a time"
+                jobs.append((name, job, what))
+            ids = []
+            for name, job, what in jobs:
+                print(f"1 job serving {name}: {what}", file=sys.stderr)
+                print(shlex.join(job), flush=True)
+                if args.submit:
+                    done = subprocess.run(job, cwd=REPO_ROOT, stdout=subprocess.PIPE if args.serve_only else None, text=True)
+                    if done.returncode:
+                        raise ValueError(f"the serving job of {name} was not submitted ({done.returncode}); the later ones were not either")
+                    if args.serve_only:
+                        ids.append(f"--server {name}={done.stdout.strip()}")
+            if ids:
+                print(f"submitted. Evaluate them with: python -m scripts.common.suites evaluate {args.suite} {' '.join(ids)} --submit")
+        elif args.command == "evaluate":
+            suite = load(args.suite)
+            check_frameworks(args.framework)
+            if args.parallel is not None and args.parallel < 1:
+                raise ValueError("--parallel must be at least 1")
+            attached = {}
+            for item in args.server:
+                name, _, job_id = item.partition("=")
+                if not job_id.isdigit() or name in attached:
+                    raise ValueError(f"--server must be SETUP=JOB_ID, once per setup (got {item!r})")
+                setup(suite, name)
+                attached[name] = job_id
+            launches = {name: launch_for(suite, name) for name in attached}
+            parallel = args.parallel or min(launch.get("parallel", 1) for launch in launches.values())
+            servers, count = [], 0
+            for name, job_id in attached.items():
+                evals, serial = eval_commands(suite, name, name, args.framework, args.task, args.limit, args.no_wandb,
+                                              args.helper_url, fetch=args.submit)
+                servers.append((job_id, evals, serial))
+                count += len(evals) + len(serial)
+            results_dir = suite.get("results_dir")
+            mounts = [launch["model_path"] for launch in launches.values()] + ([results_dir] if results_dir else [])
+            job = evaluate_argv(servers, parallel, mounts, args.partition, args.qos, args.time, args.job_name,
+                                args.cancel_servers, args.submit)
+            print(f"1 eval job for {len(attached)} server{'s' * (len(attached) != 1)}: {count} evals, up to {parallel} "
+                  "at a time against each", file=sys.stderr)
+            print(shlex.join(job), flush=True)
             if args.submit:
+                if results_dir:
+                    os.makedirs(results_dir, exist_ok=True)  # a mount whose source is missing fails the job at start
                 done = subprocess.run(job, cwd=REPO_ROOT)
                 if done.returncode:
-                    raise ValueError(f"the serving job was not submitted ({done.returncode})")
+                    raise ValueError(f"the eval job was not submitted ({done.returncode})")
         else:
             print(shlex.join(flags_for(load(args.suite), args.setup, args.task, fetch=True)))
     except (ValueError, OSError) as exc:

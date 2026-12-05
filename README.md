@@ -126,7 +126,7 @@ The examples above are smoke tests, hence `--no-wandb`. Otherwise all four frame
 
 ## Serving only, evals in separate jobs
 
-Serve each model once, for as long as your evals need, and launch each benchmark as its own CPU job against it. Run everything on a Clariden login node, from this checkout.
+Serve each model once, for as long as your evals need, then run the evals against it from other jobs: single benchmarks, or a whole suite from one job. Run everything on a Clariden login node, from this checkout.
 
 **1. Launch the model**, one job per model, on as many nodes as you want (`--nodes` per server, `--replicas` servers behind one URL). The `normal` partition allows up to 12 h; 24 h needs a partition that does.
 
@@ -145,7 +145,7 @@ cat ~/.sml/logs/$JOB/endpoint_url      # http://<node>:8080/v1 (port 8090 with r
 URL=$(cat ~/.sml/logs/$JOB/endpoint_url)
 ```
 
-**3. Launch the evals**, one command per benchmark, each submitting its own jobs. They need no GPU, but Clariden's partitions give every job a whole node. The server needs no key: `TARGET_API_KEY=local` (lm-eval: `OPENAI_API_KEY=local`) keeps your CSCS key from being sent to it.
+**3. Launch the evals**, one command per benchmark, each submitting its own jobs (for many benchmarks use [one eval job](#a-whole-suite-against-several-models) instead). They need no GPU, but Clariden's partitions give every job a whole node. The server needs no key: `TARGET_API_KEY=local` (lm-eval: `OPENAI_API_KEY=local`) keeps your CSCS key from being sent to it.
 
 ```bash
 OPENAI_API_KEY=local bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot \
@@ -157,15 +157,24 @@ TARGET_API_KEY=local sbatch scripts/inspect_ai/run_inspect_eval.sbatch --task gs
 
 **4. Cancel the server** once the evals are done: `scancel $JOB`. It does not end by itself before its time limit.
 
-**A whole suite** works the same way: serve one of its setups (`--suite`/`--setup` fill in checkpoint, nodes, replicas and server arguments), then `suites run` launches one job per benchmark. `--model SETUP=SERVED_NAME` uses the setup's name, which is what the server answers to. One `suites run` takes one URL, so run it once per served model. The `sft` suite's tau2 rows also need a gpt-oss-120b helper server, itself a `--serve-only` job ([how](docs/custom-tau2.md#the-user-and-judge-model-of-apertus2chonkposttrainsft)).
+### A whole suite against several models
+
+Serve x models of a suite, then run its y benchmarks against all of them from **one** one-node eval job: x × y scores on the models' nodes plus one.
 
 ```bash
-scripts/direct_serving/job.sh --suite apertus2/chonk/posttrain/sft --setup chonk-lc-16k-v0.2-sft \
-  --time 12:00:00 --serve-only --submit      # 20 nodes; prints the job id
-# once it is ready: URL=$(cat ~/.sml/logs/<job id>/endpoint_url)
-OPENAI_API_KEY=local TARGET_API_KEY=local python -m scripts.common.suites run apertus2/chonk/posttrain/sft \
-  --api-base-url "$URL" --helper-url <helper URL> --model chonk-lc-16k-v0.2-sft=chonk-lc-16k-v0.2-sft   # add --submit to launch
+# 1. one serving job per model: checkpoint, nodes and server arguments come from the setup
+#    (sft.json takes its setups from models_serving.json; `suites show <suite>` lists them)
+python -m scripts.common.suites serve apertus2/chonk/posttrain/sft \
+  --setup chonk-lc-16k-v0.2-sft --setup chonk-lc-131k-v0.3-iter_0017903 \
+  --serve-only --time 12:00:00 --submit      # 20 nodes each; ends with the next command, job ids filled in
+
+# 2. one eval job for all of them (it starts once the servers have, and waits until they are ready)
+python -m scripts.common.suites evaluate apertus2/chonk/posttrain/sft \
+  --server chonk-lc-16k-v0.2-sft=<job id> --server chonk-lc-131k-v0.3-iter_0017903=<job id> \
+  --helper-url <helper URL> --cancel-servers --submit
 ```
+
+The eval job runs the models side by side: against each, up to `--parallel` lm-eval and Inspect rows at once (default: the setups' `launch.parallel`), then BFCL, tau2 and Harbor rows one at a time. `--framework` and `--task` select rows, e.g. to rerun the ones that failed or did not fit into the job's time limit (`--time`, default 12 h); `--limit` and `--no-wandb` make a smoke run. A failed row does not stop the others. `--cancel-servers` cancels a model's server once all its rows have succeeded. The tau2 rows need the gpt-oss-120b helper server, one more `--serve-only` job ([how](docs/custom-tau2.md#the-user-and-judge-model-of-apertus2chonkposttrainsft)). How long the whole suite takes, and how many models one eval node can drive, has not been measured.
 
 An eval job still queued or running when the server ends fails, so give the server enough time for the queue too. The server has no authentication: anyone who reaches its node on the cluster network can use it.
 

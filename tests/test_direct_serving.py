@@ -188,13 +188,13 @@ run_all 1 4 a b
         self.assertEqual(result.stdout.splitlines(), ["ran 4 a", "ran 5 b"])
 
     def test_run_eval_prefixes_both_streams_and_prints_every_line_before_finished(self) -> None:
-        function = re.search(r"^run_eval\(\) \{\n.*?^\}\n", job._FOOTER, re.MULTILINE | re.DOTALL).group(0)
+        function = re.search(r"^run_eval\(\) \{\n.*?^\}\n", job.run_eval_function(), re.MULTILINE | re.DOTALL).group(0)
         body = f"""
 nodes=(n); eval_edf=x
 server_alive() {{ return 0; }}
 server_log_tail() {{ :; }}
 srun() {{ while [ "$1" != bash ]; do shift; done; "$@"; }}
-{function.replace("@@FORWARD_TERM@@", str(job.FORWARD_TERM))}
+{function}
 run_eval 7 'echo out; echo err >&2; sleep 0.3; echo last; exit 4'
 echo "rc=$?"
 """
@@ -454,6 +454,101 @@ class InlineSlurmTests(unittest.TestCase):
         result = self._run("srun", "--environment", "/edf.toml", "-N", "1", "--overlap", "echo", "hi")
 
         self.assertEqual((result.stdout, result.returncode), ("hi\n", 0))
+
+
+@unittest.skipUnless(shutil.which("bash"), "bash is needed")
+class EvalOnlyJobTests(unittest.TestCase):
+    """The job of --attach, run with stand-ins for Slurm."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.tmp = Path(directory.name)
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        self._tool("scontrol", "echo nid1")
+        # a server job is there while its file is; `srun` runs the command here, in place of the eval image
+        self._tool("squeue", f'while [ "$1" != -j ]; do shift; done; [ ! -e {self.tmp}/up/$2 ] || echo $2')
+        self._tool("srun", 'while [ "$1" != bash ]; do shift; done; exec "$@"')
+        self._tool("scancel", f'echo "$1" >> {self.tmp}/cancelled')
+        self._tool("timeout", 'shift; exec "$@"')
+        (self.tmp / "up").mkdir()
+
+    def _tool(self, name: str, body: str) -> None:
+        path = self.bin / name
+        path.write_text(f"#!/bin/bash\n{body}\n")
+        path.chmod(0o755)
+
+    def _server(self, job_id: str, url: str, up: bool = True) -> None:
+        logs = self.tmp / "server-logs" / job_id
+        logs.mkdir(parents=True)
+        (logs / "endpoint_url").write_text(url + "\n")
+        if up:
+            (self.tmp / "up" / job_id).touch()
+
+    def _run(self, servers: list[dict], **kwargs) -> subprocess.CompletedProcess:
+        script = job.render_client(
+            servers=servers, server_logs=str(self.tmp / "server-logs"), image_commit="abc", mounts=["/repo"],
+            account="a", partition="normal", time="01:00:00", job_name="j", **kwargs,
+        )  # fmt: skip
+        return subprocess.run(
+            ["bash"], input=script, cwd=self.tmp, capture_output=True, text=True, check=False, timeout=60,
+            env={"PATH": f"{self.bin}:/usr/bin:/bin", "SLURM_JOB_ID": "9", "SLURM_NODELIST": "nid1"},
+        )
+
+    @staticmethod
+    def _group(job_id: str, *evals: str, serial: tuple = ()) -> dict:
+        return {"job": job_id, "evals": list(evals), "serial_evals": list(serial)}
+
+    def _echo(self, label: str) -> str:
+        return f'[ "${{EVAL_PREFLIGHT:-0}}" = 1 ] && exit 0; echo {label} "$EVAL_API_BASE_URL" >> {self.tmp}/ran'
+
+    def test_each_server_gets_its_own_evals_at_its_own_url_and_is_cancelled_when_they_succeed(self) -> None:
+        self._server("11", "http://a:8090/v1")
+        self._server("22", "http://b:8090/v1")
+
+        result = self._run([self._group("11", self._echo("one"), serial=(self._echo("two"),)),
+                            self._group("22", self._echo("one"))], parallel=2, cancel_servers=True)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(sorted((self.tmp / "ran").read_text().splitlines()),
+                         ["one http://a:8090/v1", "one http://b:8090/v1", "two http://a:8090/v1"])
+        self.assertEqual(sorted((self.tmp / "cancelled").read_text().split()), ["11", "22"])
+
+    def test_a_failed_eval_keeps_its_server_and_an_ended_server_runs_nothing(self) -> None:
+        self._server("11", "http://a:8090/v1")
+        self._server("22", "http://b:8090/v1", up=False)
+        failing = '[ "${EVAL_PREFLIGHT:-0}" = 1 ] && exit 0; exit 3'
+
+        result = self._run([self._group("11", failing, self._echo("after")), self._group("22", self._echo("never"))],
+                           cancel_servers=True)
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual((self.tmp / "ran").read_text().splitlines(), ["after http://a:8090/v1"])
+        self.assertFalse((self.tmp / "cancelled").exists())
+        self.assertIn("Server job 22 has ended", result.stderr)
+
+    def test_the_command_line_groups_the_evals_by_the_attach_before_them(self) -> None:
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+            patch.object(job, "image_published", return_value=True),
+        ):
+            self.assertEqual(job.main(["--account", "a", "--eval-image-commit", "abc", "--attach", "11", "--eval", "echo x",
+                                       "--attach", "22", "--serial-eval", "echo y", "--mount", "/store/m"]), 0)
+        script = stdout.getvalue()
+
+        self.assertIn("#SBATCH --nodes=1\n", script)
+        self.assertIn("#SBATCH --dependency=after:11:22\n", script)
+        self.assertIn("#SBATCH --time=12:00:00\n", script)
+        self.assertIn('    "/store/m"', script)
+        first, second = script.index("attach 11 ||"), script.index("attach 22 ||")
+        self.assertIn("echo x", script[first:second])
+        self.assertIn("echo y", script[second:])
+        for argv in (["--attach", "x", "--eval", "e"], ["--attach", "1"], ["--eval", "e", "--attach", "1", "--eval", "f"],
+                     ["--attach", "1", "--eval", "e", "--model", "/m"]):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    job.main(["--account", "a", "--eval-image-commit", "abc", *argv])
 
 
 class MainTests(unittest.TestCase):

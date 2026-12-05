@@ -260,6 +260,47 @@ def _fill(template: str, **values: str) -> str:
     return re.sub(r"@@(\w+)@@", lambda match: values[match.group(1)], template)
 
 
+# run_eval, for both jobs. The caller defines server_alive, server_log_tail, nodes and eval_edf.
+_RUN_EVAL = r"""failed=0
+
+# run_eval <number> <command>: the command in the eval image on the head node, beside
+# the server. Stopped if the server dies, which it would otherwise call until the time limit.
+# Its output lines carry [eval <number>]: each stream goes through its own sed on a fifo, and the
+# function waits for both seds, so no line comes after the "finished" line or is lost at the job's end.
+run_eval() {
+    echo "== eval $1: $2"
+    local fifos eval_pid out_pid err_pid rc=0
+    fifos=$(mktemp -d)
+    mkfifo "$fifos/out" "$fifos/err"
+    sed -u "s/^/[eval $1] /" < "$fifos/out" &
+    out_pid=$!
+    sed -u "s/^/[eval $1] /" < "$fifos/err" >&2 &
+    err_pid=$!
+    srun --overlap --nodes=1 --ntasks=1 --nodelist="${nodes[0]}" \
+        --environment="$eval_edf" bash @@FORWARD_TERM@@ "$2" > "$fifos/out" 2> "$fifos/err" &
+    eval_pid=$!
+    while kill -0 "$eval_pid" 2>/dev/null; do
+        if ! server_alive; then
+            echo "The model server exited during eval $1; stopping it" >&2
+            server_log_tail
+            kill "$eval_pid" 2>/dev/null || true
+            rc=1
+            break
+        fi
+        sleep 5
+    done
+    local status=0
+    wait "$eval_pid" || status=$?
+    (( rc )) || rc=$status
+    wait "$out_pid" "$err_pid" || true
+    rm -rf "$fifos"
+    echo "== eval $1 finished with code $rc at $(date)"
+    return "$rc"
+}
+
+"""
+
+
 # Raw text with @@NAME@@ marks, so it reads as bash. `nodes`, `critical_pids` and
 # `health_checker_pid` come from model-launch's script above it.
 _FOOTER = r"""
@@ -308,44 +349,7 @@ until ready; do
 done
 echo "The model server is ready after ${waited}s"
 
-failed=0
-
-# run_eval <number> <command>: the command in the eval image on the head node, beside
-# the server. Stopped if the server dies, which it would otherwise call until the time limit.
-# Its output lines carry [eval <number>]: each stream goes through its own sed on a fifo, and the
-# function waits for both seds, so no line comes after the "finished" line or is lost at the job's end.
-run_eval() {
-    echo "== eval $1: $2"
-    local fifos eval_pid out_pid err_pid rc=0
-    fifos=$(mktemp -d)
-    mkfifo "$fifos/out" "$fifos/err"
-    sed -u "s/^/[eval $1] /" < "$fifos/out" &
-    out_pid=$!
-    sed -u "s/^/[eval $1] /" < "$fifos/err" >&2 &
-    err_pid=$!
-    srun --overlap --nodes=1 --ntasks=1 --nodelist="${nodes[0]}" \
-        --environment="$eval_edf" bash @@FORWARD_TERM@@ "$2" > "$fifos/out" 2> "$fifos/err" &
-    eval_pid=$!
-    while kill -0 "$eval_pid" 2>/dev/null; do
-        if ! server_alive; then
-            echo "The model server exited during eval $1; stopping it" >&2
-            server_log_tail
-            kill "$eval_pid" 2>/dev/null || true
-            rc=1
-            break
-        fi
-        sleep 5
-    done
-    local status=0
-    wait "$eval_pid" || status=$?
-    (( rc )) || rc=$status
-    wait "$out_pid" "$err_pid" || true
-    rm -rf "$fifos"
-    echo "== eval $1 finished with code $rc at $(date)"
-    return "$rc"
-}
-
-@@WORK@@
+@@RUN_EVAL@@@@WORK@@
 """
 
 
@@ -396,7 +400,7 @@ preflight() {
 }
 @@CHECKS@@
 if (( preflight_failed )); then
-    echo "Not loading the model: fix the above and submit again." >&2
+    echo "@@REFUSAL@@: fix the above and submit again." >&2
     exit 1
 fi
 """
@@ -441,17 +445,36 @@ def eval_command(command: str) -> str:
             f"PATH={shlex.quote(str(INLINE_SLURM_DIR))}:$PATH && {command}")
 
 
-def preamble(edf: str, evals: list[str], replicas: int = 1) -> str:
+def preamble(
+    edf: str, evals: list[str], replicas: int = 1, api_base_url: str | None = None, refusal: str = "Not loading the model"
+) -> str:
     checks = "\n".join(
         f"preflight {number} {shlex.quote(eval_command(command))}" for number, command in enumerate(evals, start=1)
     )
     return _fill(
         _PREFLIGHT,
         EDF=edf,
-        API_BASE_URL=shlex.quote(f"http://127.0.0.1:{server_port(replicas)}/v1"),
+        API_BASE_URL=shlex.quote(api_base_url or f"http://127.0.0.1:{server_port(replicas)}/v1"),
+        REFUSAL=refusal,
         PREFLIGHT_TIMEOUT=str(PREFLIGHT_TIMEOUT_SECONDS),
         CHECKS=checks,
     )
+
+
+def run_eval_function() -> str:
+    return _fill(_RUN_EVAL, FORWARD_TERM=shlex.quote(str(FORWARD_TERM)))
+
+
+def run_calls(parallel: int, evals: list[str], serial_evals: list[str], first: int = 1) -> str:
+    """`evals` up to `parallel` at a time, then `serial_evals` one after another; numbered from `first` in that order."""
+
+    def call(limit: int, number: int, commands: list[str]) -> str:
+        return f"run_all {limit} {number} \\\n" + " \\\n".join(f"    {shlex.quote(eval_command(c))}" for c in commands)
+
+    calls = [call(parallel, first, evals)] if evals else []
+    if serial_evals:
+        calls.append(call(1, first + len(evals), list(serial_evals)))
+    return "\n".join(calls)
 
 
 def footer(
@@ -460,21 +483,15 @@ def footer(
     """`evals` run up to `parallel` at a time, then `serial_evals` one after another; numbered in that order.
     With neither, the job only serves."""
 
-    def call(limit: int, first: int, commands: list[str]) -> str:
-        return f"run_all {limit} {first} \\\n" + " \\\n".join(f"    {shlex.quote(eval_command(c))}" for c in commands)
-
-    calls = [call(parallel, 1, evals)] if evals else []
-    if serial_evals:
-        calls.append(call(1, len(evals) + 1, list(serial_evals)))
-    if calls:
-        work = _fill(_RUN_EVALS, SCHEDULE=_SCHEDULE, EVALS="\n".join(calls))
+    if evals or serial_evals:
+        work = _fill(_RUN_EVALS, SCHEDULE=_SCHEDULE, EVALS=run_calls(parallel, evals, serial_evals))
     else:
         work = _fill(_SERVE, PORT=str(server_port(replicas)), POLL=str(HEALTH_POLL_SECONDS))
     return _fill(
         _FOOTER,
         HEALTH_URL=f"http://127.0.0.1:{server_port(replicas)}/health",
         ROUTER=router_step(replicas, ranks),
-        FORWARD_TERM=shlex.quote(str(FORWARD_TERM)),
+        RUN_EVAL=run_eval_function(),
         READY_TIMEOUT=str(ready_timeout),
         POLL=str(HEALTH_POLL_SECONDS),
         WORK=work,
@@ -506,6 +523,132 @@ def render(
         + serving_half(launch_args)
         + footer(evals, ready_timeout, parallel, serial_evals, replicas, data_parallel_size(launch_args.framework_args))
     )
+
+
+# What stands for the servers' URLs while the eval-only job preflights its commands: they are not up yet.
+PENDING_URL = "http://server-not-up-yet/v1"
+
+# The eval-only job (--attach): one group per server job, side by side, each running its commands against the URL
+# that server wrote (_SERVE). A server that ends stops its group's commands; the other groups go on.
+_CLIENT = r"""
+nodes=($(scontrol show hostnames "$SLURM_NODELIST"))
+
+# server_ended <job id>: the job is neither queued nor running. A Slurm that cannot be asked says nothing about it.
+server_ended() {
+    local out
+    if out=$(squeue -h -j "$1" -t PD,CF,R -o %i 2>&1); then
+        [[ -z "$out" ]]
+    else
+        [[ "$out" == *"Invalid job id"* ]]
+    fi
+}
+
+@@RUN_EVAL@@@@SCHEDULE@@
+# attach <server job id>: wait for its URL, then export it as $EVAL_API_BASE_URL and watch the job.
+attach() {
+    server_job=$1
+    server_logs=@@LOGS@@/$server_job
+    echo "Waiting for the server of job $server_job"
+    while :; do
+        if server_ended "$server_job"; then
+            echo "Server job $server_job has ended; its evals do not run (see $server_logs/log.out)" >&2
+            return 1
+        fi
+        [[ -s "$server_logs/endpoint_url" ]] && break
+        sleep @@POLL@@
+    done
+    export EVAL_API_BASE_URL="$(cat "$server_logs/endpoint_url")"
+    echo "Server job $server_job serves at $EVAL_API_BASE_URL"
+    gone="logs/${SLURM_JOB_ID}/server_${server_job}.gone"
+    (until server_ended "$server_job"; do sleep @@WATCH@@; done; touch "$gone") > /dev/null 2>&1 &
+    watcher=$!
+    server_alive() { [[ ! -e "$gone" ]]; }
+    server_log_tail() { echo "See $server_logs/log.out" >&2; }
+}
+
+detach() {
+    kill "$watcher" 2>/dev/null || true
+    if (( failed == 0 )) && (( @@CANCEL@@ )); then
+        echo "Every eval of server job $server_job succeeded: cancelling it"
+        scancel "$server_job"
+    fi
+    return "$failed"
+}
+
+mkdir -p "logs/${SLURM_JOB_ID}"
+groups=()
+@@GROUPS@@
+status=0
+for pid in "${groups[@]}"; do
+    wait "$pid" || status=1
+done
+exit "$status"
+"""
+
+# Seconds between two looks at whether a server's job is still there.
+SERVER_WATCH_SECONDS = 60
+
+
+def render_client(
+    *,
+    servers: list[dict],
+    server_logs: str,
+    image_commit: str,
+    mounts: list[str],
+    account: str,
+    partition: str,
+    time: str,
+    job_name: str,
+    parallel: int = 1,
+    cancel_servers: bool = False,
+    reservation: str | None = None,
+    qos: str | None = None,
+) -> str:
+    """The script of a one-node job that runs evals against servers other jobs hold: `servers` is a list of
+    {"job": its job id, "evals": [...], "serial_evals": [...]}, `server_logs` the directory their logs/ are in.
+    It starts once every server job has started."""
+    options = [
+        f"--job-name={job_name}", f"--account={account}", f"--partition={partition}", f"--time={time}", "--nodes=1",
+        "--dependency=after:" + ":".join(server["job"] for server in servers),
+        "--output=logs/%j/log.out", "--error=logs/%j/log.err",
+        *([f"--reservation={reservation}"] if reservation else []), *([f"--qos={qos}"] if qos else []),
+    ]  # fmt: skip
+    groups, commands, number = [], [], 1
+    for server in servers:
+        evals, serial = server["evals"], server["serial_evals"]
+        groups.append(f"(\n    failed=0\n    attach {server['job']} || exit 1\n{run_calls(parallel, evals, serial, number)}\n    detach\n) &\ngroups+=($!)")
+        commands += [*evals, *serial]
+        number += len(evals) + len(serial)
+    return (
+        "\n".join(["#!/bin/bash", *(f"#SBATCH {option}" for option in options)])
+        + "\n"
+        + preamble(eval_edf(image_commit, mounts), commands, api_base_url=PENDING_URL, refusal="Not running anything")
+        + _fill(
+            _CLIENT,
+            RUN_EVAL=run_eval_function(),
+            SCHEDULE=_SCHEDULE,
+            LOGS=shlex.quote(server_logs),
+            POLL=str(HEALTH_POLL_SECONDS),
+            WATCH=str(SERVER_WATCH_SECONDS),
+            CANCEL=str(int(cancel_servers)),
+            GROUPS="\n".join(groups),
+        )
+    )
+
+
+class _Command(argparse.Action):
+    """--eval and --serial-eval: they belong to the --attach before them, else to the job's own server."""
+
+    def __call__(self, parser, namespace, value, option_string=None):
+        target = namespace.servers[-1] if namespace.servers else vars(namespace)
+        target[self.dest] = [*target[self.dest], value]
+
+
+class _Attach(argparse.Action):
+    def __call__(self, parser, namespace, value, option_string=None):
+        if not value.isdigit():
+            parser.error(f"--attach takes the job id of a --serve-only job, not {value!r}")
+        namespace.servers = [*namespace.servers, {"job": value, "evals": [], "serial_evals": []}]
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -541,7 +684,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--eval",
         dest="evals",
-        action="append",
+        action=_Command,
         default=[],
         metavar="COMMAND",
         help="A command to run against the server, repeatable (started in order, up to --parallel at a time). "
@@ -550,11 +693,25 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--serial-eval",
         dest="serial_evals",
-        action="append",
+        action=_Command,
         default=[],
         metavar="COMMAND",
         help="Like --eval, but run one at a time, after every --eval has finished (the heavy agentic or "
         "sandboxed ones, which are not run beside others).",
+    )
+    parser.add_argument(
+        "--attach",
+        dest="servers",
+        action=_Attach,
+        default=[],
+        metavar="JOB_ID",
+        help="Serve nothing: a one-node job that runs the --eval and --serial-eval commands after it against the "
+        "server of that --serve-only job. Repeatable, one group of commands per server; the groups run side by side.",
+    )
+    parser.add_argument(
+        "--cancel-servers",
+        action="store_true",
+        help="With --attach: cancel a server's job once every command against it has succeeded.",
     )
     parser.add_argument(
         "--serve-only",
@@ -624,12 +781,63 @@ def _apply_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> N
     args.parallel = args.parallel or 1
 
 
+def _client_script(args: argparse.Namespace, parser: argparse.ArgumentParser) -> tuple[str, str]:
+    """The eval-only job of --attach, and its name."""
+    serving = ("suite", "setup", "model", "served_model_name", "nodes", "replicas", "environment", "serve_only")
+    given = [f"--{name.replace('_', '-')}" for name in serving if getattr(args, name)]
+    if given:
+        parser.error(f"--attach serves nothing: drop {', '.join(given)}")
+    if args.evals or args.serial_evals:
+        parser.error("with --attach, every --eval and --serial-eval comes after the --attach of its server")
+    if any(not (server["evals"] or server["serial_evals"]) for server in args.servers):
+        parser.error("every --attach needs at least one --eval or --serial-eval after it")
+    user = getpass.getuser()
+    job_name = args.job_name or f"eval-{user}"
+    try:
+        image_commit = args.eval_image_commit or eval_image_commit()
+        check_eval_image(image_commit)
+    except RuntimeError as error:
+        sys.exit(str(error))
+    script = render_client(
+        servers=args.servers,
+        server_logs=str(Path(args.workdir).resolve() / "logs"),
+        image_commit=image_commit,
+        mounts=[*DEFAULT_MOUNTS, *(held for path in args.mount for held in mount_unless_held(path, user))],
+        account=args.account or grp.getgrgid(os.getgid()).gr_name,
+        partition=args.partition,
+        time=args.time or "12:00:00",
+        job_name=job_name,
+        parallel=args.parallel or 1,
+        cancel_servers=args.cancel_servers,
+        reservation=args.reservation,
+        qos=args.qos,
+    )
+    return script, job_name
+
+
+def _emit(script: str, job_name: str, args: argparse.Namespace) -> int:
+    """Print the job script, or with --submit sbatch it from --workdir (--parsable: stdout is the job id)."""
+    if not args.submit:
+        sys.stdout.write(script)
+        return 0
+    workdir = Path(args.workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    path = workdir / f"job_{job_name}.sh"
+    path.write_text(script)
+    path.chmod(0o755)
+    return subprocess.run(["sbatch", "--parsable", "--chdir", str(workdir), str(path)], check=False).returncode
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     for flag, value in (("--parallel", args.parallel), ("--replicas", args.replicas)):
         if value is not None and value < 1:
             parser.error(f"{flag} must be at least 1")
+    if args.servers:
+        return _emit(*_client_script(args, parser), args)
+    if args.cancel_servers:
+        parser.error("--cancel-servers goes with --attach")
     _apply_suite(args, parser)
     if args.serve_only == bool(args.evals or args.serial_evals):
         parser.error("give --serve-only, or at least one --eval or --serial-eval")
@@ -670,17 +878,9 @@ def main(argv: list[str] | None = None) -> int:
         reservation=args.reservation,
         qos=args.qos,
     )
-    if not args.submit:
-        sys.stdout.write(script)
-        return 0
-    if args.results_dir:
+    if args.submit and args.results_dir:
         Path(args.results_dir).mkdir(parents=True, exist_ok=True)  # a mount whose source is missing fails the job at start
-    workdir = Path(args.workdir)
-    workdir.mkdir(parents=True, exist_ok=True)
-    path = workdir / f"job_{launch_args.job_name}.sh"
-    path.write_text(script)
-    path.chmod(0o755)
-    return subprocess.run(["sbatch", "--parsable", "--chdir", str(workdir), str(path)], check=False).returncode
+    return _emit(script, launch_args.job_name, args)
 
 
 if __name__ == "__main__":

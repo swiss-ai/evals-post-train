@@ -1,3 +1,4 @@
+import contextlib
 import copy
 import io
 import json
@@ -652,6 +653,37 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(sum(a == "--eval" for a in argv), 2)
         _, argv, _ = self._serve("--framework", "bfcl")  # an agentic row: one at a time
         self.assertEqual((sum(a == "--eval" for a in argv), sum(a == "--serial-eval" for a in argv)), (0, 2))
+
+    def _main(self, *argv):
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            return suites.main(list(argv)), out.getvalue(), err.getvalue()
+
+    def test_serve_only_makes_one_serving_job_per_setup_and_no_rows(self):
+        code, out, err = self._main("serve", SUITE, "--setup", "chonk-lc-16k-v0.2-sft", "--setup", THINK, "--serve-only")
+        jobs = [shlex.split(line) for line in out.splitlines()]
+        if code:  # THINK has no launch block in every suite
+            self.fail(err)
+        self.assertEqual([job[job.index("--setup") + 1] for job in jobs], ["chonk-lc-16k-v0.2-sft", THINK])
+        for job in jobs:
+            self.assertIn("--serve-only", job)
+            self.assertNotIn("--eval", job)
+        self.assertEqual(self._main("serve", SUITE, "--setup", THINK, "--serve-only", "--task", "aime25_think")[0], 1)
+        self.assertEqual(self._main("serve", SUITE, "--setup", THINK, "--serve-only", "--served-name", "x")[0], 1)
+
+    def test_evaluate_makes_one_job_with_every_row_for_every_server(self):
+        code, out, err = self._main("evaluate", SUITE, "--server", "chonk-lc-16k-v0.2-sft=11", "--server", f"{THINK}=22",
+                                    "--framework", "inspect", "--cancel-servers")
+        self.assertEqual(code, 0, err)
+        argv = shlex.split(out)
+        self.assertEqual(argv[0], "scripts/direct_serving/job.sh")
+        self.assertEqual([argv[i + 1] for i, word in enumerate(argv) if word == "--attach"], ["11", "22"])
+        self.assertIn("--cancel-servers", argv)
+        first, second = (i for i, word in enumerate(argv) if word == "--attach")
+        rows = lambda words: [w for w in words if "run_inspect_eval" in w]
+        self.assertEqual(len(rows(argv[first:second])), len(rows(argv[second:])))
+        self.assertTrue(all("--model chonk-lc-16k-v0.2-sft " in row for row in rows(argv[first:second])))
+        self.assertTrue(all(f"--model {THINK} " in row for row in rows(argv[second:])))
+        self.assertEqual(self._main("evaluate", SUITE, "--server", "chonk-lc-16k-v0.2-sft=abc")[0], 1)
 
     def test_serve_refuses_what_cannot_run(self):
         self.assertEqual(self._serve("--task", "nonsense")[0], 1)  # no row left
