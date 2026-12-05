@@ -641,8 +641,10 @@ produces). lm-eval's own packages live in `/opt/lm-eval-venv` (`LM_EVAL_VENV`),
 which comes first on `PATH`, so the image's `python` is that venv's (Python 3.13, as
 `apertus-common` requires). CI (`.github/workflows/eval-image.yml`) publishes it as
 `ghcr.io/swiss-ai/evals-post-train-eval:<commit>` for every pushed commit that changes what it is built from
-(`containers/Dockerfile.eval`, `requirements/`, `scripts/harbor/fetch_chisel.sh`, the workflow). A commit that changes none of them runs in the image of the
-last one that did: `git log -1 --format=%H -- containers/Dockerfile.eval requirements scripts/harbor/fetch_chisel.sh .github/workflows/eval-image.yml`.
+(`containers/Dockerfile.eval`, `containers/eval-image-inputs.txt`, `requirements/`, `scripts/harbor/fetch_chisel.sh`, the workflow). A commit that changes none of them runs in the image of the
+last one that did: `git log -1 --format=%H -- containers/Dockerfile.eval containers/eval-image-inputs.txt requirements scripts/harbor/fetch_chisel.sh .github/workflows/eval-image.yml`.
+Each image is also tagged `inputs-<hash>` after the files listed in `containers/eval-image-inputs.txt`, so any checkout can name
+its image without the git history: `scripts/common/eval_image_inputs_tag.sh`. A file the Dockerfile newly copies goes in that list.
 
 On a Slurm cluster, `EVAL_PREBUILT_ENV=1` also needs the EDF that starts that image: set
 `EVAL_PREBUILT_CONTAINER_CONFIG` to a file with `image = "ghcr.io#swiss-ai/evals-post-train-eval:<commit>"`
