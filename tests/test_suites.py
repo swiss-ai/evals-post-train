@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from unittest import mock
 
@@ -669,6 +670,13 @@ class SuiteTests(unittest.TestCase):
             self.assertNotIn("--eval", job)
         self.assertEqual(self._main("serve", SUITE, "--setup", THINK, "--serve-only", "--task", "aime25_think")[0], 1)
         self.assertEqual(self._main("serve", SUITE, "--setup", THINK, "--serve-only", "--served-name", "x")[0], 1)
+
+    def test_a_failed_serve_only_submission_names_the_servers_already_submitted(self):
+        done = [subprocess.CompletedProcess([], 0, stdout="41\n"), subprocess.CompletedProcess([], 1, stdout="")]
+        with patch("subprocess.run", side_effect=done):
+            code, _, err = self._main("serve", SUITE, "--setup", "chonk-lc-16k-v0.2-sft", "--setup", THINK, "--serve-only", "--submit")
+        self.assertEqual(code, 1)
+        self.assertIn("--server chonk-lc-16k-v0.2-sft=41", err)
 
     def test_evaluate_makes_one_job_with_every_row_for_every_server(self):
         code, out, err = self._main("evaluate", SUITE, "--server", "chonk-lc-16k-v0.2-sft=11", "--server", f"{THINK}=22",

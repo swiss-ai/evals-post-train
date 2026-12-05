@@ -18,7 +18,7 @@ The server and the router listen on the node's network address and have no authe
 
 ## The eval job: one node for several servers
 
-`--attach JOB_ID` (repeatable) makes a one-node job that serves nothing: the `--eval` and `--serial-eval` commands after an `--attach` run against the server of that `--serve-only` job, as they would inside a serving job (preflight first, the prebuilt eval image, lm-eval's jobs in place, `--parallel N` per server, `$EVAL_API_BASE_URL`). The groups of the servers run side by side.
+`--attach JOB_ID` (repeatable) makes a one-node job that serves nothing: the `--eval` and `--serial-eval` commands after an `--attach` run against the server of that `--serve-only` job, as they would inside a serving job (preflight first, the prebuilt eval image, lm-eval's jobs in place, `--parallel N` per server, `$EVAL_API_BASE_URL`). The groups of the servers run side by side, so judge endpoints, helper models and sandboxes see every group's load at once. `OPENAI_API_KEY` is set to `local` too (unless set): the servers check no key.
 
 - It is submitted with `--dependency=after:` on the server jobs, so it takes no node while they queue; then it waits for each server's `endpoint_url` (read from `logs/` under `--workdir`, so submit both with the same one).
 - A server job that ends stops the commands against it, which then fail; the other groups go on. The job ends with status 1 if any command failed.

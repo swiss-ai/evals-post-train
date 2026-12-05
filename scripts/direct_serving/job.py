@@ -532,6 +532,8 @@ PENDING_URL = "http://server-not-up-yet/v1"
 # that server wrote (_SERVE). A server that ends stops its group's commands; the other groups go on.
 _CLIENT = r"""
 nodes=($(scontrol show hostnames "$SLURM_NODELIST"))
+# lm-eval would else send the CSCS key to these servers: plain HTTP to another node, and they check none.
+export OPENAI_API_KEY="${OPENAI_API_KEY:-local}"
 
 # server_ended <job id>: the job is neither queued nor running. A Slurm that cannot be asked says nothing about it.
 server_ended() {

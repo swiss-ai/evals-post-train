@@ -158,7 +158,8 @@ def main(argv=None):
                 if args.submit:
                     done = subprocess.run(job, cwd=REPO_ROOT, stdout=subprocess.PIPE if args.serve_only else None, text=True)
                     if done.returncode:
-                        raise ValueError(f"the serving job of {name} was not submitted ({done.returncode}); the later ones were not either")
+                        running = f"; submitted and still there: {' '.join(ids)}" if ids else ""
+                        raise ValueError(f"the serving job of {name} was not submitted ({done.returncode}); the later ones were not either{running}")
                     if args.serve_only:
                         ids.append(f"--server {name}={done.stdout.strip()}")
             if ids:
