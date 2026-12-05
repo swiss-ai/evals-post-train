@@ -22,7 +22,7 @@ Evaluation infrastructure for LLMs on CSCS Alps (Clariden), with results in W&B.
 
 ¹ The CSCS serving API (`https://api.swissai.svc.cscs.ch/v1`), which serves only models launched and registered there, or a server you start yourself, e.g. `vllm serve <checkpoint>` on a Clariden node, passed by its own URL (no registration). [Or the gateway without a rate limit](#deployed-serving-model).
 
-A model of your own can also be served and evaluated by one Slurm job, on several nodes if it needs them, with no gateway between: [the direct route](#serving-the-model-in-the-eval-job-direct-route).
+A model of your own can also be served by a Slurm job of yours, on several nodes if it needs them, with no gateway between: [serve it and launch the evals as separate jobs](#serving-only-evals-in-separate-jobs), or [serve and evaluate in one job](#serving-the-model-in-the-eval-job-direct-route).
 
 Every runner can also run from the prebuilt image (`containers/Dockerfile.eval`, [details](docs/lm-eval-harness.md#prebuilt-evaluation-image-no-installs-at-run-time)), which installs nothing at run time.
 
@@ -121,6 +121,65 @@ scripts/direct_serving/job.sh \
 `--limit N` is a random subset of N samples per task (seed 42, so the same subset on every run) in all four frameworks, not the first N. lm-eval, EvalScope and Harbor also take a fraction below 1 (`--limit 0.5`: a random half); Inspect takes whole numbers only.
 
 The examples above are smoke tests, hence `--no-wandb`. Otherwise all four frameworks upload the results to W&B whenever a W&B key is available, by default to `apertus/e-p-t-pool` (change it with `--wandb-entity`/`--wandb-project`, skip it with `--no-wandb` or `WANDB_MODE=disabled`; `--gold` runs are never uploaded). Each doc has more: Clariden jobs, checkpoints, reference-solution (gold) checks, judges, reasoning metrics.
+
+---
+
+## Serving only, evals in separate jobs
+
+Serve each model once, for as long as your evals need, then run the evals against it from other jobs: single benchmarks, or a whole suite from one job. Run everything on a Clariden login node, from this checkout.
+
+**1. Launch the model**, one job per model, on as many nodes as you want (`--nodes` per server, `--replicas` servers behind one URL). The `normal` partition allows up to 12 h; 24 h needs a partition that does.
+
+```bash
+JOB=$(scripts/direct_serving/job.sh \
+  --model /capstor/store/cscs/swissai/infra01/hf_models/models/Qwen/Qwen3-32B --served-model-name qwen3-32b \
+  --nodes 1 --time 12:00:00 --environment containers/env_vllm_0.30.0.toml \
+  --framework-args "--tensor-parallel-size 4 --max-model-len 32768 --reasoning-parser qwen3 --enable-auto-tool-choice --tool-call-parser hermes" \
+  --serve-only --submit)
+```
+
+**2. Wait until it is ready.** The URL file appears only once the server answers; loading can take half an hour. If the job leaves `squeue` without writing it, read `~/.sml/logs/$JOB/log.out`.
+
+```bash
+cat ~/.sml/logs/$JOB/endpoint_url      # http://<node>:8080/v1 (port 8090 with replicas)
+URL=$(cat ~/.sml/logs/$JOB/endpoint_url)
+```
+
+**3. Launch the evals**, one command per benchmark, each submitting its own jobs (for many benchmarks use [one eval job](#a-whole-suite-against-several-models) instead). They need no GPU, but Clariden's partitions give every job a whole node. The server needs no key: `TARGET_API_KEY=local` (lm-eval: `OPENAI_API_KEY=local`) keeps your CSCS key from being sent to it.
+
+```bash
+OPENAI_API_KEY=local bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot \
+  --model qwen3-32b --api-base-url "$URL" --api-model-name qwen3-32b --tokenizer Qwen/Qwen3-32B --limit 3 --no-wandb
+
+TARGET_API_KEY=local sbatch scripts/inspect_ai/run_inspect_eval.sbatch --task gsm8k \
+  --model qwen3-32b --api-base-url "$URL" --limit 3 --no-wandb --no-enable-thinking
+```
+
+**4. Cancel the server** once the evals are done: `scancel $JOB`. It does not end by itself before its time limit.
+
+### A whole suite against several models
+
+Serve x models of a suite, then run its y benchmarks against all of them from **one** one-node eval job: x × y scores on the models' nodes plus one.
+
+```bash
+# python3.11: a Clariden login node's python3 is too old
+# 1. one serving job per model: checkpoint, nodes and server arguments come from the setup
+#    (sft.json takes its setups from models_serving.json; `suites show <suite>` lists them)
+python3.11 -m scripts.common.suites serve apertus2/chonk/posttrain/sft \
+  --setup chonk-lc-16k-v0.2-sft --setup chonk-lc-131k-v0.3-iter_0017903 \
+  --serve-only --time 12:00:00 --submit      # 20 nodes each; prints the next command with the job ids
+
+# 2. one eval job for all of them (it starts once the servers have, and waits until they are ready).
+#    --cancel-servers is not in the printed command: add it, or the servers run until their time limit or scancel
+export HELPER_URL=<helper URL>
+python3.11 -m scripts.common.suites evaluate apertus2/chonk/posttrain/sft \
+  --server chonk-lc-16k-v0.2-sft=<job id> --server chonk-lc-131k-v0.3-iter_0017903=<job id> \
+  --helper-url "$HELPER_URL" --cancel-servers --submit
+```
+
+The eval job runs the models side by side: against each, up to `--parallel` lm-eval and Inspect rows at once (default: the setups' `launch.parallel`), then BFCL, tau2 and Harbor rows one at a time. `--framework` and `--task` select rows, e.g. to rerun the ones that failed or did not fit into the job's time limit (`--time`, default 12 h); `--limit` and `--no-wandb` make a smoke run. A failed row does not stop the others. Each server gets the load one job would give it, but what the models share gets it once per model: the helper and judge models, and for suites with Harbor rows the sandboxes. The eval job takes its node only once **every** server job has started, so servers that start early wait for the last one. `--cancel-servers` cancels a model's server once all its rows have exited successfully. That is no check of the scores (Inspect exits successfully when a task errors, BFCL when requests failed), so without the flag the server stays for a rerun. In a suite with Harbor rows, `--one-harbor-model-at-a-time` runs them for one model at a time, so that the sandboxes see one model's concurrency, not the sum; those rows then take as many times longer. The tau2 rows need the gpt-oss-120b helper server, one more `--serve-only` job ([how](docs/custom-tau2.md#the-user-and-judge-model-of-apertus2chonkposttrainsft)). How long the whole suite takes, and how many models one eval node can drive, has not been measured.
+
+An eval job still queued or running when the server ends fails, so give the server enough time for the queue too. The server has no authentication: anyone who reaches its node on the cluster network can use it.
 
 ---
 

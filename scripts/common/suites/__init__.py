@@ -40,6 +40,9 @@ inspect has no such flag, the server's --max-model-len is the window. The code o
         --model chonk-lc-16k-v0.2-sft=<served name> --model qwen3-32b-thinking=<served name> [--submit]
     python -m scripts.common.suites serve apertus2/chonk/posttrain/sft --setup chonk-lc-16k-v0.2-sft --parallel 4 [--submit]
     # one direct-serving job: serve the setup's model; lm_eval and inspect rows up to 4 at once, then the rest one at a time
+    python -m scripts.common.suites serve apertus2/chonk/posttrain/sft --setup A --setup B --serve-only [--submit]
+    python -m scripts.common.suites evaluate apertus2/chonk/posttrain/sft --server A=<job id> --server B=<job id> [--submit]
+    # one job per server that only serves, then one one-node job that runs the rows against all of them
 """
 
 # Split by concern: schema.py reads and validates the file, flags.py says what a setup means for one
