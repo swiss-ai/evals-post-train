@@ -1,3 +1,4 @@
+import ast
 import asyncio
 import contextlib
 import getpass
@@ -251,17 +252,32 @@ class HarborCommandTest(unittest.TestCase):
                 "--out-dir", "w", "--sandbox", "opensandbox", "--agent", "openhands", "--model-tunnel", "--chisel-dir", "/c",
                 "--agent-kwarg", "version=1.2.0", "--reasoning-effort", "high"]
         with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}):
-            # the default profile (temperature 0.6, top_p 0.95), the effort, the tunnel's api_base
+            # the default profile (temperature 0.6, top_p 0.95) and the tunnel's api_base
             self.assertEqual(run.agent_kwargs(run.parse_args(base)),
-                             ["version=1.2.0", "temperature=0.6", "top_p=0.95", "reasoning_effort=high",
-                              "api_base=http://127.0.0.1:8000/v1"])
+                             ["version=1.2.0", "temperature=0.6", "top_p=0.95", "api_base=http://127.0.0.1:8000/v1"])
             # the sampling flags win over the profile, their own kwarg over the profile but not over the flags
             self.assertEqual(run.agent_kwargs(run.parse_args(base + ["--temperature", "0.2", "--top-p", "none"]))[1:3],
-                             ["temperature=0.2", "reasoning_effort=high"])
+                             ["temperature=0.2", "api_base=http://127.0.0.1:8000/v1"])
             # what OpenHands cannot carry is refused, not dropped
             for bad in (["--top-k", "20"], ["--enable-thinking"]):
                 with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                     run.agent_kwargs(run.parse_args(base + bad))
+
+    def test_openhands_effort_goes_on_every_request_whatever_the_model_is_called(self):
+        base = ["--benchmark", "swe_bench_openhands", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1",
+                "--out-dir", "w", "--sandbox", "k8s", "--agent", "openhands"]
+        envs = lambda *extra: run.agent_envs(run.parse_args(base + list(extra)))
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}):
+            self.assertEqual(envs("--agent-env", "A=1=2"), ["A=1=2"])  # no flag, nothing added
+            self.assertEqual(envs("--agent-env", "A=1=2", "--reasoning-effort", "high"),
+                             ["A=1=2", "LLM_COMPLETION_KWARGS={'reasoning_effort': 'high', 'allowed_openai_params': ['reasoning_effort']}"])
+            # merged into the user's own; the flag wins
+            (merged,) = envs("--reasoning-effort", "low", "--agent-env",
+                             "LLM_COMPLETION_KWARGS={'max_tokens': 5, 'reasoning_effort': 'high', 'allowed_openai_params': ['seed']}")
+            self.assertEqual(ast.literal_eval(merged.partition("=")[2]),
+                             {"max_tokens": 5, "reasoning_effort": "low", "allowed_openai_params": ["reasoning_effort", "seed"]})
+            with self.assertRaises(SystemExit):
+                envs("--reasoning-effort", "low", "--agent-env", "LLM_COMPLETION_KWARGS=nonsense")
 
     def test_openhands_runs_as_our_agent_on_every_sandbox(self):
         base = ["--benchmark", "swe_bench_openhands", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1",
