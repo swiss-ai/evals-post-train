@@ -334,6 +334,23 @@ class EvalImageTests(unittest.TestCase):
 
         self.assertEqual(tag, f"inputs-{hashlib.sha256(sums.encode()).hexdigest()}")
 
+    def test_the_inputs_tag_counts_a_last_line_without_a_newline(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        repo = Path(directory.name)
+        (repo / "containers").mkdir()
+        (repo / "scripts" / "common").mkdir(parents=True)
+        script = repo / "scripts" / "common" / "eval_image_inputs_tag.sh"
+        shutil.copy(job.REPO_ROOT / "scripts" / "common" / script.name, script)
+        (repo / "a").write_text("1")
+        (repo / "b").write_text("2")
+
+        def tag(listing: str) -> str:
+            (repo / "containers" / "eval-image-inputs.txt").write_text(listing)
+            return subprocess.run(["bash", str(script)], capture_output=True, text=True, check=True).stdout
+
+        self.assertEqual(tag("a\nb"), tag("a\nb\n"))
+
     def _repo(self) -> tuple[Path, "callable"]:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
