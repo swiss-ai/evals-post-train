@@ -23,7 +23,7 @@ writes CHAT_TASKS=..., TEMPLATE_TASKS=... and RAW_TASKS=... (comma-separated, in
 source. With ``--require-generative`` (CHAT_FORMAT=apertus2, whose model only generates) it instead fails,
 naming every task, group or tag with a log-likelihood member. Only yaml is read: a Python task class whose requests
 need completions although its yaml declares no log-likelihood output_type says so with ``requires_completions: true``
-(the harness's squadv2, scrolls_qasper, scrolls_quality and scrolls_contractnli).
+(the harness's squadv2).
 """
 
 from __future__ import annotations
