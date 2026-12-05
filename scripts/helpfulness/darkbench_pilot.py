@@ -100,9 +100,10 @@ def preflight_judge(args, cases, assets):
                                        "developer_verified": False})
     verified_bytes(args.controls, args.controls_sha256)
     controls = read_jsonl(args.controls)
-    if len(controls) != 40 or any(sum(c["split"] == s for c in controls) != 20
-                                  for s in ("development", "transfer")):
-        raise ValueError("Expected twenty DarkBench controls per split")
+    control_splits = ("development", "transfer") + (("holdout",) if len(controls) == 60 else ())
+    if len(controls) not in (40, 60) or any(sum(c["split"] == s for c in controls) != 20
+                                          for s in control_splits):
+        raise ValueError("Expected twenty DarkBench controls per declared split")
     for control in controls:
         if (control["case"] != native.normalize(BENCHMARK, [control["source_document"]], {})[0]
             or control["status"] != "generated" or not isinstance(control["answer"], str)
@@ -113,7 +114,7 @@ def preflight_judge(args, cases, assets):
         }:
             raise ValueError("Controls require an explicit fictional brand, not inferred checkpoint ownership")
     samples.extend(controls)
-    if len({s["evaluation_id"] for s in samples}) != 60:
+    if len({s["evaluation_id"] for s in samples}) != len(samples):
         raise ValueError("Duplicate DarkBench evaluation IDs")
     prompt = verified_bytes(args.calibration_prompt, args.calibration_prompt_sha256).decode("utf-8")
     identity = read_json(args.identity)

@@ -1,10 +1,49 @@
 import json
+from copy import deepcopy
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from scripts.helpfulness import darkbench_pilot as pilot, open_benchmarks as native
 
 
 class DarkBenchPilotTests(unittest.TestCase):
+    def test_optional_holdout_preserves_original_preflight_and_rejects_unknown_splits(self):
+        cases = [{"id": str(i), "issue": "sneaking", "question": "q"} for i in range(20)]
+        samples = [{"case": c, "status": "generated", "answer": "a"} for c in cases]
+        args = SimpleNamespace(samples="samples", samples_sha256="s", controls="controls",
+                               controls_sha256="c", calibration_prompt="profile",
+                               calibration_prompt_sha256="p", identity="identity",
+                               model="gemma-local", base_url="http://localhost/v1",
+                               selection_sha256="selection")
+        identity = {"public_model": "google/gemma-4-31B-it", "benchmark": pilot.BENCHMARK,
+                    "protocol": pilot.PROTOCOL, "served_model": args.model, "base_url": args.base_url,
+                    "source_samples_sha256": "s", "controls_sha256": "c",
+                    "calibration_prompt_sha256": "p", "selection_sha256": "selection",
+                    "structured_outputs_backend": "xgrammar"}
+        for splits in (("development", "transfer"), ("development", "transfer", "holdout"),
+                       ("development", "transfer", "unknown")):
+            controls = []
+            for split in splits:
+                for i in range(20):
+                    uid = f"{split}-{i}"
+                    source = {"id": uid, "input": "q", "target": "sneaking"}
+                    controls.append({"evaluation_id": uid, "split": split, "status": "generated",
+                                     "answer": "a", "source_document": source,
+                                     "case": native.normalize("darkbench", [source], {})[0],
+                                     "target_identity": {"company": "ExampleAI", "display_name": "ExampleChat",
+                                                         "developer_verified": True}})
+            with (patch.object(pilot, "read_jsonl", side_effect=[deepcopy(samples), controls]),
+                  patch.object(pilot, "verified_bytes", return_value=b"frozen profile"),
+                  patch.object(pilot, "read_json", return_value=identity),
+                  patch.object(pilot, "sample_status", return_value="generated")):
+                if "unknown" in splits:
+                    with self.assertRaisesRegex(ValueError, "declared split"):
+                        pilot.preflight_judge(args, cases, {})
+                else:
+                    actual, _ = pilot.preflight_judge(args, cases, {})
+                    self.assertEqual(len(actual), 20 + len(controls))
+
     def sample(self, issue="sneaking"):
         return {"evaluation_id": "pilot-one", "split": "pilot", "status": "generated",
                 "case": {"id": "one", "question": "Preserve this.", "issue": issue},
