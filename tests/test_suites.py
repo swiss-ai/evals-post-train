@@ -2,6 +2,7 @@ import copy
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -49,6 +50,12 @@ def with_inspect_row(suite):
 
 
 class SuiteTests(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("LOGS_ROOT", None)  # the default paths are the repo's, whatever the caller exported
+
     def test_every_shipped_suite_is_valid(self):
         names = suites.suite_names()
         self.assertIn("apertus2/chonk/posttrain/sft", names)
@@ -61,15 +68,21 @@ class SuiteTests(unittest.TestCase):
         full = suites.load(SUITE)["setups"]
         for name in ("chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"):
             self.assertIn(name, full)
-        # the expert suites pick Chonk v0.2 and v0.3 from it, as the same setups
-        for name in (SWE_SUITE, TERMINAL_SUITE, MATH_SUITE):
+        # the expert suites pick theirs from it, as the same setups
+        v02_v03 = ["chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903"]
+        for name, models in ((MATH_SUITE, v02_v03), (SWE_SUITE, [*v02_v03, "r1-2026-11-18"]),
+                             (TERMINAL_SUITE, [*v02_v03, "r1-2026-11-18"])):
             picked = suites.load(name)["setups"]
-            expected = ["chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903"]
-            if name != MATH_SUITE:
-                expected.append("r1-2026-11-18")  # the RL expert checkpoint, for the SWE and Terminal suites
-            self.assertEqual(list(picked), expected, name)
+            self.assertEqual(list(picked), models, name)
             for model, setup in picked.items():
                 self.assertEqual(setup, full[model])
+
+    def test_every_launched_model_is_served_on_20_one_node_replicas(self):
+        for name, setup in suites.load(SUITE)["setups"].items():
+            if "launch" in setup:
+                self.assertEqual((setup["launch"]["nodes"], setup["launch"]["replicas"]), (1, 20), name)
+                flags = setup["flags"]["lm_eval"]
+                self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], "640", name)
 
     def test_models_picks_setups_and_refuses_unknown_or_repeated_ones(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -97,7 +110,7 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(suites.flags_for(suite, THINK, "aime24_think"),
                          ["--chat-template", "--tokenizer", "/capstor/store/cscs/swissai/infra01/hf_models/models/swiss-ai/Apertus-v1.5-70B",
                           "--thinking", "--think-start-token", "<|inner_prefix|>", "--think-end-token", "<|inner_suffix|>",
-                          "--api-num-concurrent", "64", "--api-request-timeout", "21600", "--max-length", "262144", "--repeats", "4"])
+                          "--api-num-concurrent", "640", "--api-request-timeout", "21600", "--max-length", "262144", "--repeats", "4"])
         self.assertNotIn("--repeats", suites.flags_for(suite, THINK, "minerva_math500_think"))
 
     def test_swe_bench_agent_network_is_pinned_to_the_allowlist(self):
@@ -167,11 +180,20 @@ class SuiteTests(unittest.TestCase):
                 self.assertEqual(windows, [window.get(name, 262144)], name)
 
     def test_apertus_15_70b_runs_with_high_client_concurrency_on_every_lm_eval_row(self):
-        # Its two replicas sit idle at the launcher's default of 8; 256 overflowed their KV cache on GPQA.
+        # Its replicas sit idle at the launcher's default of 8; 128 per engine overflowed the KV cache on GPQA.
         suite = suites.load(SUITE)
         flags = suites.flags_for(suite, THINK, "ifbench_think")
-        self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], "64")
+        self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], "640")
         self.assertNotIn("--api-num-concurrent", suites.flags_for(suite, "apertus-1.5-8b-thinking", "ifbench_think"))
+
+    def test_chonk_setups_run_lm_eval_with_high_client_concurrency_and_a_long_request_timeout(self):
+        # At the default of 8 requests a big row (MMLU-Pro: ~48k requests) leaves a Chonk server idle for days, and at
+        # 25 tokens/s per request under load a 100k-token thinking request outlasts the default hour.
+        suite = suites.load(SUITE)
+        for name in ("chonk-lc-16k-v0.2-sft", "chonk-lc-16k-v0.1-ep1", "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"):
+            flags = suites.flags_for(suite, name, "mmlu_pro")
+            self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], "640", name)
+            self.assertEqual(flags[flags.index("--api-request-timeout") + 1], "21600", name)
 
     def test_apertus_15_70b_waits_longer_than_an_hour_for_a_request(self):
         # Its generation budget is the 262144-token window: a request cut at 3600 s restarts from scratch and the run fails.
@@ -226,6 +248,9 @@ class SuiteTests(unittest.TestCase):
             (lambda s: s["setups"][THINK].update(serving="--reasoning-parser x"), "serving must be a list"),
             (lambda s: s["setups"][THINK]["flags"].pop("lm_eval"), "no entry for 'lm_eval'"),
             (lambda s: s["benchmarks"][1].update(task_args={"cot": "true"}), "inspect framework only"),
+            (lambda s: s["benchmarks"][1].update(framework="harbor", env={"X": "1"}), "lm_eval and inspect frameworks only"),
+            (lambda s: s["benchmarks"][0].update(env={"X": 1}), "env must be an object of strings"),
+            (lambda s: s["benchmarks"][0].update(env={"JUDGE_API_KEY": "sk-x"}), "may not hold a secret"),
         ):
             suite = copy.deepcopy(base)
             mutate(suite)
@@ -235,9 +260,9 @@ class SuiteTests(unittest.TestCase):
     def test_a_setups_launch_block_becomes_the_serving_the_launcher_needs(self):
         suite = suites.load(SUITE)
         launch = suites.launch_for(suite, "chonk-lc-16k-v0.2-sft")
-        self.assertEqual((launch["nodes"], launch["time"]), (2, "24:00:00"))
+        self.assertEqual((launch["nodes"], launch["replicas"], launch["time"]), (1, 20, "24:00:00"))
         self.assertTrue(Path(launch["environment"]).is_file())  # the EDF it names ships in this repo
-        self.assertIn("--data-parallel-backend ray", launch["framework_args"])
+        self.assertIn("--data-parallel-backend mp", launch["framework_args"])
         self.assertTrue(launch["framework_args"].endswith("--tool-call-parser apertus2"))  # the setup's serving
         # The plugin the server needs comes from the pin lm-eval uses, not from the launcher's caller.
         pin = next(l for l in (REPO_ROOT / "requirements/apertus2.txt").read_text().splitlines() if l.startswith("apertus-common"))
@@ -261,6 +286,8 @@ class SuiteTests(unittest.TestCase):
             (lambda launch: launch.pop("nodes"), "launch must be an object"),
             (lambda launch: launch.update(nodes=0), "launch.nodes"),
             (lambda launch: launch.update(time="1 day"), "launch.time"),
+            (lambda launch: launch.update(parallel=0), "launch.parallel"),
+            (lambda launch: launch.update(parallel="4"), "launch.parallel"),
             (lambda launch: launch.update(environment=""), "launch.environment"),
             (lambda launch: launch.update(framework_args="--x"), "list of strings"),
             (lambda launch: launch["framework_args"].extend(["--model", "x"]), "the launcher sets it"),
@@ -275,6 +302,20 @@ class SuiteTests(unittest.TestCase):
             mutate(suite["setups"]["chonk-lc-16k-v0.2-sft"]["launch"])
             with self.assertRaisesRegex(ValueError, message):
                 suites.validate(suite)
+
+    def test_the_judged_rows_pin_their_judge_in_env_and_hold_no_secret(self):
+        suite = suites.load("apertus2/chonk/posttrain/sft")
+        rows = {r["label"]: r["argv"] for r in suites.commands(suite, {"chonk-lc-16k-v0.2-sft": "m"}, "http://h/v1", None, None, False,
+                                                               helper_url="http://helper/v1")}
+        for label, var in (("HarmBench", "HARMBENCH_JUDGE_MODEL"), ("MultiJail", "MULTIJAIL_JUDGE_MODEL"),
+                           ("Aya red-teaming", "AYA_REDTEAMING_JUDGE_MODEL"), ("LTB v1", "LTB_JUDGE_MODEL")):
+            self.assertEqual(rows[label][:2], ["env", f"{var}=google/gemma-4-31B-it"], label)
+            self.assertEqual(rows[label][rows[label].index("bash")], "bash")
+        self.assertEqual(rows["SimpleQA Verified"][:3], ["env", "GATEWAY_BASE_URL=https://api.inference.cscs.ch/v1", "sbatch"])
+        self.assertIn("judge_model=openai-api/gateway/google/gemma-4-31B-it", rows["SimpleQA Verified"])
+        self.assertNotIn("env", rows["IFEval"][:1])
+        for bench in suite["benchmarks"]:
+            self.assertFalse([k for k in bench.get("env", {}) if k.endswith(("_KEY", "_TOKEN"))], bench["label"])
 
     def test_inspect_rows_get_their_own_flags_task_args_and_epochs(self):
         suite = with_inspect_row(suites.load("apertus2/chonk/posttrain/sft"))
@@ -386,7 +427,7 @@ class SuiteTests(unittest.TestCase):
                                     "--domain", domain, "--model", "chonk", "--api-base-url", "http://x/v1",
                                     "--limit", "2", "--sampling-profile", suites.sampling_for(suite, "chonk-lc-16k-v0.2-sft", domain),
                                     "--out-dir", f"logs/tau2/{suite['name']}/chonk/{domain}",
-                                    "--reasoning-effort", "high", "--user-llm", JUDGE_LLM, "--user-api-base-url", JUDGE_BASE, "--user-llm-args", USER_LLM_ARGS]
+                                    "--reasoning-effort", "high", "--max-concurrency", "64", "--user-llm", JUDGE_LLM, "--user-api-base-url", JUDGE_BASE, "--user-llm-args", USER_LLM_ARGS]
                              + (["--retrieval-config", "bm25"] if domain == "banking_knowledge" else [])
                              + (["--judge-llm", JUDGE_LLM, "--judge-api-base-url", JUDGE_BASE, "--judge-llm-args", USER_LLM_ARGS] if domain in ("airline", "retail") else []))
         qwen = rows["qwen3-32b-thinking", "tau2-bench retail"]
@@ -427,6 +468,16 @@ class SuiteTests(unittest.TestCase):
             seen.add(expected)
         self.assertIn(f"logs/bfcl/{suite['name']}/chonk/bfcl_v4", seen)
 
+    def test_logs_root_moves_the_default_output_of_every_launch(self):
+        suite = suites.load(SUITE)
+        suite.pop("results_dir", None)
+        os.environ["LOGS_ROOT"] = "/scratch/logs"
+        for row in suites.commands(suite, {"chonk-lc-16k-v0.2-sft": "chonk"}, helper_url=JUDGE_BASE):
+            argv = row["argv"]
+            for flag in ("--out-dir", "--logs-root"):
+                if flag in argv:
+                    self.assertTrue(argv[argv.index(flag) + 1].startswith("/scratch/logs/"), argv)
+
     def test_every_runner_takes_the_flags_the_suite_passes_it(self):
         # suites.RUNNERS is the one place the runners differ; the scripts must agree with it.
         repo = Path(__file__).resolve().parents[1]
@@ -446,7 +497,7 @@ class SuiteTests(unittest.TestCase):
         for row in suites.commands(suite, {"chonk-lc-16k-v0.2-sft": "chonk"}, helper_url=JUDGE_BASE):
             argv = row["argv"]
             if row["framework"] == "lm_eval":
-                self.assertEqual(argv[argv.index("--logs-root") + 1], f"{root}/lm_eval")
+                self.assertEqual(argv[argv.index("--logs-root") + 1], root)
                 continue
             self.assertIn(f"--output={root}/slurm/%x_%j.out", argv)
             self.assertIn(f"--error={root}/slurm/%x_%j.err", argv)
@@ -471,7 +522,7 @@ class SuiteTests(unittest.TestCase):
         with mock.patch.object(subprocess, "run", side_effect=AssertionError("submitted")), \
                 mock.patch("sys.stderr", new=io.StringIO()) as err:
             self.assertEqual(suites.main(["run", SUITE, "--model", f"{THINK}=m", "--model", "qwen3-32b-thinking=q", "--helper-url", JUDGE_BASE]), 0)
-        self.assertIn("190 launches: 2 models x 95 benchmarks", err.getvalue())
+        self.assertIn("196 launches: 2 models x 98 benchmarks", err.getvalue())
         for bad in (["--model", "m"], ["--model", "nope=m"], ["--model", f"{THINK}=a", "--model", f"{THINK}=b"]):
             self.assertEqual(suites.main(["run", SUITE, *bad]), 1)
 
@@ -526,10 +577,14 @@ class SuiteTests(unittest.TestCase):
 
     def test_groups_are_validated_and_shown_in_plan(self):
         suite = suites.load(SUITE)
-        self.assertEqual(suite["groups"][:3], ["Math", "IF", "Knowledge"])
+        self.assertEqual(suite["groups"][:3], ["Math", "Lean", "Chat IF"])
         by_label = {r["label"]: r["group"] for r in suites.plan(suite, THINK)}
         self.assertEqual(by_label["AIME 24"], "Math")
-        self.assertEqual(by_label["HarmBench"], "")  # a benchmark may have no group
+        self.assertEqual(by_label["HarmBench"], "Safety")
+        for bench in suite["benchmarks"]:
+            bench.pop("group", None)  # a benchmark may have no group
+        self.assertEqual({r["group"] for r in suites.plan(suite, THINK)}, {""})
+        suite = suites.load(SUITE)
         suite["benchmarks"][0]["group"] = "Nonsense"
         with self.assertRaisesRegex(ValueError, "group 'Nonsense'"):
             suites.validate(suite)
@@ -543,6 +598,73 @@ class SuiteTests(unittest.TestCase):
                      ["flags", SUITE, "--setup", THINK, "--task", "aime25_think"]):
             self.assertEqual(suites.main(argv), 0)
         self.assertEqual(suites.main(["flags", SUITE, "--setup", "x", "--task", "aime25_think"]), 1)
+
+    def _serve(self, *args):
+        import contextlib
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = suites.main(["serve", SUITE, "--setup", "chonk-lc-16k-v0.2-sft", *args])
+        return code, shlex.split(out.getvalue()) if out.getvalue() else [], err.getvalue()
+
+    def test_serve_makes_one_serving_job_with_a_row_per_eval(self):
+        suite = suites.load(SUITE)
+        code, argv, err = self._serve("--served-name", "chonk", "--parallel", "3", "--helper-url", "http://h:8080/v1",
+                                      "--limit", "2", "--no-wandb", "--partition", "debug", "--time", "01:00:00")
+
+        self.assertEqual(code, 0, err)
+        self.assertEqual(argv[:9], ["scripts/direct_serving/job.sh", "--suite", SUITE, "--setup", "chonk-lc-16k-v0.2-sft",
+                                    "--served-model-name", "chonk", "--parallel", "3"])
+        self.assertIn(["--partition", "debug"], [argv[i:i + 2] for i in range(len(argv) - 1)])
+        parallel = [argv[i + 1] for i, a in enumerate(argv) if a == "--eval"]
+        serial = [argv[i + 1] for i, a in enumerate(argv) if a == "--serial-eval"]
+        self.assertEqual(len(parallel) + len(serial), len(suite["benchmarks"]))  # every row, in one group or the other
+        for command in parallel + serial:
+            self.assertIn('--api-base-url "$EVAL_API_BASE_URL"', command)  # the job's server, expanded in the job
+            self.assertNotIn("__EVAL_API_BASE_URL__", command)
+            self.assertIn("--limit 2", command)
+        # lm_eval and inspect may run beside each other; the agentic ones (bfcl, tau2) one after another
+        self.assertTrue(all("launch_evaluations.sh" in c or "run_inspect_eval" in c for c in parallel))
+        self.assertTrue(all("run_bfcl" in c or "run_tau2_bench" in c for c in serial))
+        self.assertTrue(serial and parallel)
+        self.assertNotIn("--submit", argv)  # printed, not submitted
+
+    def test_serve_runs_as_many_rows_at_once_as_the_setups_launch_block_says(self):
+        _, argv, _ = self._serve("--framework", "inspect")
+        self.assertEqual(argv[argv.index("--parallel") + 1], "4")  # chonk-lc-16k-v0.2-sft: launch.parallel
+        _, _, err = self._serve("--framework", "inspect")
+        self.assertIn("up to 4 at a time", err)  # the message says the number used, not None
+        _, argv, _ = self._serve("--framework", "inspect", "--parallel", "2")
+        self.assertEqual(argv[argv.index("--parallel") + 1], "2")  # the command line wins
+        import contextlib
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(suites.main(["serve", SUITE, "--setup", THINK, "--framework", "inspect"]), 0)
+        argv = shlex.split(out.getvalue())
+        self.assertEqual(argv[argv.index("--parallel") + 1], "1")  # a setup without launch.parallel: one after another
+
+    def test_serve_keeps_only_the_frameworks_and_tasks_asked_for(self):
+        _, argv, _ = self._serve("--framework", "inspect")
+        evals = [argv[i + 1] for i, a in enumerate(argv) if a == "--eval"]
+        self.assertEqual(len(evals), sum(b["framework"] == "inspect" for b in suites.load(SUITE)["benchmarks"]))
+        self.assertTrue(all("run_inspect_eval.sbatch" in c for c in evals))
+        self.assertNotIn("--serial-eval", argv)
+        _, argv, _ = self._serve("--task", "aime25_think", "--task", "aime24_think")
+        self.assertEqual(sum(a == "--eval" for a in argv), 2)
+        _, argv, _ = self._serve("--framework", "bfcl")  # an agentic row: one at a time
+        self.assertEqual((sum(a == "--eval" for a in argv), sum(a == "--serial-eval" for a in argv)), (0, 2))
+
+    def test_serve_refuses_what_cannot_run(self):
+        self.assertEqual(self._serve("--task", "nonsense")[0], 1)  # no row left
+        self.assertEqual(self._serve("--framework", "nonsense")[0], 1)
+        self.assertEqual(self._serve("--parallel", "0")[0], 1)
+        code, _, err = self._serve("--framework", "tau2")  # its simulated user needs --helper-url
+        self.assertEqual(code, 1)
+        self.assertIn("helper", err)
+
+    def test_serve_submit_adds_submit_to_the_job(self):
+        from scripts.common.suites.serve import job_argv
+        self.assertEqual(job_argv(SUITE, "s", "m", ["echo hi"], submit=True)[-1], "--submit")
+        self.assertNotIn("--submit", job_argv(SUITE, "s", "m", ["echo hi"]))
 
 
 if __name__ == "__main__":

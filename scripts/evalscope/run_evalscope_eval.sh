@@ -42,7 +42,7 @@
 #
 # Options:
 #   --name <name>              Run name for the work dir (default: derived from --model).
-#   --out-dir <path>          Output dir (default: logs/evalscope/<name>). Holds EvalScope's own
+#   --out-dir <path>          Output dir (default: $LOGS_ROOT/evalscope/<name>). Holds EvalScope's own
 #                               outputs (predictions/, reviews/, reports/, logs/) plus summary.json.
 #   --sandbox docker|k8s|opensandbox  See above.
 #   --sandbox-config <json>    Merged into every sandbox's config, e.g.
@@ -99,7 +99,8 @@
 #   --no-wandb                  Don't upload (also WANDB_MODE=disabled).
 #
 # Environment (keys also from scripts/secrets.env, see scripts/common/secrets.sh):
-#   TARGET_API_KEY   key for --api-base-url (default: CSCS_SERVING_API, as in run_inspect_eval.sh).
+#   TARGET_API_KEY   key for --api-base-url (default: the CSCS key for that URL,
+#                    see scripts/common/secrets.sh).
 #   EVALSCOPE_VENV   venv to run from (default: the cached venv of the lock, see
 #                    scripts/common/locked_venv.sh). SKIP_INSTALL=1 runs with the current python3 as is.
 #                    With EVAL_PREBUILT_ENV=1 (the prebuilt image, containers/Dockerfile.eval) it
@@ -207,7 +208,9 @@ if [[ "$SANDBOX" == opensandbox ]]; then
 fi
 
 NAME=${NAME:-$(echo "${MODEL:-gold}" | tr '/: ' '---')}
-WORK_DIR=${WORK_DIR:-"logs/evalscope/$NAME"}
+# shellcheck source=scripts/common/log_dirs.sh
+source scripts/common/log_dirs.sh
+WORK_DIR=${WORK_DIR:-"$LOGS_ROOT/evalscope/$NAME"}
 
 if [[ "$GOLD" != "1" ]]; then
     # Same /v1 normalization as run_inspect_eval.sh.
@@ -217,7 +220,7 @@ if [[ "$GOLD" != "1" ]]; then
     MODEL_ARGS=(--model "$MODEL" --api-base-url "${API_BASE_URL%/}")
 fi
 
-export EVALSCOPE_API_KEY="${TARGET_API_KEY:-${CSCS_SERVING_API:-}}"
+export EVALSCOPE_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
 # shellcheck source=scripts/common/preflight.sh
 source scripts/common/preflight.sh
 preflight_done
@@ -262,6 +265,10 @@ wait "$RUN_PID" || STATUS=$?
 while kill -0 "$RUN_PID" 2>/dev/null; do wait "$RUN_PID" || STATUS=$?; done
 trap - TERM INT
 echo ""
+if (( STATUS == 143 )); then
+    echo "The run was stopped: not uploading its partial scores ($WORK_DIR)." >&2
+    exit $STATUS
+fi
 if [[ ! -f "$WORK_DIR/summary.json" ]]; then
     echo "No $WORK_DIR/summary.json: the run did not finish (exit $STATUS), nothing to upload." >&2
     exit $STATUS

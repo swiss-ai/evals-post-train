@@ -72,11 +72,11 @@ from scripts.common.opensandbox_sandbox import (
     REQUEST_SLACK_SEC,
     RUN_LABEL_ENV,
     save_sandbox_logs,
-    RUN_LABEL_KEY,
     connection_config,
     delete_run_sandboxes,
     joined_lines,
     replace_egress_policy,
+    sandbox_metadata,
 )
 
 PROVIDER = "opensandbox"
@@ -271,7 +271,7 @@ async def _create_sandbox(spec: ServiceSpec, image: str, metadata: Optional[Dict
         timeout=timedelta(seconds=SANDBOX_TIMEOUT_SEC),
         ready_timeout=timedelta(seconds=READY_TIMEOUT_SEC),
         env=spec.env or None,
-        metadata={RUN_LABEL_KEY: run_label(), **(metadata or {})},
+        metadata={**sandbox_metadata(run_label()), **(metadata or {})},
         resource={"cpu": str(spec.cpu), "memory": k8s_memory(spec.memory)},
         platform=platform_spec({"platform": spec.platform}) if spec.platform else None,
         # Open, as a Docker container is; network_mode: none is applied after set-up.

@@ -4,7 +4,6 @@
   "title": "Chonk long-context pretraining checkpoint on base benchmarks",
   "results_dir": "/capstor/store/cscs/swissai/infra01/evals/evals-post-train_results/suites/apertus2/chonk/pretrain/base-sft",
   "description": "Loglikelihood benchmarks for the Chonk long-context pretraining checkpoint (base model, no chat template, no thinking). LAMBADA reports accuracy and perplexity from the one lambada_openai run.",
-  "groups": ["Math", "IF", "Knowledge", "Tool Use", "Medical", "MT Flores +", "MT Bouquet"],
   "benchmarks": [
     {"label": "HellaSwag", "task": "hellaswag", "framework": "lm_eval",
      "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc_norm", "key": null}},

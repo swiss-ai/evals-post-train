@@ -1,16 +1,20 @@
+import ast
 import asyncio
 import contextlib
+import getpass
 import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from scripts.harbor import run, task_patches
+from scripts.harbor import run, run_sandboxes, task_patches
 
 HAS_HARBOR = importlib.util.find_spec("harbor") is not None and importlib.util.find_spec("dockerfile_parse") is not None
 if HAS_HARBOR:
@@ -58,6 +62,95 @@ class RunArgsTest(unittest.TestCase):
                                    "--agent-env", "UV_EXCLUDE_NEWER=2026-01-20T00:00:00Z", "--agent-env", "A=b"])
         cmd = run.harbor_command(args, "terminal_bench_2", Path("w/jobs"))
         self.assertEqual([cmd[i + 1] for i, c in enumerate(cmd) if c == "--ae"], ["UV_EXCLUDE_NEWER=2026-01-20T00:00:00Z", "A=b"])
+
+    def test_opencode_comes_from_the_servers_mount_on_opensandbox_only(self):
+        base = ["--benchmark", "swe_bench", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1", "--out-dir", "w"]
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}), mock.patch.object(run, "patched_tasks", return_value=Path("t")), \
+                mock.patch.object(run, "harbor_bin", return_value="harbor"):
+            for sandbox, extra, agent in (("opensandbox", ["--model-tunnel", "--chisel-dir", "/c"], run.MOUNTED_OPENCODE_AGENT),
+                                          ("k8s", [], "opencode")):
+                args = run.parse_args(base + ["--sandbox", sandbox, "--agent", "opencode", *extra])
+                command = run.harbor_command(args, "swe_bench", Path("w/jobs"))
+                self.assertEqual(command[command.index("-a") + 1], agent, sandbox)
+                self.assertEqual(command[command.index("-m") + 1], "local/m")  # the provider the generated config defines
+            terminus = run.parse_args(base + ["--sandbox", "opensandbox"])
+            command = run.harbor_command(terminus, "swe_bench", Path("w/jobs"))
+            self.assertEqual(command[command.index("-a") + 1], "terminus-2")
+
+    @unittest.skipUnless(HAS_HARBOR, "needs harbor")
+    def test_mounted_opencode_links_the_mounted_binary_and_downloads_nothing(self):
+        from scripts.harbor import mounted_opencode as mounted
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for version, fails in ((None, False), (mounted.OPENCODE_VERSION, False), ("1.19.6", True)):
+                agent = mounted.MountedOpenCode(logs_dir=Path(tmp), model_name="local/m", version=version)
+                with mock.patch.object(agent, "exec_as_root", new=mock.AsyncMock()) as root, \
+                        mock.patch.object(agent, "exec_as_agent", new=mock.AsyncMock()) as other:
+                    if fails:
+                        with self.assertRaisesRegex(ValueError, "mounts OpenCode"):
+                            asyncio.run(agent.install(mock.Mock()))
+                        continue
+                    asyncio.run(agent.install(mock.Mock()))
+                command = root.await_args.kwargs["command"]
+                self.assertIn(f"ln -sf {mounted.MOUNTED_BINARY} /usr/local/bin/opencode", command)
+                for download in ("npm", "curl", "apt", "nvm"):
+                    self.assertNotIn(download, command)
+                other.assert_awaited_once()
+                self.assertEqual(other.await_args.kwargs["command"], mounted.SKIP_PLUGIN_INSTALL)
+            # What it writes is what OpenCode's check reads: node_modules, and the library in the lock file's root.
+            subprocess.run(["bash", "-c", mounted.SKIP_PLUGIN_INSTALL], env={**os.environ, "HOME": tmp}, check=True)
+            config = Path(tmp) / ".config" / "opencode"
+            self.assertTrue((config / "node_modules").is_dir())
+            lock = json.loads((config / "package-lock.json").read_text())
+            self.assertIn("@opencode-ai/plugin", lock["packages"][""]["dependencies"])
+        self.assertEqual(agent.name(), "opencode")  # results record it as opencode
+
+    @unittest.skipUnless(HAS_HARBOR, "needs harbor")
+    def test_a_failed_mounted_opencode_run_leaves_diagnostics_and_still_fails(self):
+        from scripts.harbor import mounted_opencode as mounted
+
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = mounted.MountedOpenCode(logs_dir=Path(tmp), model_name="local/m")
+            for failure, broken_diagnostics in ((None, False), (RuntimeError("exit 137"), False), (RuntimeError("exit 137"), True)):
+                commands = []
+
+                async def as_root(environment, command, **kwargs):
+                    commands.append(command)
+                    if broken_diagnostics:
+                        raise OSError("sandbox gone")
+
+                with mock.patch.object(mounted.OpenCode, "run", new=mock.AsyncMock(side_effect=failure)) as upstream, \
+                        mock.patch.object(agent, "exec_as_root", new=as_root):
+                    if failure:
+                        with self.assertRaisesRegex(RuntimeError, "exit 137"):  # the trial's own error, never the diagnostics'
+                            asyncio.run(agent.run("fix it", mock.Mock(), mock.Mock()))
+                    else:
+                        asyncio.run(agent.run("fix it", mock.Mock(), mock.Mock()))
+                upstream.assert_awaited_once()
+                self.assertIn("memory.log", commands[0])  # sampling starts before the agent does
+                self.assertEqual(len(commands), 2 if failure else 1)
+                if failure:
+                    for what in ("dmesg", "memory.events", "overcommit_memory", "diagnostics.txt"):
+                        self.assertIn(what, commands[1])
+        for command in (mounted.MEMORY_SAMPLER.replace("{log}", "/logs/agent"), mounted.DIAGNOSTICS.format(log="/logs/agent")):
+            self.assertEqual(subprocess.run(["bash", "-n", "-c", command]).returncode, 0, command)
+
+    def test_sandbox_storage_request_is_for_opensandbox(self):
+        base = ["--benchmark", "swe_bench", "--gold", "--out-dir", "w", "--sandbox-storage-request", "500M", "--sandbox"]
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}):
+            env = run.harbor_env(run.parse_args(base + ["opensandbox"]))
+            self.assertEqual(env["OPENSANDBOX_STORAGE_REQUEST"], "500M")
+            with self.assertRaises(SystemExit):
+                run.parse_args(base + ["docker"])
+
+    def test_docker_hub_mirror_is_for_the_kata_endpoint(self):
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}, clear=True):
+            args = run.parse_args(["--benchmark", "swe_bench", "--gold", "--out-dir", "w", "--sandbox", "opensandbox"])
+            env = run.harbor_env(args)
+            self.assertEqual(env["OPENSANDBOX_DOCKER_HUB_MIRROR"], "rl-registry.swissai.svc.cscs.ch/docker_hub_proxy")
+            self.assertEqual(env["OPENSANDBOX_IMAGE_COPIES"], "rl-registry.swissai.svc.cscs.ch/eval")
+            os.environ["OPENSANDBOX_DOMAIN"] = "other.example"
+            self.assertNotIn("OPENSANDBOX_DOCKER_HUB_MIRROR", run.harbor_env(args))
 
     def test_model_tunnel_is_for_in_sandbox_agents_on_opensandbox(self):
         base = ["--benchmark", "swe_bench", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1", "--out-dir", "w",
@@ -159,17 +252,70 @@ class HarborCommandTest(unittest.TestCase):
                 "--out-dir", "w", "--sandbox", "opensandbox", "--agent", "openhands", "--model-tunnel", "--chisel-dir", "/c",
                 "--agent-kwarg", "version=1.2.0", "--reasoning-effort", "high"]
         with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}):
-            # the default profile (temperature 0.6, top_p 0.95), the effort, the tunnel's api_base
+            # the default profile (temperature 0.6, top_p 0.95) and the tunnel's api_base
             self.assertEqual(run.agent_kwargs(run.parse_args(base)),
-                             ["version=1.2.0", "temperature=0.6", "top_p=0.95", "reasoning_effort=high",
-                              "api_base=http://127.0.0.1:8000/v1"])
+                             ["version=1.2.0", "temperature=0.6", "top_p=0.95", "api_base=http://127.0.0.1:8000/v1"])
             # the sampling flags win over the profile, their own kwarg over the profile but not over the flags
             self.assertEqual(run.agent_kwargs(run.parse_args(base + ["--temperature", "0.2", "--top-p", "none"]))[1:3],
-                             ["temperature=0.2", "reasoning_effort=high"])
+                             ["temperature=0.2", "api_base=http://127.0.0.1:8000/v1"])
             # what OpenHands cannot carry is refused, not dropped
             for bad in (["--top-k", "20"], ["--enable-thinking"]):
                 with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                     run.agent_kwargs(run.parse_args(base + bad))
+
+    def test_openhands_effort_goes_on_every_request_whatever_the_model_is_called(self):
+        base = ["--benchmark", "swe_bench_openhands", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1",
+                "--out-dir", "w", "--sandbox", "k8s", "--agent", "openhands"]
+        envs = lambda *extra: run.agent_envs(run.parse_args(base + list(extra)))
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}):
+            self.assertEqual(envs("--agent-env", "A=1=2"), ["A=1=2"])  # no flag, nothing added
+            self.assertEqual(envs("--agent-env", "A=1=2", "--reasoning-effort", "high"),
+                             ["A=1=2", "LLM_COMPLETION_KWARGS={'reasoning_effort': 'high', 'allowed_openai_params': ['reasoning_effort']}"])
+            # merged into the user's own; the flag wins
+            (merged,) = envs("--reasoning-effort", "low", "--agent-env",
+                             "LLM_COMPLETION_KWARGS={'max_tokens': 5, 'reasoning_effort': 'high', 'allowed_openai_params': ['seed']}")
+            self.assertEqual(ast.literal_eval(merged.partition("=")[2]),
+                             {"max_tokens": 5, "reasoning_effort": "low", "allowed_openai_params": ["reasoning_effort", "seed"]})
+            with self.assertRaises(SystemExit):
+                envs("--reasoning-effort", "low", "--agent-env", "LLM_COMPLETION_KWARGS=nonsense")
+
+    def test_openhands_runs_as_our_agent_on_every_sandbox(self):
+        base = ["--benchmark", "swe_bench_openhands", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1",
+                "--out-dir", "w", "--agent", "openhands"]
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}), mock.patch.object(run, "patched_tasks", return_value=Path("t")), \
+                mock.patch.object(run, "harbor_bin", return_value="harbor"):
+            for sandbox, extra in (("opensandbox", ["--model-tunnel", "--chisel-dir", "/c"]), ("k8s", [])):
+                command = run.harbor_command(run.parse_args(base + ["--sandbox", sandbox, *extra]), "swe_bench_openhands", Path("w/jobs"))
+                self.assertEqual(command[command.index("-a") + 1], run.OPENHANDS_AGENT, sandbox)
+                self.assertEqual(command[command.index("-m") + 1], "openai/m")
+
+    @unittest.skipUnless(HAS_HARBOR, "needs harbor")
+    def test_openhands_keeps_its_own_python_out_of_the_tasks_shell(self):
+        from scripts.harbor import openhands_agent as oh
+
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = oh.IsolatedOpenHands(logs_dir=Path(tmp), model_name="openai/m", version="1.2.0")
+            with mock.patch.object(oh.OpenHands, "install", new=mock.AsyncMock()) as upstream, \
+                    mock.patch.object(agent, "exec_as_agent", new=mock.AsyncMock()) as run_in_sandbox:
+                asyncio.run(agent.install(mock.Mock()))
+            upstream.assert_awaited_once()
+            self.assertTrue(run_in_sandbox.await_args.kwargs["command"].startswith(f"{oh.VENV_PYTHON} -I -c "))
+            self.assertEqual(agent.name(), "openhands")  # results record it as openhands
+            # The patch itself, on a stand-in for the installed package.
+            runtime = Path(tmp) / "openhands" / "runtime" / "impl" / "local"
+            runtime.mkdir(parents=True)
+            (Path(tmp) / "openhands" / "__init__.py").write_text("")
+            source = "def create(env):\n    env['KEEP'] = '1'\n" + "".join(f"    {line}\n" for line in oh.LEAKING_LINES) + "    return env\n"
+            (runtime / "local_runtime.py").write_text(source)
+
+            def patch():
+                return subprocess.run([sys.executable, "-c", oh.PATCH], cwd=tmp, capture_output=True, text=True)
+
+            self.assertEqual(patch().returncode, 0)
+            self.assertEqual((runtime / "local_runtime.py").read_text(), "def create(env):\n    env['KEEP'] = '1'\n    return env\n")
+            again = patch()  # an OpenHands without the lines fails the trial instead of running with a leak
+            self.assertNotEqual(again.returncode, 0)
+            self.assertIn("cannot keep OpenHands' packages out", again.stderr)
 
     def test_openhands_benchmarks_are_the_same_datasets_under_their_own_names(self):
         for name in ("swe_bench", "terminal_bench_2"):
@@ -489,6 +635,93 @@ class MainTest(unittest.TestCase):
         self.assertEqual(summary["terminal_bench_2"]["mean_reward"], 1.0)
 
 
+class StopTest(unittest.TestCase):
+    def test_a_harbor_that_ignores_sigterm_is_killed_and_sandboxes_are_deleted(self):
+        import signal
+        import threading
+
+        def fake_command(args, name, jobs_dir):
+            return ["bash", "-c", "trap '' TERM; exec sleep 30"]
+
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}),
+            mock.patch.object(run, "harbor_command", fake_command),
+            mock.patch.object(run, "HARBOR_STOP_SECONDS", 0.5),
+            mock.patch.object(run, "delete_leftover_sandboxes") as delete,
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            timer = threading.Timer(1.0, os.kill, (os.getpid(), signal.SIGTERM))
+            timer.start()
+            try:
+                code = run.main(["--benchmark", "swe_bench", "--gold", "--out-dir", d, "--sandbox", "opensandbox"])
+            finally:
+                timer.cancel()
+                signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        self.assertEqual(code, 128 + signal.SIGTERM)
+        delete.assert_called_once()
+
+
+@unittest.skipUnless(HAS_OPENSANDBOX, "needs Harbor's venv")
+class DeleteRunSandboxesTest(unittest.TestCase):
+    def test_a_failed_delete_does_not_stop_the_others(self):
+        import asyncio
+        import types
+
+        killed = []
+
+        class Manager:
+            async def list_sandbox_infos(self, sandbox_filter):
+                infos = [types.SimpleNamespace(id=i, status=types.SimpleNamespace(state="Running")) for i in range(3)]
+                return types.SimpleNamespace(sandbox_infos=infos, pagination=types.SimpleNamespace(has_next_page=False))
+
+            async def kill_sandbox(self, sandbox_id):
+                if sandbox_id == 0:
+                    raise RuntimeError("already gone")
+                await asyncio.sleep(0.05)
+                killed.append(sandbox_id)
+
+            async def close(self):
+                pass
+
+        with mock.patch("opensandbox.manager.SandboxManager.create", mock.AsyncMock(return_value=Manager())):
+            with self.assertRaisesRegex(RuntimeError, "1 of 3"):
+                asyncio.run(osb_env.delete_run_sandboxes("label", "server.example", "k"))
+        self.assertEqual(sorted(killed), [1, 2])
+
+
+class RunSandboxesTest(unittest.TestCase):
+    def test_a_second_run_cannot_take_a_folder_in_use(self):
+        with tempfile.TemporaryDirectory() as d:
+            with run_sandboxes.lock(Path(d)):
+                with self.assertRaisesRegex(SystemExit, "another run is using"):
+                    run_sandboxes.lock(Path(d))
+            run_sandboxes.lock(Path(d)).close()
+
+    @unittest.skipUnless(HAS_OPENSANDBOX, "needs Harbor's venv")
+    def test_recorded_runs_are_deleted_and_a_failed_one_stays_recorded(self):
+        deleted = []
+
+        async def delete(label, server, api_key):
+            if label == "harbor-b":
+                raise RuntimeError("server down")
+            deleted.append((label, server, api_key))
+            return 2
+
+        with (
+            tempfile.TemporaryDirectory() as d,
+            mock.patch("scripts.common.opensandbox_sandbox.delete_run_sandboxes", delete),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            for label in ("harbor-a", "harbor-b"):
+                run_sandboxes.record(Path(d), label, "server.example")
+            self.assertFalse(run_sandboxes.delete_recorded(Path(d), "k"))
+            self.assertEqual((Path(d) / run_sandboxes.LABELS_FILE).read_text(), "harbor-b server.example\n")
+        self.assertEqual(deleted, [("harbor-a", "server.example", "k")])
+
+
 class FakeEnvironment:
     """The parts of a Harbor environment the Dockerfile replay uses; records its commands."""
 
@@ -750,6 +983,44 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
             network_policy=network_policy,
         )
 
+    def test_storage_request_is_added_to_the_create_next_to_the_limits(self):
+        create = mock.AsyncMock()
+        with mock.patch.object(osb_env.Sandbox, "create", classmethod(lambda cls, *a, **k: create(*a, **k))):
+            with mock.patch.dict(os.environ, {osb_env.STORAGE_REQUEST_ENV: "500M"}):
+                asyncio.run(osb_env.SecureSandbox.create("image", resource={"cpu": "1", "memory": "4096Mi"}, metadata={}))
+        kwargs = create.call_args.kwargs
+        self.assertEqual(kwargs["resource_requests"], {"cpu": "1", "memory": "4096Mi", "ephemeral-storage": "500M"})
+        self.assertEqual(kwargs["resource"], {"cpu": "1", "memory": "4096Mi"})
+
+    def test_docker_hub_images_come_from_the_mirror(self):
+        for image, mirrored in (
+            ("swebench/sweb.eval.x86_64.a_1776_a-1:latest", "m/hub/swebench/sweb.eval.x86_64.a_1776_a-1:latest"),
+            ("ubuntu:24.04", "m/hub/library/ubuntu:24.04"),
+            ("docker.io/library/debian@sha256:ab", "m/hub/library/debian@sha256:ab"),
+            ("docker.io/debian", "m/hub/library/debian"),
+            ("ghcr.io/org/image:1", "ghcr.io/org/image:1"),
+            ("localhost:5000/image", "localhost:5000/image"),
+        ):
+            self.assertEqual(osb_env.mirrored_image(image, "m/hub"), mirrored)
+        env = self.environment()
+        env._image_ref = "repo/image:1"
+        self.assertEqual(env._resolve_image_spec({}), "repo/image:1")
+        with mock.patch.dict(os.environ, {osb_env.DOCKER_HUB_MIRROR_ENV: "m/hub"}):
+            self.assertEqual(env._resolve_image_spec({}), "m/hub/repo/image:1")
+
+    def test_copied_images_come_from_our_registry_by_digest(self):
+        copies = json.loads(osb_env.IMAGE_COPIES_FILE.read_text())
+        self.assertEqual(len(copies), 500)  # SWE-bench Verified
+        self.assertTrue(all(re.fullmatch("sha256:[0-9a-f]{64}", digest) for digest in copies.values()))
+        repository, digest = next(iter(copies.items()))
+        env = self.environment()
+        with mock.patch.dict(os.environ, {osb_env.IMAGE_COPIES_ENV: "r/eval", osb_env.DOCKER_HUB_MIRROR_ENV: "m/hub"}):
+            for image in (f"{repository}:latest", f"docker.io/{repository}:latest", repository):
+                env._image_ref = image
+                self.assertEqual(env._resolve_image_spec({}), f"r/eval/{repository}@{digest}")
+            env._image_ref = f"{repository}:other"
+            self.assertEqual(env._resolve_image_spec({}), f"m/hub/{repository}:other")
+
     def built_policy(self, **policy):
         from harbor.models.task.config import NetworkPolicy
 
@@ -770,8 +1041,9 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
 
     def test_connection_and_run_label(self):
         env = self.environment()
-        self.assertTrue(env._use_server_proxy)
-        self.assertEqual(env._metadata, {"sandbox-run": "run-1"})
+        self.assertFalse(env._use_server_proxy)
+        self.assertEqual(env._metadata, {"sandbox-run": "run-1", "created-by": getpass.getuser()})
+        self.assertEqual(env._health_check_poll_interval_sec, 10)
 
     def test_sandboxes_are_created_with_secure_access(self):
         from opensandbox import Sandbox
@@ -780,6 +1052,23 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
         with mock.patch.object(Sandbox, "create", mock.AsyncMock()) as create:
             asyncio.run(sdk["Sandbox"].create("image:1", timeout=None))
         self.assertTrue(create.await_args.kwargs["secure_access"])
+
+    def test_a_failed_create_deletes_its_sandbox(self):
+        from opensandbox import Sandbox
+        from opensandbox.config import ConnectionConfig
+
+        sdk = self.environment()._load_opensandbox()
+        metadata = {"sandbox-run": "run-1", "session_id": "task__abc"}
+        config = ConnectionConfig(domain="server.example", api_key="k")
+        for failing_delete in (None, RuntimeError("server down")):
+            with (
+                mock.patch.object(Sandbox, "create", mock.AsyncMock(side_effect=TimeoutError("create"))),
+                mock.patch.object(osb_env, "delete_run_sandboxes", mock.AsyncMock(side_effect=failing_delete)) as delete,
+            ):
+                # The create's own error is raised, whether or not the delete worked.
+                with self.assertRaisesRegex(TimeoutError, "create"):
+                    asyncio.run(sdk["Sandbox"].create("image:1", metadata=metadata, connection_config=config))
+            delete.assert_awaited_once_with("run-1", "server.example", "k", {"session_id": "task__abc"})
 
     def test_dockerfile_only_task(self):
         from harbor.models.task.config import NetworkMode, NetworkPolicy
@@ -827,12 +1116,12 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
             requests.append(request)
             return httpx.Response(200, json={"status": "ok"})
 
-        config = ConnectionConfig(domain="d", api_key="k", protocol="https", use_server_proxy=True, transport=httpx.MockTransport(handler))
+        config = ConnectionConfig(domain="d", api_key="k", protocol="https", use_server_proxy=False, transport=httpx.MockTransport(handler))
         env = self.environment()
         env._sandbox = mock.Mock(
             id="s1",
             connection_config=config,
-            get_endpoint=mock.AsyncMock(return_value=SandboxEndpoint(endpoint="d/sandboxes/s1/proxy/18080", headers={"X-Access": "t"})),
+            get_endpoint=mock.AsyncMock(return_value=SandboxEndpoint(endpoint="gateway", headers={"X-Access": "t"})),
             get_egress_policy=mock.AsyncMock(return_value=read_back),
         )
         policy = NetworkPolicy(network_mode=NetworkMode.ALLOWLIST, allowed_hosts=["pypi.org"])
@@ -846,10 +1135,10 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
         self.assertTrue(env.capabilities.dynamic_network_policy)
         asyncio.run(env._apply_network_policy(policy))
         (request,) = requests
-        self.assertEqual((request.method, str(request.url)), ("PUT", "https://d/sandboxes/s1/proxy/18080/policy"))
+        self.assertEqual((request.method, str(request.url)), ("PUT", "https://gateway/policy"))
         self.assertEqual(json.loads(request.content), {"defaultAction": "deny", "egress": [{"action": "allow", "target": "pypi.org"}]})
-        # The endpoint's access header (secure_access) and the key (server proxy) go with it.
-        self.assertEqual((request.headers["X-Access"], request.headers["OPEN-SANDBOX-API-KEY"]), ("t", "k"))
+        # The endpoint's access header (secure_access) goes with it; the server's API key stays with the server.
+        self.assertEqual((request.headers["X-Access"], request.headers.get("OPEN-SANDBOX-API-KEY")), ("t", None))
 
     def test_network_policy_that_did_not_take_effect_fails(self):
         from harbor.models.task.config import NetworkPolicy

@@ -31,13 +31,15 @@ What the Docker manager does and how it maps here (as in scripts/common/k8s_sand
 
 The server is OPENSANDBOX_DOMAIN (default: Breithorn's Kata endpoint; a gVisor one rejects
 network policies) with OPENSANDBOX_API_KEY. OPENSANDBOX_RUN_LABEL sets the run label (default:
-random). OPENSANDBOX_LOG_DIR, if set, gets each sandbox's diagnostic events and logs as
+random). Every sandbox also carries created-by=<user name of the runner>: the server is shared.
+OPENSANDBOX_LOG_DIR, if set, gets each sandbox's diagnostic events and logs as
 <sandbox id>.log just before it is killed.
 """
 
 from __future__ import annotations
 
 import asyncio
+import getpass
 import io
 import os
 import shlex
@@ -64,6 +66,7 @@ from scripts.common.k8s_sandbox import (
 DEFAULT_DOMAIN = endpoint("opensandbox_kata")["domain"]
 RUN_LABEL_ENV = "OPENSANDBOX_RUN_LABEL"
 RUN_LABEL_KEY = "sandbox-run"
+CREATED_BY_KEY = "created-by"
 # Set by install(agent_allowed_hosts=...): what an agent's sandbox may reach (None: everything).
 AGENT_ALLOWED_HOSTS: Optional[tuple] = None
 # Marks an agent's sandbox config (EnclaveAgentEnvironment); never reaches the sandbox.
@@ -81,6 +84,11 @@ REQUEST_SLACK_SEC = 60
 DEFAULT_COMMAND_TIMEOUT_SEC = 3600
 # Run as root in every new sandbox (Harbor's and EvalScope's): see the module docstring.
 OVERCOMMIT_COMMAND = "echo 1 > /proc/sys/vm/overcommit_memory"
+
+
+def sandbox_metadata(run_label: str) -> Dict[str, str]:
+    """What every sandbox carries: its run, and whose it is (the server is shared)."""
+    return {RUN_LABEL_KEY: run_label, CREATED_BY_KEY: getpass.getuser()}
 
 
 # A sandbox's logs go with it when it is killed: with this set, each one's diagnostic
@@ -128,6 +136,12 @@ def _fetch_text(url: str) -> str:
         return resp.read().decode("utf-8", "replace")
 
 
+# Commands, files and the model tunnel go to a sandbox through the sandbox gateway the server names
+# (Breithorn: sandboxes.breithorn.svc.cscs.ch, reachable from Clariden and laptops), not through the
+# server's own proxy: that holds one of its 100 connections for every command still running.
+USE_SERVER_PROXY = False
+
+
 def domain() -> str:
     return os.environ.get("OPENSANDBOX_DOMAIN") or DEFAULT_DOMAIN
 
@@ -135,13 +149,12 @@ def domain() -> str:
 def connection_config(request_timeout_sec: float = REQUEST_TIMEOUT_SEC) -> Any:
     from opensandbox.config import ConnectionConfig
 
-    # The SDK's default protocol is http; the server uses https. Clients outside the cluster (a
-    # Clariden job, a laptop) reach sandboxes through the server.
+    # The SDK's default protocol is http; the server uses https.
     return ConnectionConfig(
         domain=domain(),
         api_key=os.environ["OPENSANDBOX_API_KEY"],
         protocol="https",
-        use_server_proxy=True,
+        use_server_proxy=USE_SERVER_PROXY,
         request_timeout=timedelta(seconds=request_timeout_sec),
     )
 
@@ -222,7 +235,7 @@ class OpenSandboxSandboxManager:
             timeout=timedelta(seconds=SANDBOX_TIMEOUT_SEC),
             ready_timeout=timedelta(seconds=READY_TIMEOUT_SEC),
             env=env or None,
-            metadata={RUN_LABEL_KEY: self._run_label, "sandbox-id": sandbox_id},
+            metadata={**sandbox_metadata(self._run_label), "sandbox-id": sandbox_id},
             resource=resources(config),
             platform=platform_spec(config),
             network_policy=network_policy(agent),
@@ -511,9 +524,14 @@ async def replace_egress_policy(sandbox: Any, policy: Any) -> None:
         raise RuntimeError(f"sandbox {sandbox.id}: egress policy is {applied}, not {wanted}")
 
 
-async def delete_run_sandboxes(run_label: str, server: Optional[str] = None, api_key: Optional[str] = None) -> int:
-    """Kills every sandbox of the run; returns how many. Lists all pages before the first kill,
-    which would shift them."""
+async def delete_run_sandboxes(
+    run_label: str,
+    server: Optional[str] = None,
+    api_key: Optional[str] = None,
+    metadata: Optional[Dict[str, str]] = None,
+) -> int:
+    """Kills every sandbox of the run (with metadata: only those that carry it too); returns how many. Lists all pages before the first kill,
+    which would shift them. A kill that fails does not stop the others; it raises after them."""
     from opensandbox.config import ConnectionConfig
     from opensandbox.manager import SandboxManager
     from opensandbox.models.sandboxes import SandboxFilter
@@ -530,13 +548,16 @@ async def delete_run_sandboxes(run_label: str, server: Optional[str] = None, api
         page_number = 1
         while True:
             page = await manager.list_sandbox_infos(
-                SandboxFilter(metadata={RUN_LABEL_KEY: run_label}, page_size=100, page=page_number)
+                SandboxFilter(metadata={RUN_LABEL_KEY: run_label, **(metadata or {})}, page_size=100, page=page_number)
             )
             live += [info.id for info in page.sandbox_infos if info.status.state not in ("Failed", "Terminated")]
             if not page.pagination.has_next_page:
                 break
             page_number += 1
-        await asyncio.gather(*(manager.kill_sandbox(sandbox_id) for sandbox_id in live))
+        results = await asyncio.gather(*(manager.kill_sandbox(i) for i in live), return_exceptions=True)
+        errors = [r for r in results if isinstance(r, BaseException)]
+        if errors:
+            raise RuntimeError(f"{len(errors)} of {len(live)} sandboxes could not be deleted, first: {errors[0]!r}")
         return len(live)
     finally:
         await manager.close()

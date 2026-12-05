@@ -20,7 +20,7 @@ Evaluation infrastructure for LLMs on CSCS Alps (Clariden), with results in W&B.
 | Harbor | an OpenAI-compatible endpoint¹; `--gold`: no model | local machine, Clariden CPU job (`run_harbor_eval.sbatch`), or a Kubernetes pod | local Docker, Kubernetes pods (`--sandbox k8s`; Breithorn from Clariden), or Kata microVMs through OpenSandbox (`--sandbox opensandbox`) |
 | EvalScope | an OpenAI-compatible endpoint¹ (tool calling for the default agent); `--gold`: no model | local machine, Clariden CPU job (`run_evalscope_eval.sbatch`), or a Kubernetes pod | local Docker, Kubernetes pods (`--sandbox k8s`; Breithorn from Clariden), or Kata microVMs through OpenSandbox (`--sandbox opensandbox`) |
 
-¹ The CSCS serving API (`https://api.swissai.svc.cscs.ch/v1`), which serves only models launched and registered there, or a server you start yourself, e.g. `vllm serve <checkpoint>` on a Clariden node, passed by its own URL (no registration).
+¹ The CSCS serving API (`https://api.swissai.svc.cscs.ch/v1`), which serves only models launched and registered there, or a server you start yourself, e.g. `vllm serve <checkpoint>` on a Clariden node, passed by its own URL (no registration). [Or the gateway without a rate limit](#deployed-serving-model).
 
 A model of your own can also be served and evaluated by one Slurm job, on several nodes if it needs them, with no gateway between: [the direct route](#serving-the-model-in-the-eval-job-direct-route).
 
@@ -49,10 +49,10 @@ Every evaluation needs a served model. Either use one that is already deployed, 
 
 A model already behind an OpenAI-compatible endpoint, here the CSCS serving API (`https://api.swissai.svc.cscs.ch/v1`; a server you started yourself works the same, passed by its own URL). Nothing is launched: the commands only send requests. The CSCS serving key is read from `scripts/secrets.env` (see [Credentials](#credentials)).
 
-A personal key from [ui.inference.cscs.ch](https://ui.inference.cscs.ch) works against the CSCS inference API, `https://api.inference.cscs.ch/v1` (model ids like `swiss-ai/Apertus-v1.5-70B-thinking`, see `GET /v1/models`), not against the URL above. The scripts do not read `CSCS_SERVING_API_PERSONAL` themselves; pass it as `TARGET_API_KEY`, e.g. for Inspect (the lm-eval launcher takes it from `CSCS_SERVING_API`):
+The alternative gateway without a rate limit, `https://api.inference.cscs.ch/v1` (`swissai_gateway_unlimited` in `configs/endpoints.json`; model ids like `swiss-ai/Apertus-v1.5-70B-thinking`, see `GET /v1/models`), takes a personal key from [ui.inference.cscs.ch](https://ui.inference.cscs.ch): set `CSCS_SERVING_API_PERSONAL` and the runners pick it for this URL (see [Credentials](#credentials)), e.g. for Inspect:
 
 ```bash
-TARGET_API_KEY="$CSCS_SERVING_API_PERSONAL" scripts/inspect_ai/run_inspect_eval.sh --task gsm8k \
+scripts/inspect_ai/run_inspect_eval.sh --task gsm8k \
   --model swiss-ai/Apertus-v1.5-70B-thinking --api-base-url https://api.inference.cscs.ch/v1 --limit 5 --no-wandb
 ```
 
@@ -103,18 +103,18 @@ python -m scripts.common.suites run apertus2/chonk/posttrain/sft --api-base-url 
 
 ### Launching the serving model
 
-A checkpoint that is not on the CSCS serving API: one command submits **one Slurm job** that serves it with vLLM and runs your eval commands against the server, which they find at `$EVAL_API_BASE_URL`. Run it on a Clariden login node, from this checkout. Qwen3-32B on one node, lm-eval GSM8K, 3 samples (lm-eval needs `--failure-policy fail-fast` here and a Hugging Face name or path as `--tokenizer`, not the served name):
+A checkpoint that is not on the CSCS serving API: one command submits **one Slurm job** that serves it with vLLM and runs your eval commands against the server, which they find at `$EVAL_API_BASE_URL`. Run it on a Clariden login node, from this checkout. Qwen3-32B on one node, lm-eval GSM8K, 3 samples (lm-eval needs a Hugging Face name or path as `--tokenizer`, not the served name):
 
 ```bash
 scripts/direct_serving/job.sh \
   --model /capstor/store/cscs/swissai/infra01/hf_models/models/Qwen/Qwen3-32B --served-model-name qwen3-32b \
   --nodes 1 --time 01:00:00 --environment containers/env_vllm_0.30.0.toml \
   --framework-args "--tensor-parallel-size 4 --max-model-len 32768 --reasoning-parser qwen3 --enable-auto-tool-choice --tool-call-parser hermes" \
-  --eval 'bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot --model qwen3-32b --api-base-url "$EVAL_API_BASE_URL" --api-model-name qwen3-32b --tokenizer Qwen/Qwen3-32B --limit 3 --no-wandb --failure-policy fail-fast' \
+  --eval 'bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot --model qwen3-32b --api-base-url "$EVAL_API_BASE_URL" --api-model-name qwen3-32b --tokenizer Qwen/Qwen3-32B --limit 3 --no-wandb' \
   --submit
 ```
 
-`--submit` prints the job id; without it the job script is printed. Logs: `~/.sml/logs/<job id>/`. More examples (several evals in one job, a suite setup, Chonk on 2 nodes) and all options: [the direct route](#serving-the-model-in-the-eval-job-direct-route).
+`--submit` prints the job id; without it the job script is printed. Logs: `~/.sml/logs/<job id>/`. More examples (several evals in one job, a suite setup, Chonk on 20 nodes) and all options: [the direct route](#serving-the-model-in-the-eval-job-direct-route).
 
 ### Smoke-test options
 
@@ -141,7 +141,7 @@ sbatch                       scripts/direct_serving/job.py
 
 Run it from this checkout (on storage the compute nodes see) on a Clariden login node, with `scripts/direct_serving/job.sh` (it builds its own pinned venv: nothing to install by hand). `--submit` submits and prints the job id; without it the job script is printed. Logs are in `~/.sml/logs/<job id>/` (`--workdir` changes it): `log.out` for the commands, `replica_0.out`/`.err` for the server.
 
-**A model by hand**: Qwen3-32B on one node, Inspect and lm-eval, 3 samples each. lm-eval needs `--failure-policy fail-fast` here and a Hugging Face name or path as `--tokenizer`, not the served name.
+**A model by hand**: Qwen3-32B on one node, Inspect and lm-eval, 3 samples each. lm-eval needs a Hugging Face name or path as `--tokenizer`, not the served name.
 
 ```bash
 scripts/direct_serving/job.sh \
@@ -149,11 +149,11 @@ scripts/direct_serving/job.sh \
   --nodes 1 --time 01:00:00 --environment containers/env_vllm_0.30.0.toml \
   --framework-args "--tensor-parallel-size 4 --max-model-len 32768 --reasoning-parser qwen3 --enable-auto-tool-choice --tool-call-parser hermes" \
   --eval 'scripts/inspect_ai/run_inspect_eval.sh --task gsm8k --model qwen3-32b --api-base-url "$EVAL_API_BASE_URL" --limit 3 --no-wandb --no-enable-thinking' \
-  --eval 'bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k --model qwen3-32b --api-base-url "$EVAL_API_BASE_URL" --api-model-name qwen3-32b --tokenizer Qwen/Qwen3-32B --limit 3 --no-wandb --failure-policy fail-fast' \
+  --eval 'bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k --model qwen3-32b --api-base-url "$EVAL_API_BASE_URL" --api-model-name qwen3-32b --tokenizer Qwen/Qwen3-32B --limit 3 --no-wandb' \
   --submit
 ```
 
-**A suite setup**: Chonk (`apertus2/chonk/posttrain/sft`, setup `chonk-lc-16k-v0.2-sft`) on 2 nodes; the setup supplies checkpoint, EDF, nodes, 24 h (`--time` overrides) and the Apertus 2 serving arguments. The server's image lacks the `apertus-common` vLLM plugin, so it is installed via `--pre-launch-cmds` (commit pinned in `requirements/apertus2.txt`, [details](docs/thinking.md#apertus-2-on-v1chatcompletions-temporary)).
+**A suite setup**: Chonk (`apertus2/chonk/posttrain/sft`, setup `chonk-lc-16k-v0.2-sft`) on 20 one-node replicas; the setup supplies checkpoint, EDF, nodes, 24 h (`--time` overrides) and the Apertus 2 serving arguments. The server's image lacks the `apertus-common` vLLM plugin, so it is installed via `--pre-launch-cmds` (commit pinned in `requirements/apertus2.txt`, [details](docs/thinking.md#apertus-2-on-v1chatcompletions-temporary)).
 
 ```bash
 scripts/direct_serving/job.sh --suite apertus2/chonk/posttrain/sft --setup chonk-lc-16k-v0.2-sft --time 01:00:00 \
@@ -176,10 +176,13 @@ cp scripts/secrets.env.example scripts/secrets.env
 
 Every runner reads it (`scripts/common/secrets.sh`). A variable already set in the environment wins over the file, e.g. `WANDB_API_KEY=... bash scripts/...` for a one-off.
 
+The CSCS key is chosen by URL: `https://api.inference.cscs.ch` takes `CSCS_SERVING_API_PERSONAL`, every other URL `CSCS_SERVING_API`. The runners pass it on to their tools themselves: a judge on `api.inference.cscs.ch` needs no key but `CSCS_SERVING_API_PERSONAL`, and `TARGET_API_KEY` is only set to override the model under test's key.
+
 | Variable | Read by | Required for |
 |---|---|---|
 | `HF_TOKEN` | lm-eval jobs, `run_inspect_eval.sbatch` | Gated/rate-limited Hugging Face datasets and models (most task suites). |
 | `CSCS_SERVING_API` | all four frameworks, the AA scripts | LLM-as-a-judge evals (e.g. AlpacaEval) and any `--api-base-url` run against CSCS serving. Key can be obtained [here](https://serving.swissai.cscs.ch). Not needed to serve and evaluate in the direct route, only for a judge on the CSCS serving API. |
+| `CSCS_SERVING_API_PERSONAL` | all four frameworks, `run_bfcl.sh`, `run_tau2_bench.sh` | `--api-base-url https://api.inference.cscs.ch/v1` runs, and LLM judges on that URL (HarmBench, MultiJail, Aya red-teaming, LTB, SimpleQA Verified). Key from [ui.inference.cscs.ch](https://ui.inference.cscs.ch). |
 | `OPENAI_API_KEY` | lm-eval jobs, `run_inspect_eval.sbatch` | The optional `gpt` suite (falls back to `CSCS_SERVING_API` in lm-eval jobs), and Inspect `openai/...` model roles. |
 | `WANDB_API_KEY` | all four frameworks | Uploading results to Weights & Biases. |
 | `CRITPT_API_KEY` | `run_inspect_eval.sh` | Optional: grading for CritPt (`scripts/aaii/aa_critpt.py`); ask critpt@artificialanalysis.ai for access. Without it, the submissions are written to a local file. |

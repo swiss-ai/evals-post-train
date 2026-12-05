@@ -6,8 +6,10 @@ tasks generated locally by Harbor's adapter at the pinned Harbor version. A data
 verifier problem is downloaded and patched first (scripts/harbor/task_patches.py). One `harbor
 run` job per benchmark, under <work-dir>/jobs/<benchmark>; <work-dir>/summary.json, rewritten
 after each benchmark, has each one's mean reward and the trials that could not be scored. On
-SIGTERM (e.g. a Slurm time limit) harbor is stopped and the current benchmark is summarized from
-the trials that finished, marked interrupted.
+SIGTERM (scancel, or a Slurm time limit) harbor is stopped, killed if it takes more than a few
+seconds, the run's OpenSandbox sandboxes are deleted, and the current benchmark is summarized from
+the trials that finished, marked interrupted. A runner that is killed outright leaves them for the
+next run into the same work dir (scripts/harbor/run_sandboxes.py).
 
 A trial that ends without a verifier reward (the sandbox failed to start, a pod was
 OOM-killed, the build replay failed, the cluster API dropped out) is an evaluation error,
@@ -22,6 +24,7 @@ document tasks whose reference solution does not, e.g. flaky tests).
 from __future__ import annotations
 
 import argparse
+import ast
 import asyncio
 import glob
 import json
@@ -33,6 +36,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -40,6 +44,7 @@ from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlsplit
 
 from scripts.common.endpoints import endpoint
+from scripts.harbor import run_sandboxes
 from scripts.harbor.model_tunnel import (
     CHISEL_DIR_ENV,
     DEFAULT_POD_PORT,
@@ -55,8 +60,16 @@ K8S_ENVIRONMENT = "scripts.harbor.k8s_environment:K8sPodEnvironment"
 DOCKER_ENVIRONMENT = "scripts.harbor.docker_environment:PlatformDockerEnvironment"
 OPENSANDBOX_ENVIRONMENT = "scripts.harbor.opensandbox_environment:KataSandboxEnvironment"
 ENVIRONMENTS = {"docker": DOCKER_ENVIRONMENT, "k8s": K8S_ENVIRONMENT, "opensandbox": OPENSANDBOX_ENVIRONMENT}
+# On OpenSandbox, `--agent opencode` runs the binary the server mounts instead of installing one in every trial.
+MOUNTED_OPENCODE_AGENT = "scripts.harbor.mounted_opencode:MountedOpenCode"
+# `--agent openhands` runs with OpenHands' own Python kept out of the task's shell.
+OPENHANDS_AGENT = "scripts.harbor.openhands_agent:IsolatedOpenHands"
 # Breithorn's Kata endpoint (configs/endpoints.json); the default (gVisor) one cannot enforce network policies.
 OPENSANDBOX_KATA_DOMAIN = endpoint("opensandbox_kata")["domain"]
+# Its cluster's pull-through cache of Docker Hub, which rate limits the cluster's direct pulls, and its
+# registry project with our copies of task images (configs/image_copies.json).
+OPENSANDBOX_KATA_DOCKER_HUB_MIRROR = endpoint("opensandbox_kata")["docker_hub_mirror"]
+OPENSANDBOX_KATA_IMAGE_COPIES = endpoint("opensandbox_kata")["image_copies"]
 
 # Our benchmark names -> the Harbor dataset. Registry datasets are pinned: legacy-registry
 # ones by version, Harbor Hub packages by content digest (what @latest resolved to when pinned).
@@ -171,6 +184,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "published tasks have it). Other benchmarks keep their own policies.",
     )
     p.add_argument(
+        "--sandbox-storage-request",
+        help="Ephemeral storage each sandbox requests, as a Kubernetes quantity (e.g. 500M): a request, "
+        "not a limit. --sandbox opensandbox only.",
+    )
+    p.add_argument(
         "--model-tunnel",
         action="store_true",
         help="For an agent that runs inside the sandbox (OpenHands, ...): open a reverse tunnel from "
@@ -185,6 +203,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Directory with the node's chisel_<version>_linux_{amd64,arm64} (scripts/harbor/fetch_chisel.sh); default $CHISEL_DIR.",
     )
     args = p.parse_args(argv)
+    if args.sandbox_storage_request and args.sandbox != "opensandbox":
+        p.error("--sandbox-storage-request needs --sandbox opensandbox")
     if args.model_tunnel:
         if args.sandbox != "opensandbox" or args.gold or args.agent == "terminus-2":
             p.error("--model-tunnel is for a model run with an agent that runs inside the sandbox (not terminus-2), with --sandbox opensandbox")
@@ -386,11 +406,11 @@ def merge_config(base: dict, over: dict) -> dict:
 
 
 def openhands_kwargs(args, kwargs, explicit, values, thinking_values, chosen) -> List[str]:
-    """OpenHands' --ak entries: the same sampling profile and reasoning effort as terminus-2 gets, as the
-    kwargs OpenHands reads (temperature, top_p, reasoning_effort: its LLM_TEMPERATURE, LLM_TOP_P and
-    LLM_REASONING_EFFORT). It has no way to carry the other samplers or a chat-template switch, so
-    those are refused. Over the sampling defaults the user's own --agent-kwarg wins; the sampling flags
-    win over both; the thinking flags win over the user's own."""
+    """OpenHands' --ak entries: the same sampling profile as terminus-2 gets, as the kwargs OpenHands
+    reads (temperature, top_p: its LLM_TEMPERATURE and LLM_TOP_P). The reasoning effort travels in its
+    environment instead (agent_envs). It has no way to carry the other samplers or a chat-template
+    switch, so those are refused. Over the sampling defaults the user's own --agent-kwarg wins; the
+    sampling flags win over both."""
     from scripts.common import sampling
 
     unsupported = [n for n in sampling.SAMPLERS if n in values and n not in ("temperature", "top_p")]
@@ -405,10 +425,29 @@ def openhands_kwargs(args, kwargs, explicit, values, thinking_values, chosen) ->
         if name in values and name not in kwargs:
             kwargs[name] = str(values[name])
     if "reasoning_effort" in thinking_values:
-        kwargs["reasoning_effort"] = thinking_values["reasoning_effort"]
+        kwargs.pop("reasoning_effort", None)  # the flag wins, through agent_envs
     if chosen and (warning := sampling.greedy_warning(values)):
         print(warning, file=sys.stderr)
     return tunnel_agent_kwargs(args, [f"{key}={value}" for key, value in kwargs.items()])
+
+
+def agent_envs(args: argparse.Namespace) -> List[str]:
+    """The --ae entries: the user's own --agent-env, plus OpenHands' reasoning effort. OpenHands puts
+    its own LLM_REASONING_EFFORT on a request only for model names it knows and silently drops it for
+    any other, so the --reasoning-effort flag goes in LLM_COMPLETION_KWARGS, which every request gets;
+    allowed_openai_params keeps litellm from dropping it in turn. Merged into the user's own
+    LLM_COMPLETION_KWARGS (a Python literal, which is how OpenHands reads it)."""
+    if args.agent != "openhands" or args.reasoning_effort is None:
+        return list(args.agent_env)
+    envs = dict(kv.partition("=")[::2] for kv in args.agent_env)
+    try:
+        completion = dict(ast.literal_eval(envs.get("LLM_COMPLETION_KWARGS") or "{}"))
+    except (ValueError, TypeError, SyntaxError):
+        raise SystemExit("--agent-env LLM_COMPLETION_KWARGS must be a Python dict literal")
+    completion["reasoning_effort"] = args.reasoning_effort
+    completion["allowed_openai_params"] = sorted({*completion.get("allowed_openai_params", []), "reasoning_effort"})
+    envs["LLM_COMPLETION_KWARGS"] = repr(completion)
+    return [f"{key}={value}" for key, value in envs.items()]
 
 
 def agent_kwargs(args: argparse.Namespace) -> List[str]:
@@ -508,11 +547,13 @@ def harbor_command(args: argparse.Namespace, name: str, jobs_dir: Path) -> List[
         cmd += ["-a", "oracle"]
     else:
         provider = OPENCODE_PROVIDER if args.agent == "opencode" else "openai"
-        cmd += ["-a", args.agent, "-m", f"{provider}/{args.model}"]
+        agent = MOUNTED_OPENCODE_AGENT if (args.agent, args.sandbox) == ("opencode", "opensandbox") else args.agent
+        agent = OPENHANDS_AGENT if agent == "openhands" else agent
+        cmd += ["-a", agent, "-m", f"{provider}/{args.model}"]
     cmd += ["-n", str(args.max_concurrency), "-k", str(args.attempts), "--timeout-multiplier", str(args.timeout_multiplier)]
     for kv in agent_kwargs(args):
         cmd += ["--ak", kv]
-    for kv in args.agent_env:
+    for kv in agent_envs(args):
         cmd += ["--ae", kv]
     cmd += ["--env", ENVIRONMENTS[args.sandbox]]
     return cmd
@@ -537,9 +578,14 @@ def harbor_env(args: argparse.Namespace) -> Dict[str, str]:
         env[POD_PORT_ENV] = str(DEFAULT_POD_PORT)
     if args.sandbox == "opensandbox":
         env.setdefault("OPENSANDBOX_DOMAIN", OPENSANDBOX_KATA_DOMAIN)
+        if env["OPENSANDBOX_DOMAIN"] == OPENSANDBOX_KATA_DOMAIN:
+            env["OPENSANDBOX_DOCKER_HUB_MIRROR"] = OPENSANDBOX_KATA_DOCKER_HUB_MIRROR
+            env["OPENSANDBOX_IMAGE_COPIES"] = OPENSANDBOX_KATA_IMAGE_COPIES
         # Unique to this run: the cleanup after it must not touch another run's sandboxes. A
         # label the caller set (one per run of theirs) is kept.
         env.setdefault("OPENSANDBOX_RUN_LABEL", f"harbor-{uuid.uuid4().hex[:12]}")
+        if args.sandbox_storage_request:
+            env["OPENSANDBOX_STORAGE_REQUEST"] = args.sandbox_storage_request
     return env
 
 
@@ -558,6 +604,25 @@ def delete_leftover_sandboxes(env: Dict[str, str]) -> None:
         return
     if deleted:
         print(f"Deleted {deleted} leftover sandboxes (sandbox-run={label})", flush=True)
+
+
+# What harbor gets to stop on SIGTERM. Short: after scancel, Slurm kills the whole job 30 s later
+# (KillWait on Clariden), and the run's sandboxes have to be deleted before that.
+HARBOR_STOP_SECONDS = 5.0
+
+
+def wait_for_harbor(proc: subprocess.Popen, stopped: Callable[[], bool]) -> int:
+    """harbor's exit code. Once the run is stopped, harbor is killed if it outlasts HARBOR_STOP_SECONDS."""
+    deadline: Optional[float] = None
+    while True:
+        try:
+            return proc.wait(timeout=0.2)
+        except subprocess.TimeoutExpired:
+            if not stopped():
+                continue
+            deadline = deadline or time.monotonic() + HARBOR_STOP_SECONDS
+            if time.monotonic() >= deadline:
+                proc.kill()
 
 
 def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False) -> Dict[str, Any]:
@@ -638,6 +703,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     jobs_dir.mkdir(parents=True, exist_ok=True)
     env = harbor_env(args)
     results: Dict[str, Any] = {}
+    if args.sandbox == "opensandbox":
+        folder_lock = run_sandboxes.lock(work_dir)  # held while main() runs
+        run_sandboxes.delete_recorded(work_dir, env["OPENSANDBOX_API_KEY"])
+        # A label the caller set may be shared with runs elsewhere: theirs to clean up.
+        if "OPENSANDBOX_RUN_LABEL" not in os.environ:
+            run_sandboxes.record(work_dir, env["OPENSANDBOX_RUN_LABEL"], env["OPENSANDBOX_DOMAIN"])
     summary = {
         "harbor_version": harbor_version(),
         "model": "oracle (reference solutions)" if args.gold else args.model,
@@ -654,6 +725,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     # SIGTERM (e.g. a Slurm time limit): stop harbor, but keep the scores of the trials that
     # finished.
     stopped = False
+    cleaned = False
     proc: Optional[subprocess.Popen] = None
 
     def stop(signum: int, frame: Any) -> None:
@@ -671,7 +743,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         proc = subprocess.Popen(cmd, env=env, cwd=REPO_ROOT)
         if stopped:  # the signal came between the check above and the start
             proc.terminate()
-        code = proc.wait()
+        code = wait_for_harbor(proc, lambda: stopped)
+        # First on a stopped run: there may be only seconds left.
+        if stopped and args.sandbox == "opensandbox":
+            delete_leftover_sandboxes(env)
+            cleaned = True
         results[name] = {"dataset": BENCHMARKS[name].get("dataset") or f"adapter:{BENCHMARKS[name]['adapter']}"}
         patches = task_patches(args, name)
         if patches:
@@ -686,7 +762,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         # After each benchmark, so a run that is stopped still leaves the finished ones' scores.
         with open(work_dir / "summary.json", "w") as f:
             json.dump(summary, f, indent=2)
-    if args.sandbox == "opensandbox":
+    if args.sandbox == "opensandbox" and not cleaned:
         delete_leftover_sandboxes(env)
     print(json.dumps(summary, indent=2))
     if stopped:

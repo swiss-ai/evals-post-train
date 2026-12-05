@@ -1,5 +1,7 @@
 """How a suite row becomes one command of a framework's runner: the table of what differs between them."""
 
+import os
+
 from scripts.common.suites.flags import flags_for, sampling_for
 
 HELPER_URL = "{helper_url}"
@@ -16,14 +18,17 @@ class Runner:
       task_flag       how the benchmark is named there, and task_value what it is called;
       out_flag        where results go (lm_eval's logs already sit under the W&B project: none);
       wandb           whether it uploads to W&B (tau2 prints its summary instead);
+      parallel        whether a serving job may run this row beside others (`suites serve`): lm_eval and inspect do;
+                      the agentic and sandboxed ones run one after another, after those;
       sampling_profile, api_model_name   the flags only some runners take."""
 
     def __init__(self, script, task_flag, task_value=lambda task: task, out_flag="--out-dir", wandb=True,
-                 sampling_profile=False, api_model_name=False, sbatch=True, subcommand=()):
+                 sampling_profile=False, api_model_name=False, sbatch=True, subcommand=(), parallel=False):
         self.script, self.task_flag, self.task_value = script, task_flag, task_value
         self.out_flag, self.wandb = out_flag, wandb
         self.sampling_profile, self.api_model_name = sampling_profile, api_model_name
         self.sbatch, self.subcommand = sbatch, list(subcommand)
+        self.parallel = parallel
 
     def argv(self, scheduling, task, rest, sbatch_flags=()):
         """The command: the script, then the benchmark, then `rest`."""
@@ -35,8 +40,8 @@ class Runner:
 
 RUNNERS = {
     "lm_eval": Runner("scripts/lm_eval_harness/launch_evaluations.sh", "--task", out_flag=None, api_model_name=True,
-                      sbatch=False, subcommand=["single"]),
-    "inspect": Runner("scripts/inspect_ai/run_inspect_eval.sbatch", "--task"),
+                      sbatch=False, subcommand=["single"], parallel=True),
+    "inspect": Runner("scripts/inspect_ai/run_inspect_eval.sbatch", "--task", parallel=True),
     "harbor": Runner("scripts/harbor/run_harbor_eval.sbatch", "--benchmark"),
     "evalscope": Runner("scripts/evalscope/run_evalscope_eval.sbatch", "--benchmark"),
     "bfcl": Runner("scripts/custom/run_bfcl.sbatch", "--version", task_value=lambda task: task.removeprefix("bfcl_"),
@@ -53,10 +58,10 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
     one `single` launch of the login-node launcher; the other frameworks: one sbatch), described by its Runner.
     api_model_name only applies to lm_eval, which takes the served name separately from the model; qos and
     partition go to the launcher or to sbatch. Every launch but tau2's uploads to the W&B project named after the
-    suite (the tau2 runner has no upload), and all but lm_eval's write to logs/<framework>/<suite>/<served name>/<task>
-    (lm_eval's logs already sit under the project). If the suite has a `results_dir`, results go to
-    <results_dir>/<framework>/<served name>/<task> (lm_eval: --logs-root <results_dir>/lm_eval) and the sbatch
-    runners' Slurm files to <results_dir>/slurm/%x_%j.{out,err}; the caller creates that directory.
+    suite (the tau2 runner has no upload), and all but lm_eval's write to
+    $LOGS_ROOT/<framework>/<suite>/<served name>/<task> (LOGS_ROOT defaults to logs; lm_eval's logs already sit under the
+    project). If the suite has a `results_dir`, results go to <results_dir>/<framework>/<served name>/<task>
+    (lm_eval: --logs-root <results_dir>, which it writes to lm_eval/) and the sbatch runners' Slurm files to <results_dir>/slurm/%x_%j.{out,err}; the caller creates that directory.
     A flag may carry `{helper_url}`: the endpoint of a helper model launched alongside (tau2's simulated user
     and judge), which the caller names with helper_url.
     Returns [{"setup", "label", "framework", "argv"}]."""
@@ -91,10 +96,13 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
                 if runner.out_flag:
                     rest += [runner.out_flag, f"{results_dir}/{framework}/{served}/{bench['task']}"]
                 else:
-                    rest += ["--logs-root", f"{results_dir}/{framework}"]
+                    rest += ["--logs-root", results_dir]
                 sbatch_flags = [f"--output={results_dir}/slurm/%x_%j.out", f"--error={results_dir}/slurm/%x_%j.err"]
             elif runner.out_flag:
-                rest += [runner.out_flag, f"logs/{framework}/{suite['name']}/{served}/{bench['task']}"]
+                rest += [runner.out_flag, f"{os.environ.get('LOGS_ROOT') or 'logs'}/{framework}/{suite['name']}/{served}/{bench['task']}"]
             argv = runner.argv(scheduling, bench["task"], [*rest, *flags], sbatch_flags)
+            if bench.get("env"):
+                # The row's judge settings (not secrets): `env` sets them for the launcher, whose Slurm jobs inherit them.
+                argv = ["env", *(f"{k}={v}" for k, v in bench["env"].items()), *argv]
             rows.append({"setup": setup_name, "label": bench["label"], "framework": framework, "argv": argv})
     return rows

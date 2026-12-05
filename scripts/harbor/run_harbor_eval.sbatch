@@ -64,13 +64,13 @@ if [[ " ${ARGS[*]} " == *" --sandbox k8s "* ]]; then
         echo "warning: cannot confirm pod access in $SANDBOX_K8S_NAMESPACE (expired kubelogin token?)" >&2
 fi
 
-# In the background so the USR1 trap (--signal above) runs while the run is still going. Not
+# In the background so the trap on USR1 (--signal above) and TERM (scancel) runs while the run is still going. Not
 # through srun: srun takes SIGTERM as "abort the step" and Slurm then SIGKILLs it after KillWait
 # (30 s on Clariden), before Harbor has stopped and the runner has written summary.json.
 bash scripts/harbor/run_harbor_eval.sh "${ARGS[@]}" &
 RUN_PID=$!
 # "|| true": the signal can come after the run ended, and set -e must not skip the cleanup below.
-trap 'echo "Time limit near: stopping the run"; kill -TERM "$RUN_PID" 2>/dev/null || true' USR1
+trap 'echo "Cancelled or time limit near: stopping the run"; kill -TERM "$RUN_PID" 2>/dev/null || true' USR1 TERM
 STATUS=0
 wait "$RUN_PID" || STATUS=$?
 # wait returns early (status > 128) when the trap fires; wait for the run to finish stopping.

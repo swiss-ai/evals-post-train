@@ -16,12 +16,12 @@
 #                               SerpAPI key and are not run: add them with --test-category.
 #   --model <name>             The served model name (function-calling mode).
 #   --api-base-url <url>       OpenAI-compatible endpoint serving --model (bare host or /v1 root).
-#                               Its key: TARGET_API_KEY (default: CSCS_SERVING_API; both also from
-#                               scripts/secrets.env, as in run_inspect_eval.sh).
+#                               Its key: TARGET_API_KEY (default: the CSCS key for that URL,
+#                               see scripts/common/secrets.sh; also from scripts/secrets.env).
 #
 # Options:
 #   --out-dir <path>           Results (<workdir>/result), scores (<workdir>/score) and summary.json
-#                               (default: logs/bfcl/<model>-<version>). Rerunning with the same workdir resumes:
+#                               (default: $LOGS_ROOT/bfcl/<model>-<version>). Rerunning with the same workdir resumes:
 #                               bfcl-eval skips the entries it already has.
 #   --num-threads <n>          Parallel requests (default: 32).
 #   --request-timeout <s>      Seconds per request (default: 3600; the OpenAI SDK's own 600 cuts off a few long
@@ -105,7 +105,9 @@ done
 [[ -n "$MODEL" ]] || die "Missing --model. See --help."
 [[ -n "$API_BASE_URL" ]] || die "Missing --api-base-url. See --help."
 [[ "$API_BASE_URL" == */v1 || "$API_BASE_URL" == */v1/ ]] || API_BASE_URL="${API_BASE_URL%/}/v1"
-WORKDIR=${WORKDIR:-"logs/bfcl/$(tr '/' '_' <<<"$MODEL")-$VERSION"}
+# shellcheck source=scripts/common/log_dirs.sh
+source scripts/common/log_dirs.sh
+WORKDIR=${WORKDIR:-"$LOGS_ROOT/bfcl/$(tr '/' '_' <<<"$MODEL")-$VERSION"}
 
 # shellcheck source=scripts/common/secrets.sh
 source scripts/common/secrets.sh
@@ -113,7 +115,7 @@ source scripts/common/secrets.sh
 source scripts/common/wandb.sh
 if (( NO_WANDB )); then wandb_setup "--no-wandb"; else wandb_setup || exit 1; fi
 NAME=${NAME:-$(echo "$MODEL" | tr '/: ' '---')}
-export TARGET_API_KEY="${TARGET_API_KEY:-${CSCS_SERVING_API:-}}"
+export TARGET_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
 # shellcheck source=scripts/common/preflight.sh
 source scripts/common/preflight.sh
 preflight_done

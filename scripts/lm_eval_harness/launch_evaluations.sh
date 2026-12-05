@@ -75,7 +75,7 @@
 #   --chunk-size N       - Tasks per resumable job chunk (default: 8)
 #   --max-parallel N     - Cap concurrent chunks (default: all generated chunks)
 #   --max-retries N      - Retry waves for missing tasks; chunks halve each wave (default: 1)
-#   --failure-policy P   - resume (default) or fail-fast
+#   --failure-policy P   - resume (default) or fail-fast (the default, and the only one that runs, in a direct-serving job)
 #   --task-file <path>   - Task list for custom mode
 #   --table-metrics <p>  - Main-metrics list for custom mode
 #   --force-tasks <csv>  - Re-run completed tasks matching these substrings
@@ -156,7 +156,7 @@ fi
 EVAL_CHUNK_SIZE=8
 EVAL_MAX_PARALLEL=""
 EVAL_MAX_RETRIES=1
-EVAL_FAILURE_POLICY="resume"
+EVAL_FAILURE_POLICY=""  # resume, or fail-fast inside a direct-serving job (below)
 MODEL_PATH=""
 MODEL_NAME=""
 CHAT_TEMPLATE_OVERRIDE=""  # "", "true", "false", "by-type"
@@ -331,8 +331,18 @@ if [[ ! "$EVAL_MAX_RETRIES" =~ ^[0-9]+$ ]]; then
     echo "Error: --max-retries must be >= 0"
     exit 1
 fi
+# A direct-serving job (scripts/direct_serving/job.py) runs sbatch in place, so there are no array jobs to resume:
+# one evaluation job, fail-fast, is the only policy that runs there.
+if [[ -n "${EVAL_INLINE_SLURM:-}" ]]; then
+    EVAL_FAILURE_POLICY=${EVAL_FAILURE_POLICY:-fail-fast}
+fi
+EVAL_FAILURE_POLICY=${EVAL_FAILURE_POLICY:-resume}
 if [[ "$EVAL_FAILURE_POLICY" != "resume" && "$EVAL_FAILURE_POLICY" != "fail-fast" ]]; then
     echo "Error: --failure-policy must be 'resume' or 'fail-fast'"
+    exit 1
+fi
+if [[ -n "${EVAL_INLINE_SLURM:-}" && "$EVAL_FAILURE_POLICY" != "fail-fast" ]]; then
+    echo "Error: --failure-policy $EVAL_FAILURE_POLICY submits Slurm array jobs, which a direct-serving job runs in place; use fail-fast"
     exit 1
 fi
 
@@ -354,7 +364,8 @@ eval "$LAUNCH_OUT"
 [[ -n "$PARTITION_FLAG" ]] && export SBATCH_PARTITION="$PARTITION_FLAG"
 export WANDB_ENTITY=${WANDB_ENTITY:-apertus}
 export WANDB_PROJECT=${WANDB_PROJECT:-e-p-t-pool}
-export LOGS_ROOT=${LOGS_ROOT:-$PWD/logs/lm_eval}
+# shellcheck source=scripts/common/log_dirs.sh
+source scripts/common/log_dirs.sh
 [[ -n "$WANDB_ENTITY_FLAG" ]] && export WANDB_ENTITY="$WANDB_ENTITY_FLAG"
 [[ -n "$WANDB_PROJECT_FLAG" ]] && export WANDB_PROJECT="$WANDB_PROJECT_FLAG"
 [[ -n "$LOGS_ROOT_FLAG" ]] && export LOGS_ROOT="$LOGS_ROOT_FLAG"

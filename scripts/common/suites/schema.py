@@ -11,7 +11,7 @@ SUITES_DIR = Path(__file__).resolve().parents[3] / "configs" / "suites"
 FRAMEWORKS = ("lm_eval", "inspect", "evalscope", "harbor", "tau2", "bfcl")
 VIA = ("flag", "task")
 LAUNCH_KEYS = ("model_path", "environment", "nodes", "time", "framework_args")
-LAUNCH_OPTIONAL = ("env", "install")
+LAUNCH_OPTIONAL = ("env", "install", "parallel", "replicas")
 # What scripts/direct_serving/job.py sets itself on the serving command.
 LAUNCH_OWN_FLAGS = ("--model", "--served-model-name", "--host", "--port")
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -56,6 +56,9 @@ def _launch(where, launch):
         if path.is_absolute() or ".." in path.parts or path.parent != Path("requirements") or not (REPO_ROOT / path).is_file():
             raise ValueError(f"{where}: launch.install {name!r} must be a file directly in requirements/")
     _positive_int(f"{where} launch.nodes", launch["nodes"])
+    for key in ("parallel", "replicas"):
+        if key in launch:
+            _positive_int(f"{where} launch.{key}", launch[key])
     if not isinstance(launch["time"], str) or not re.fullmatch(r"\d+:[0-5]\d:[0-5]\d", launch["time"]):
         raise ValueError(f"{where}: launch.time must be HH:MM:SS (got {launch['time']!r})")
     args = launch["framework_args"]
@@ -133,6 +136,15 @@ def validate(suite):
             if not isinstance(bench["flags"], list) or not all(isinstance(f, str) for f in bench["flags"]):
                 raise ValueError(f"{where}: flags must be a list of strings")
             _no_reserved(f"{where}: flags", bench["framework"], {}, bench["flags"])
+        if "env" in bench:
+            env = bench["env"]
+            if bench["framework"] not in ("lm_eval", "inspect"):
+                raise ValueError(f"{where}: env is for the lm_eval and inspect frameworks only (their judge settings)")
+            if not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
+                raise ValueError(f"{where}: env must be an object of strings")
+            secret = sorted(k for k in env if k.endswith(("_KEY", "_TOKEN")))
+            if secret:
+                raise ValueError(f"{where}: env may not hold a secret ({secret[0]}): export it in the shell that launches the run")
         if "key" not in bench["metric"]:
             raise ValueError(f"{where}: metric.key is required (null if not checked yet)")
     if not suite["setups"]:

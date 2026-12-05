@@ -1,9 +1,11 @@
 import contextlib
+import hashlib
 import io
 import re
 import shutil
 import subprocess
 import tempfile
+import time
 import tomllib
 import unittest
 import urllib.error
@@ -110,11 +112,116 @@ class RenderTests(unittest.TestCase):
     def test_each_eval_runs_in_order_from_the_checkout_in_the_eval_image(self) -> None:
         script = _render(self, ["echo one", "echo 'two words'"])
 
-        self.assertLess(script.index("run_eval 1 "), script.index("run_eval 2 "))
-        self.assertIn(f"cd {job.REPO_ROOT} && export PATH={job.INLINE_SLURM_DIR}:$PATH && echo one'", script)
+        self.assertLess(script.index("&& echo one'"), script.index("two words"))  # started in the order given
+        self.assertIn(f"cd {job.REPO_ROOT} && export EVAL_INLINE_SLURM=1 PATH={job.INLINE_SLURM_DIR}:$PATH && echo one'", script)
         self.assertIn("&& echo '\"'\"'two words'\"'\"''", script)  # the command's quoting survives
-        self.assertIn('--environment="$eval_edf" bash -c', script)
+        self.assertIn(f'--environment="$eval_edf" bash {job.FORWARD_TERM} "$2"', script)
         self.assertIn("export EVAL_API_BASE_URL=http://127.0.0.1:8080/v1", script)
+
+    def test_evals_run_one_at_a_time_unless_parallel_says_more(self) -> None:
+        self.assertIn("run_all 1 1 \\\n", _render(self, ["echo one", "echo two"]))
+        script = _render(self, ["echo one", "echo two"], parallel=3)
+
+        self.assertIn("run_all 3 1 \\\n", script)
+        self.assertEqual(script.count("run_all 3 1 "), 1)  # one call with every command, numbered in order
+
+    def test_serial_evals_follow_the_parallel_ones_one_at_a_time_and_are_numbered_after_them(self) -> None:
+        script = _render(self, ["echo p1", "echo p2"], parallel=4, serial_evals=["echo s1", "echo s2"])
+
+        self.assertLess(script.index("run_all 4 1 "), script.index("run_all 1 3 "))
+        self.assertLess(script.rindex("echo p2"), script.index("run_all 1 3 "))  # the last mention: its call, not its preflight
+        self.assertLess(script.index("run_all 1 3 "), script.rindex("echo s1"))
+        for number in (1, 2, 3, 4):
+            self.assertIn(f"preflight {number} ", script)  # every command is preflighted, in the order they run
+        self.assertIn("echo s2", script.split("preflight 4 ")[1].split("\n")[0])
+        only_serial = _render(self, [], serial_evals=["echo s1"])
+        self.assertIn("run_all 1 1 \\\n", only_serial)
+        self.assertNotIn("run_all 1 2", only_serial)
+
+    def test_schedule_never_runs_more_than_parallel_evals_at_once_and_reports_a_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            body = f"""
+failed=0
+run_eval() {{
+    echo $1 >> {tmp}/started
+    touch {tmp}/running/$1
+    sleep 0.3; n=$(ls {tmp}/running | wc -l); echo $n >> {tmp}/seen
+    sleep 1; rm {tmp}/running/$1
+    [ "$1" != 3 ] || return 7
+}}
+{job._SCHEDULE}
+mkdir -p {tmp}/running
+run_all 2 1 a b c d e
+echo "failed=$failed"
+"""
+            result = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=False, timeout=60)
+            started = Path(tmp, "started").read_text().split()
+            seen = [int(n) for n in Path(tmp, "seen").read_text().split()]
+
+        self.assertEqual(result.stdout.strip().splitlines()[-1], "failed=1", result.stderr)
+        self.assertEqual(started, ["1", "2", "3", "4", "5"])  # in order
+        self.assertEqual(max(seen), 2)  # two ran at once, never three
+
+    def test_schedule_numbers_from_the_first_number_it_is_given(self) -> None:
+        body = f"""
+failed=0
+run_eval() {{ echo "ran $1 $2"; }}
+{job._SCHEDULE}
+run_all 1 4 a b
+"""
+        result = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=False, timeout=60)
+
+        self.assertEqual(result.stdout.splitlines(), ["ran 4 a", "ran 5 b"])
+
+    def test_run_eval_prefixes_both_streams_and_prints_every_line_before_finished(self) -> None:
+        function = re.search(r"^run_eval\(\) \{\n.*?^\}\n", job._FOOTER, re.MULTILINE | re.DOTALL).group(0)
+        body = f"""
+nodes=(n); eval_edf=x
+server_alive() {{ return 0; }}
+server_log_tail() {{ :; }}
+srun() {{ while [ "$1" != bash ]; do shift; done; "$@"; }}
+{function.replace("@@FORWARD_TERM@@", str(job.FORWARD_TERM))}
+run_eval 7 'echo out; echo err >&2; sleep 0.3; echo last; exit 4'
+echo "rc=$?"
+"""
+        result = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=False, timeout=60)
+        lines = result.stdout.splitlines()
+
+        self.assertEqual(lines[0].split(":")[0], "== eval 7")
+        self.assertEqual(lines[1:3], ["[eval 7] out", "[eval 7] last"])
+        self.assertTrue(lines[3].startswith("== eval 7 finished with code 4 "), lines)  # after every output line
+        self.assertEqual((lines[4], result.stderr), ("rc=4", "[eval 7] err\n"))
+
+    def test_a_stopped_step_signals_every_process_and_waits_for_them(self) -> None:
+        """Slurm signals only the step's first process, and kills what is left once that one exits."""
+        with tempfile.TemporaryDirectory() as tmp:
+            # A grandchild that needs a moment to clean up, under a wrapper that dies on SIGTERM at once.
+            child = Path(tmp, "child.sh")
+            child.write_text(f"trap 'sleep 1; touch {tmp}/cleaned; exit 0' TERM\ntouch {tmp}/up\n"
+                             "while :; do sleep 0.1; done\n")
+            step = subprocess.Popen(["bash", str(job.FORWARD_TERM), f"bash {child}; echo done"])
+            deadline = time.monotonic() + 30
+            while not Path(tmp, "up").exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            step.terminate()
+            code = step.wait(timeout=30)
+
+            self.assertTrue(Path(tmp, "cleaned").exists())
+        self.assertEqual(code, 143)
+
+    def test_a_step_ends_with_its_commands_exit_code(self) -> None:
+        result = subprocess.run(["bash", str(job.FORWARD_TERM), "echo out; exit 4"], capture_output=True,
+                                text=True, check=False, timeout=60)
+
+        self.assertEqual((result.returncode, result.stdout), (4, "out\n"))
+
+    def test_the_job_needs_an_eval_or_a_serial_eval(self) -> None:
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            job.main(["--suite", "apertus2/chonk/posttrain/sft", "--setup", "chonk-lc-16k-v0.2-sft"])
+
+    def test_parallel_must_be_at_least_one(self) -> None:
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            job.main(["--suite", "apertus2/chonk/posttrain/sft", "--setup", "chonk-lc-16k-v0.2-sft", "--eval", "x", "--parallel", "0"])
 
     def test_endpoint_key_is_a_placeholder_that_never_replaces_a_key_that_is_set(self) -> None:
         script = _render(self, ["echo hi"])
@@ -130,7 +237,7 @@ class RenderTests(unittest.TestCase):
         self.assertLess(script.index("preflight 1 "), script.index("preflight 2 "))
         self.assertLess(script.index("preflight 2 "), script.index("critical_pids+=($!)"))
         self.assertLess(script.index("Not loading the model"), script.index("critical_pids+=($!)"))
-        self.assertLess(script.index("until ready"), script.index("run_eval 1 "))
+        self.assertLess(script.index("until ready"), script.index("run_all "))
 
     @unittest.skipUnless(shutil.which("bash"), "bash is needed")
     def test_a_failing_preflight_stops_the_job_before_the_model_and_names_every_failure(self) -> None:
@@ -199,7 +306,7 @@ class EvalImageTests(unittest.TestCase):
     def test_job_writes_the_edf_before_the_first_eval(self) -> None:
         script = _render(self, ["echo hi"])
 
-        self.assertLess(script.index("EVAL_EDF_EOF'"), script.index("run_eval 1 "))
+        self.assertLess(script.index("EVAL_EDF_EOF'"), script.index("run_all "))
         self.assertLess(script.index("EVAL_EDF_EOF'"), script.index("preflight 1 "))
 
     def test_image_inputs_are_the_paths_ci_builds_the_image_for(self) -> None:
@@ -209,6 +316,40 @@ class EvalImageTests(unittest.TestCase):
         listed = {line.strip()[2:].removesuffix("/**") for line in paths.group(1).splitlines()}
 
         self.assertEqual(listed, set(job.IMAGE_INPUTS))
+
+    def test_the_inputs_list_names_everything_the_image_is_built_from(self) -> None:
+        dockerfile = (job.REPO_ROOT / "containers" / "Dockerfile.eval").read_text()
+        copied = {source for line in re.findall(r"^COPY (?!--from=)(.+)$", dockerfile, re.M) for source in line.split()[:-1]}
+        lines = (job.REPO_ROOT / "containers" / "eval-image-inputs.txt").read_text().splitlines()
+        listed = [line for line in lines if line and not line.startswith("#")]
+
+        self.assertEqual(listed, sorted(copied | {"containers/Dockerfile.eval", "containers/eval-image-inputs.txt", ".github/workflows/eval-image.yml"}))
+
+    def test_the_inputs_tag_is_the_hash_of_the_listed_files(self) -> None:
+        lines = (job.REPO_ROOT / "containers" / "eval-image-inputs.txt").read_text().splitlines()
+        listed = [line for line in lines if line and not line.startswith("#")]
+        sums = "".join(f"{hashlib.sha256((job.REPO_ROOT / name).read_bytes()).hexdigest()}  {name}\n" for name in listed)
+
+        tag = subprocess.run(["bash", str(job.REPO_ROOT / "scripts" / "common" / "eval_image_inputs_tag.sh")], capture_output=True, text=True, check=True).stdout.strip()
+
+        self.assertEqual(tag, f"inputs-{hashlib.sha256(sums.encode()).hexdigest()}")
+
+    def test_the_inputs_tag_counts_a_last_line_without_a_newline(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        repo = Path(directory.name)
+        (repo / "containers").mkdir()
+        (repo / "scripts" / "common").mkdir(parents=True)
+        script = repo / "scripts" / "common" / "eval_image_inputs_tag.sh"
+        shutil.copy(job.REPO_ROOT / "scripts" / "common" / script.name, script)
+        (repo / "a").write_text("1")
+        (repo / "b").write_text("2")
+
+        def tag(listing: str) -> str:
+            (repo / "containers" / "eval-image-inputs.txt").write_text(listing)
+            return subprocess.run(["bash", str(script)], capture_output=True, text=True, check=True).stdout
+
+        self.assertEqual(tag("a\nb"), tag("a\nb\n"))
 
     def _repo(self) -> tuple[Path, "callable"]:
         directory = tempfile.TemporaryDirectory()
@@ -264,6 +405,31 @@ class EvalImageTests(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("bash"), "bash is needed")
+class ReplicaTests(unittest.TestCase):
+    def test_one_replica_needs_no_router_and_the_evals_call_the_server(self) -> None:
+        script = _render(self, ["echo hi"])
+
+        self.assertNotIn("scripts.direct_serving.router", script)
+        self.assertIn("export EVAL_API_BASE_URL=http://127.0.0.1:8080/v1\n", script)
+
+    def test_replicas_get_their_own_nodes_and_a_router_the_job_cannot_do_without(self) -> None:
+        launch = job.build_launch_args(
+            model="/store/m", served_model_name="m", nodes=2, replicas=3, environment=_env_file(self),
+            framework="vllm", framework_args="--data-parallel-size 4 --data-parallel-size=8", account="infra01",
+            partition="normal", time="04:00:00", job_name="j",
+        )  # fmt: skip
+        script = job.render(launch, image_commit="abc123", mounts=["/repo"], evals=["echo hi"], ready_timeout=600)
+
+        self.assertIn("#SBATCH --nodes=6\n", script)
+        self.assertIn("export EVAL_API_BASE_URL=http://127.0.0.1:8090/v1\n", script)
+        self.assertIn("--port 8090 --ranks 8 --backend http://$replica_0_head_ip:8080 "
+                      "--backend http://$replica_1_head_ip:8080 --backend http://$replica_2_head_ip:8080", script)
+        router = script.index("scripts.direct_serving.router")
+        self.assertIn('critical_pids+=($!)\necho "Waiting for the model server', script[router:])
+        self.assertIn("http://127.0.0.1:8090/health >/dev/null", script)
+        self.assertEqual(subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True).returncode, 0)
+
+
 class InlineSlurmTests(unittest.TestCase):
     def _run(self, tool: str, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -310,12 +476,16 @@ class MainTests(unittest.TestCase):
             "--eval-image-commit", "abc123", "--eval", "echo hi", *extra,
         ]  # fmt: skip
 
+    def test_parallel_defaults_to_the_setups_launch_block_and_the_command_line_wins(self) -> None:
+        self.assertIn("run_all 4 1 ", self._render_main(self._suite_argv()))  # chonk-lc-16k-v0.2-sft: launch.parallel 4
+        self.assertIn("run_all 2 1 ", self._render_main(self._suite_argv("--parallel", "2")))
+
     def test_suite_setup_fills_in_what_the_command_line_leaves_out(self) -> None:
         script = self._render_main(self._suite_argv("--framework-args", "--max-num-seqs 16"))
 
         self.assertIn("--model /capstor/store/cscs/swissai/infra01/hf-checkpoints/swiss-ai/chonk-lc-16k-v0.2-sft ", script)
         self.assertIn("--served-model-name chonk-lc-16k-v0.2-sft ", script)
-        self.assertIn("#SBATCH --nodes=2\n", script)
+        self.assertIn("#SBATCH --nodes=20\n", script)
         self.assertIn("#SBATCH --time=24:00:00\n", script)
         self.assertIn("--tool-call-parser apertus2 --max-num-seqs 16", script)  # the setup's, then the command line's
 
@@ -338,7 +508,7 @@ class MainTests(unittest.TestCase):
                 run.assert_called_once()
 
     def test_the_command_line_wins_over_the_suite(self) -> None:
-        script = self._render_main(self._suite_argv("--nodes", "3", "--time", "01:00:00", "--served-model-name", "m"))
+        script = self._render_main(self._suite_argv("--nodes", "3", "--replicas", "1", "--time", "01:00:00", "--served-model-name", "m"))
 
         self.assertIn("#SBATCH --nodes=3\n", script)
         self.assertIn("#SBATCH --time=01:00:00\n", script)
@@ -357,7 +527,8 @@ class MainTests(unittest.TestCase):
         self.assertLess(script.index(install), script.index("echo prepare-the-node"))
 
     def test_every_serving_node_gets_a_ray_temp_dir_of_its_own_job(self) -> None:
-        script = self._render_main(self._suite_argv("--pre-launch-cmds", "echo prepare-the-node"))
+        ray = ("--nodes", "2", "--replicas", "1", "--framework-args", "--data-parallel-backend ray")
+        script = self._render_main(self._suite_argv(*ray, "--pre-launch-cmds", "echo prepare-the-node"))
 
         # head and follower script, ahead of the user's commands (which may override it)
         self.assertEqual(script.count("export RAY_TMPDIR=/tmp/ray-${SLURM_JOB_ID}; "), 2)

@@ -1,4 +1,5 @@
 import asyncio
+import getpass
 import importlib.util
 import os
 import tempfile
@@ -262,6 +263,7 @@ class CreateSandboxTest(unittest.TestCase):
         self.assertEqual(calls[2][1], "/")
         self.assertTrue(created["secure_access"])
         self.assertEqual(created["metadata"]["sandbox-run"], "run1")
+        self.assertEqual(created["metadata"]["created-by"], getpass.getuser())
         self.assertEqual(created["resource"], {"cpu": "2.0", "memory": "8Gi"})
         self.assertEqual(created["network_policy"].default_action, "allow")
 

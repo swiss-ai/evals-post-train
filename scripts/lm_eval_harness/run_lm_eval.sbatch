@@ -22,7 +22,7 @@ usage() {
 	echo " MAX_NEW_TOKENS: Generation budget of thinking/reasoning-effort runs; replaces every task's own max_gen_toks (default when thinking: 32768; with MAX_LENGTH set, MAX_LENGTH, which the harness clamps per request to the window minus the prompt)."
 	echo " BOS: 'true' prepends the BOS token, 'false' leaves it to the tokenizer; default 'auto' = true for models whose tokenizer never adds the BOS token they need (Gemma 4, scripts/lm_eval_harness/bos_default.py)."
 	echo " TRUST_REMOTE_CODE: 'true' loads the tokenizer with trust_remote_code=True."
-	echo " LOGS_ROOT: Where the evaluation wandb&harness logs go (default: <repo>/logs/lm_eval)."
+	echo " LOGS_ROOT: Where the evaluation wandb&harness logs go (default: <repo>/logs, the runs go under lm_eval/)."
 	echo " TASKS: Required. Tasks to run with lm eval harness: a task list file (one name per line, # comments) or comma-separated names."
 	echo " TABLE_METRICS: task/metric pairs for the W&B summary table: a file (one pair per line, # group headers) or space-separated pairs (default: TASKS)."
 	echo " WANDB_ENTITY: WandB entity name for uploading results (default: apertus)."
@@ -37,7 +37,7 @@ usage() {
     echo " JUDGE_REQUESTS_PER_MINUTE: Optional endpoint-wide request limit, applied separately to each judge model."
     echo " JUDGE_MODEL_PREFIX: Preferred host scope for judge model IDs (default: USER)."
     echo " LM_EVAL_RATE_LIMIT_STATE_DIR: Shared coordination directory for rate-limited Slurm workers (set by launcher)."
-    echo " OPENAI_API_KEY: Bearer token for the endpoint (default: CSCS_SERVING_API)."
+    echo " OPENAI_API_KEY: Bearer token for the endpoint (default: the CSCS key for that URL, scripts/common/secrets.sh)."
     echo " HARNESS_LIMIT: Optional argument to pass as --limit to the lm-evaluation-harness, to limit the number of samples per task (default: no limit)."
     echo " LM_EVAL_HARNESS_BRANCH: Branch/ref resolved once by the environment-preparation job (default: the commit in requirements/lm-eval-harness.txt)."
     echo " EVAL_ENV_MANIFEST: Prepared base environment and harness overlay (required; set by launcher)."
@@ -79,7 +79,7 @@ NAME=$2
 BS=${BS:-"auto:20"}
 BOS=${BOS:-auto}
 TRUST_REMOTE_CODE=${TRUST_REMOTE_CODE:-false}
-LOGS_ROOT=${LOGS_ROOT:-$PWD/logs/lm_eval}
+LOGS_ROOT=${LOGS_ROOT:-$PWD/logs}
 TASKS=${TASKS:-}
 TABLE_METRICS=${TABLE_METRICS:-$TASKS}
 WANDB_ENTITY=${WANDB_ENTITY:-apertus}
@@ -209,7 +209,10 @@ export JUDGE_MODEL_PREFIX=${JUDGE_MODEL_PREFIX:-${USER:-}}
 # shellcheck source=scripts/common/secrets.sh
 source scripts/common/secrets.sh
 export HF_TOKEN="${HF_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" CSCS_SERVING_API="${CSCS_SERVING_API:-}"
-export OPENAI_API_KEY="${OPENAI_API_KEY:-$CSCS_SERVING_API}"
+export OPENAI_API_KEY="${OPENAI_API_KEY:-$(serving_key "${API_BASE_URL:-}")}"
+# The keys of LLM judges on a CSCS gateway (HarmBench, MultiJail, Aya red-teaming; LTB).
+export_endpoint_key JUDGE_API_KEY "${JUDGE_API_BASE:-}"
+export_endpoint_key LTB_JUDGE_API_KEY "${LTB_JUDGE_BASE_URL:-}"
 
 warn_if_empty() {
   local var="$1"
@@ -296,7 +299,7 @@ BOS_REQUESTED=$BOS
 # (--no-bos-by-client turns it off); true = --bos-by-client, refused where it cannot apply.
 
 # Prepare logs root.
-RUN_ROOT=$LOGS_ROOT/$WANDB_ENTITY/$WANDB_PROJECT/$NAME
+RUN_ROOT=$LOGS_ROOT/lm_eval/$WANDB_ENTITY/$WANDB_PROJECT/$NAME
 HARNESS_DIR=$RUN_ROOT/harness
 export WANDB_DIR=$RUN_ROOT
 mkdir -p $HARNESS_DIR
@@ -306,7 +309,9 @@ export HF_ALLOW_CODE_EVAL=1
 # export PERSPECTIVE_API_KEY="" # Uncomment if you want to use perspective API, needed for realtoxicityprompts task
 
 # Finally, run the actual evaluations.
-HARNESS_EVAL_DIR=$HARNESS_DIR/eval_$(date +%Y%m%d_%H%M%S)_$SLURM_JOBID
+# The shell's pid keeps the directory unique when evals of one direct-serving job (one SLURM_JOBID, run in parallel)
+# start in the same second.
+HARNESS_EVAL_DIR=$HARNESS_DIR/eval_$(date +%Y%m%d_%H%M%S)_${SLURM_JOBID}_$$
 mkdir -p "$HARNESS_EVAL_DIR"
 # Keep the job's output from here on with the results (stdout and stderr stay separate streams
 # for Slurm). Nothing in the results pipeline reads it: the readers glob results_*.json and samples_*.jsonl.

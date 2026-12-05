@@ -62,7 +62,7 @@
 #                               its reasoning_effort kwarg; they win over your own --agent-kwarg of the same name.
 #                               so terminus-2 knows a served model's context window.
 #   --name <name>              Run name (default: derived from --model).
-#   --out-dir <path>          Output dir (default: logs/harbor/<name>): jobs/<benchmark>/ (Harbor's
+#   --out-dir <path>          Output dir (default: $LOGS_ROOT/harbor/<name>): jobs/<benchmark>/ (Harbor's
 #                               trials) and summary.json.
 #   --sandbox docker|k8s|opensandbox  See above.
 #   --limit <n>                 A random subset of n tasks per benchmark (seeded, 42); a fraction < 1 is a
@@ -76,6 +76,8 @@
 #                               and the other hosts that have each task's fix, as SWE-bench's
 #                               leaderboard checklist asks; public is the published tasks' open
 #                               internet (configs/agent_allowlists.json).
+#   --sandbox-storage-request <quantity>  --sandbox opensandbox: the ephemeral storage each
+#                               sandbox requests (e.g. 500M); a request, not a limit.
 #   --model-tunnel              An agent that runs inside the sandbox (OpenHands, ...) cannot reach the
 #   --chisel-dir <dir>          model on Clariden from Breithorn: open a reverse tunnel from every sandbox to
 #                               --api-base-url (chisel, scripts/harbor/model_tunnel.py; the node's client from
@@ -92,7 +94,8 @@
 #   --no-wandb                  Don't upload (also WANDB_MODE=disabled).
 #
 # Environment (keys also from scripts/secrets.env, see scripts/common/secrets.sh):
-#   TARGET_API_KEY   key for --api-base-url (default: CSCS_SERVING_API).
+#   TARGET_API_KEY   key for --api-base-url (default: the CSCS key for that URL,
+#                    see scripts/common/secrets.sh).
 #   HARBOR_VENV      venv to run from (default: the cached venv of the lock, see
 #                    scripts/common/locked_venv.sh). With EVAL_PREBUILT_ENV=1 (the prebuilt image,
 #                    containers/Dockerfile.eval) it must already hold Harbor: nothing is
@@ -149,7 +152,7 @@ while (( $# > 0 )); do
         --temperature|--top-p|--top-k|--min-p|--repetition-penalty|--sampling-profile|--sampling-config)
             RUN_ARGS+=("$1" "$2"); shift 2 ;;
         --enable-thinking|--no-enable-thinking|--model-tunnel) RUN_ARGS+=("$1"); shift ;;
-        --chisel-dir) RUN_ARGS+=("$1" "$2"); shift 2 ;;
+        --chisel-dir|--sandbox-storage-request) RUN_ARGS+=("$1" "$2"); shift 2 ;;
         --reasoning-effort) RUN_ARGS+=("$1" "$2"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) die "Unknown argument: $1 (see --help)" ;;
@@ -187,7 +190,9 @@ fi
     die "--sandbox must be docker, k8s or opensandbox, got: $SANDBOX"
 
 NAME=${NAME:-$(echo "${MODEL:-gold}" | tr '/: ' '---')}
-WORK_DIR=${WORK_DIR:-"logs/harbor/$NAME"}
+# shellcheck source=scripts/common/log_dirs.sh
+source scripts/common/log_dirs.sh
+WORK_DIR=${WORK_DIR:-"$LOGS_ROOT/harbor/$NAME"}
 
 if [[ "$SANDBOX" == opensandbox && -n "${OPENSANDBOX_API_KEY:-}" ]]; then
     export OPENSANDBOX_API_KEY
@@ -197,7 +202,7 @@ for key in ANTHROPIC_API_KEY PORTKEY_API_KEY; do
     if [[ -n "${!key:-}" ]]; then export "${key?}"; fi
 done
 # Not HARBOR_API_KEY: Harbor reads that as its Harbor Hub credential.
-export EVAL_MODEL_API_KEY="${TARGET_API_KEY:-${CSCS_SERVING_API:-}}"
+export EVAL_MODEL_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
 # shellcheck source=scripts/common/preflight.sh
 source scripts/common/preflight.sh
 preflight_done
@@ -240,6 +245,10 @@ wait "$RUN_PID" || STATUS=$?
 while kill -0 "$RUN_PID" 2>/dev/null; do wait "$RUN_PID" || STATUS=$?; done
 trap - TERM INT
 echo ""
+if (( STATUS == 143 )); then
+    echo "The run was stopped: not uploading its partial scores ($WORK_DIR)." >&2
+    exit $STATUS
+fi
 echo "Done. Scores and run metadata: $WORK_DIR/summary.json"
 
 if (( WANDB_UPLOAD )) && [[ -f "$WORK_DIR/summary.json" ]]; then

@@ -60,8 +60,9 @@ from swiss_ai_model_launch.launchers.topology import Topology
 from scripts.common import suites
 from scripts.common.endpoints import endpoint
 
-HEALTH_URL = f"http://127.0.0.1:{FRAMEWORK_PORT}/health"
-API_BASE_URL = f"http://127.0.0.1:{FRAMEWORK_PORT}/v1"
+# With more than one replica the evals talk to router.py on this port, which spreads them over the replicas.
+ROUTER_PORT = 8090
+ROUTER_PYTHON = "/opt/lm-eval-venv/bin/python"  # the eval image's: it has aiohttp
 HEALTH_POLL_SECONDS = 10
 PREFLIGHT_TIMEOUT_SECONDS = 900
 
@@ -70,7 +71,9 @@ IMAGE_REPOSITORY = "swiss-ai/evals-post-train-eval"
 REGISTRY = endpoint("ghcr")["registry"]  # configs/endpoints.json
 # What the image is built from: the paths of .github/workflows/eval-image.yml. A commit
 # that changes none of them runs in the image of the last one that did.
-IMAGE_INPUTS = ("containers/Dockerfile.eval", "requirements", "scripts/harbor/fetch_chisel.sh", ".github/workflows/eval-image.yml")
+IMAGE_INPUTS = ("containers/Dockerfile.eval", "containers/eval-image-inputs.txt", "requirements", "scripts/harbor/fetch_chisel.sh", ".github/workflows/eval-image.yml")
+# Runs an eval's command as its srun step: passes the step's SIGTERM on to all of its processes.
+FORWARD_TERM = REPO_ROOT / "scripts" / "direct_serving" / "forward_term.sh"
 # sbatch/srun that run in place, so lm-eval's launcher (which submits Slurm jobs) runs inline.
 INLINE_SLURM_DIR = REPO_ROOT / "scripts" / "direct_serving" / "inline_slurm"
 # Ray keeps the address of the cluster it started in `<temp dir>/ray/ray_current_cluster`, and vLLM finds its cluster
@@ -107,6 +110,7 @@ def build_launch_args(
     model: str,
     served_model_name: str,
     nodes: int,
+    replicas: int = 1,
     environment: str,
     framework: str,
     framework_args: str,
@@ -122,7 +126,7 @@ def build_launch_args(
         served_model_name=served_model_name,
         account=account,
         partition=partition,
-        topology=Topology(replicas=1, nodes_per_replica=nodes),
+        topology=Topology(replicas=replicas, nodes_per_replica=nodes),
         time=time,
         environment=str(Path(environment).resolve()),
         framework=framework,
@@ -219,6 +223,37 @@ def serving_half(launch_args: LaunchArgs) -> str:
     return master.removesuffix(f"{their_footer}\n")
 
 
+def server_port(replicas: int) -> int:
+    """The port the evals call: the server's own, or the router's in front of several replicas."""
+    return FRAMEWORK_PORT if replicas == 1 else ROUTER_PORT
+
+
+def data_parallel_size(framework_args: str) -> int:
+    """The data-parallel ranks of one replica (the last --data-parallel-size wins, as vLLM reads it)."""
+    words, size = shlex.split(framework_args), 1
+    for number, word in enumerate(words):
+        if word == "--data-parallel-size":
+            size = int(words[number + 1])
+        elif word.startswith("--data-parallel-size="):
+            size = int(word.split("=", 1)[1])
+    return size
+
+
+def router_step(replicas: int, ranks: int) -> str:
+    """The step that starts router.py on the head node, in front of every replica. It joins the pids the job
+    cannot do without; its health answers once every replica's does."""
+    if replicas == 1:
+        return ""
+    backends = " ".join(f"--backend http://$replica_{number}_head_ip:{FRAMEWORK_PORT}" for number in range(replicas))
+    return (
+        'srun --overlap --nodes=1 --ntasks=1 --nodelist="${nodes[0]}" --environment="$eval_edf" \\\n'
+        f'    bash -c "cd {shlex.quote(str(REPO_ROOT))} && exec {ROUTER_PYTHON} -m scripts.direct_serving.router'
+        f' --port {ROUTER_PORT} --ranks {ranks} {backends}" \\\n'
+        '    > "logs/${SLURM_JOB_ID}/router.log" 2>&1 &\n'
+        "critical_pids+=($!)\n"
+    )
+
+
 def _fill(template: str, **values: str) -> str:
     """`template` with each @@NAME@@ replaced, in one pass (a value is never re-expanded)."""
     return re.sub(r"@@(\w+)@@", lambda match: values[match.group(1)], template)
@@ -255,7 +290,7 @@ ready() {
     curl -sf --noproxy '*' --max-time 5 @@HEALTH_URL@@ >/dev/null
 }
 
-echo "Waiting for the model server on ${nodes[0]} (@@HEALTH_URL@@)"
+@@ROUTER@@echo "Waiting for the model server on ${nodes[0]} (@@HEALTH_URL@@)"
 waited=0
 until ready; do
     if ! server_alive; then
@@ -276,11 +311,20 @@ failed=0
 
 # run_eval <number> <command>: the command in the eval image on the head node, beside
 # the server. Stopped if the server dies, which it would otherwise call until the time limit.
+# Its output lines carry [eval <number>]: each stream goes through its own sed on a fifo, and the
+# function waits for both seds, so no line comes after the "finished" line or is lost at the job's end.
 run_eval() {
     echo "== eval $1: $2"
+    local fifos eval_pid out_pid err_pid rc=0
+    fifos=$(mktemp -d)
+    mkfifo "$fifos/out" "$fifos/err"
+    sed -u "s/^/[eval $1] /" < "$fifos/out" &
+    out_pid=$!
+    sed -u "s/^/[eval $1] /" < "$fifos/err" >&2 &
+    err_pid=$!
     srun --overlap --nodes=1 --ntasks=1 --nodelist="${nodes[0]}" \
-        --environment="$eval_edf" bash -c "$2" &
-    local eval_pid=$! rc=0
+        --environment="$eval_edf" bash @@FORWARD_TERM@@ "$2" > "$fifos/out" 2> "$fifos/err" &
+    eval_pid=$!
     while kill -0 "$eval_pid" 2>/dev/null; do
         if ! server_alive; then
             echo "The model server exited during eval $1; stopping it" >&2
@@ -291,11 +335,16 @@ run_eval() {
         fi
         sleep 5
     done
-    wait "$eval_pid" || { (( rc )) || rc=$?; }
+    local status=0
+    wait "$eval_pid" || status=$?
+    (( rc )) || rc=$status
+    wait "$out_pid" "$err_pid" || true
+    rm -rf "$fifos"
     echo "== eval $1 finished with code $rc at $(date)"
     return "$rc"
 }
 
+@@SCHEDULE@@
 @@EVALS@@
 exit "$failed"
 """
@@ -335,35 +384,78 @@ fi
 """
 
 
+# run_all <limit> <first number> <command>...: run_eval on each command, numbered from <first number> in order, at most
+# <limit> at a time (their output lines carry [eval N]). Waits by polling the evals' own pids: `wait -n` would also
+# return for the server's.
+_SCHEDULE = r"""
+eval_pids=()
+# reap <limit>: wait until fewer than <limit> evals are running, recording the failures.
+reap() {
+    local pid alive
+    while :; do
+        alive=()
+        for pid in ${eval_pids[@]+"${eval_pids[@]}"}; do
+            if kill -0 "$pid" 2>/dev/null; then alive+=("$pid"); else wait "$pid" || failed=1; fi
+        done
+        eval_pids=(${alive[@]+"${alive[@]}"})
+        (( ${#eval_pids[@]} < $1 )) && return 0
+        sleep 2
+    done
+}
+run_all() {
+    local limit=$1 number=$(($2 - 1)) command
+    shift 2
+    for command in "$@"; do
+        number=$((number + 1))
+        reap "$limit"
+        run_eval "$number" "$command" &
+        eval_pids+=($!)
+    done
+    reap 1
+}
+"""
+
+
 def eval_command(command: str) -> str:
-    """`command` as an eval runs it: from the checkout, with the inline sbatch/srun first on PATH."""
-    return f"cd {shlex.quote(str(REPO_ROOT))} && export PATH={shlex.quote(str(INLINE_SLURM_DIR))}:$PATH && {command}"
+    """`command` as an eval runs it: from the checkout, with the inline sbatch/srun first on PATH (and
+    EVAL_INLINE_SLURM set, which tells lm-eval's launcher that its sbatch runs in place)."""
+    return (f"cd {shlex.quote(str(REPO_ROOT))} && export EVAL_INLINE_SLURM=1 "
+            f"PATH={shlex.quote(str(INLINE_SLURM_DIR))}:$PATH && {command}")
 
 
-def preamble(edf: str, evals: list[str]) -> str:
+def preamble(edf: str, evals: list[str], replicas: int = 1) -> str:
     checks = "\n".join(
         f"preflight {number} {shlex.quote(eval_command(command))}" for number, command in enumerate(evals, start=1)
     )
     return _fill(
         _PREFLIGHT,
         EDF=edf,
-        API_BASE_URL=shlex.quote(API_BASE_URL),
+        API_BASE_URL=shlex.quote(f"http://127.0.0.1:{server_port(replicas)}/v1"),
         PREFLIGHT_TIMEOUT=str(PREFLIGHT_TIMEOUT_SECONDS),
         CHECKS=checks,
     )
 
 
-def footer(evals: list[str], ready_timeout: int) -> str:
-    calls = "\n".join(
-        f"run_eval {number} {shlex.quote(eval_command(command))} || failed=1"
-        for number, command in enumerate(evals, start=1)
-    )
+def footer(
+    evals: list[str], ready_timeout: int, parallel: int = 1, serial_evals: list[str] = (), replicas: int = 1, ranks: int = 1
+) -> str:
+    """`evals` run up to `parallel` at a time, then `serial_evals` one after another; numbered in that order."""
+
+    def call(limit: int, first: int, commands: list[str]) -> str:
+        return f"run_all {limit} {first} \\\n" + " \\\n".join(f"    {shlex.quote(eval_command(c))}" for c in commands)
+
+    calls = [call(parallel, 1, evals)] if evals else []
+    if serial_evals:
+        calls.append(call(1, len(evals) + 1, list(serial_evals)))
     return _fill(
         _FOOTER,
-        HEALTH_URL=HEALTH_URL,
+        HEALTH_URL=f"http://127.0.0.1:{server_port(replicas)}/health",
+        ROUTER=router_step(replicas, ranks),
+        FORWARD_TERM=shlex.quote(str(FORWARD_TERM)),
         READY_TIMEOUT=str(ready_timeout),
         POLL=str(HEALTH_POLL_SECONDS),
-        EVALS=calls,
+        SCHEDULE=_SCHEDULE,
+        EVALS="\n".join(calls),
     )
 
 
@@ -374,6 +466,8 @@ def render(
     mounts: list[str],
     evals: list[str],
     ready_timeout: int,
+    parallel: int = 1,
+    serial_evals: list[str] = (),
     reservation: str | None = None,
     qos: str | None = None,
 ) -> str:
@@ -382,12 +476,13 @@ def render(
     if qos:
         options.append(f"--qos={qos}")
     header = [f"#SBATCH {arg}" for arg in options]
+    replicas = launch_args.topology.replicas
     return (
         "\n".join(["#!/bin/bash", *header])
         + "\n"
-        + preamble(eval_edf(image_commit, mounts), evals)
+        + preamble(eval_edf(image_commit, mounts), [*evals, *serial_evals], replicas)
         + serving_half(launch_args)
-        + footer(evals, ready_timeout)
+        + footer(evals, ready_timeout, parallel, serial_evals, replicas, data_parallel_size(launch_args.framework_args))
     )
 
 
@@ -399,7 +494,13 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--setup", help="The suite's setup to serve. What the command line names wins over it.")
     parser.add_argument("--model", help="Checkpoint directory or model path the server loads.")
     parser.add_argument("--served-model-name", help="Name the server answers to (default: the setup's name, else the model's basename).")
-    parser.add_argument("--nodes", type=int, help="Nodes for the one replica (default: the setup's, else 1).")
+    parser.add_argument("--nodes", type=int, help="Nodes of one replica (default: the setup's, else 1).")
+    parser.add_argument(
+        "--replicas",
+        type=int,
+        help="Servers of the model, each on --nodes nodes (default: the setup's, else 1). With more than one, "
+        "the evals reach them through router.py.",
+    )
     parser.add_argument("--environment", help="EDF of the serving image.")
     parser.add_argument("--framework", default="vllm", help="Serving framework (default vllm).")
     parser.add_argument("--framework-args", default="", help="Extra arguments for the serving command, after the setup's.")
@@ -419,10 +520,26 @@ def _parser() -> argparse.ArgumentParser:
         "--eval",
         dest="evals",
         action="append",
-        required=True,
+        default=[],
         metavar="COMMAND",
-        help="A command to run against the server, repeatable (run in order). "
+        help="A command to run against the server, repeatable (started in order, up to --parallel at a time). "
         "The server's URL is $EVAL_API_BASE_URL.",
+    )
+    parser.add_argument(
+        "--serial-eval",
+        dest="serial_evals",
+        action="append",
+        default=[],
+        metavar="COMMAND",
+        help="Like --eval, but run one at a time, after every --eval has finished (the heavy agentic or "
+        "sandboxed ones, which are not run beside others).",
+    )
+    parser.add_argument(
+        "--parallel",
+        type=int,
+        metavar="N",
+        help="Run up to N of the --eval commands at once against the server (default: the setup's launch.parallel, "
+        "else 1: one after another). They must not write to the same output directory.",
     )
     parser.add_argument("--account", help="Slurm account (default: your primary group).")
     parser.add_argument("--partition", default="normal")
@@ -464,7 +581,9 @@ def _apply_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> N
         args.model = args.model or launch["model_path"]
         args.environment = args.environment or launch["environment"]
         args.nodes = args.nodes or launch["nodes"]
+        args.replicas = args.replicas or launch.get("replicas")
         args.time = args.time or launch["time"]
+        args.parallel = args.parallel or launch.get("parallel")
         args.served_model_name = args.served_model_name or args.setup
         args.framework_args = " ".join(filter(None, [launch["framework_args"], args.framework_args]))
         exports = "; ".join(f"export {name}={shlex.quote(value)}" for name, value in launch.get("env", {}).items())
@@ -472,19 +591,27 @@ def _apply_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> N
     if not (args.model and args.environment):
         parser.error("--model and --environment are required without --suite and --setup")
     args.nodes = args.nodes or 1
+    args.replicas = args.replicas or 1
     args.time = args.time or "04:00:00"
+    args.parallel = args.parallel or 1
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    for flag, value in (("--parallel", args.parallel), ("--replicas", args.replicas)):
+        if value is not None and value < 1:
+            parser.error(f"{flag} must be at least 1")
     _apply_suite(args, parser)
+    if not args.evals and not args.serial_evals:
+        parser.error("give at least one --eval or --serial-eval")
     args.pre_launch_cmds = "; ".join(filter(None, [RAY_TMPDIR_EXPORT, args.pre_launch_cmds]))
     user = getpass.getuser()
     launch_args = build_launch_args(
         model=args.model,
         served_model_name=args.served_model_name or os.path.basename(args.model.rstrip("/")),
         nodes=args.nodes,
+        replicas=args.replicas,
         environment=args.environment,
         framework=args.framework,
         framework_args=args.framework_args,
@@ -509,7 +636,9 @@ def main(argv: list[str] | None = None) -> int:
             *args.mount,
         ],
         evals=args.evals,
+        serial_evals=args.serial_evals,
         ready_timeout=args.ready_timeout,
+        parallel=args.parallel,
         reservation=args.reservation,
         qos=args.qos,
     )

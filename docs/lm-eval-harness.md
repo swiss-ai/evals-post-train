@@ -53,10 +53,10 @@ bash scripts/lm_eval_harness/launch_evaluations.sh <mode> --api-base-url <url> -
 | `--chunk-size N` | Maximum tasks per resumable Slurm-array element (default: 8) |
 | `--max-parallel N` | Cap concurrently running chunks; omitted means all generated chunks may run |
 | `--max-retries N` | Retry waves for missing tasks (default: 1); retry chunk size is halved |
-| `--failure-policy <resume\|fail-fast>` | `resume` scans existing results, runs missing tasks, retries, and aggregates (default); `fail-fast` runs the full suite once |
+| `--failure-policy <resume\|fail-fast>` | `resume` scans existing results, runs missing tasks, retries, and aggregates (default); `fail-fast` runs the full suite once (inside a [direct-serving job](direct-serving.md) it is the default and `resume` is refused: the job runs `sbatch` in place, which has no array jobs) |
 | `--force-tasks <patterns>` | Comma-separated task substrings to evaluate again even when results exist |
 | `--task-file <path>` / `--table-metrics <path>` | Task and main-metric files for `custom` mode |
-| `--logs-root <path>` | Override the evaluation output root |
+| `--logs-root <path>` | Override `LOGS_ROOT` (the parent of every framework's output) for this run; lm-eval writes to `<path>/lm_eval/` |
 | `--wandb-entity <name>` / `--wandb-project <name>` | Override the W&B destination |
 | `--no-wandb` | Don't upload the results to W&B (exports `WANDB_MODE=disabled`; also skipped without a W&B key) |
 | `--account <name>` | Override the Slurm account used by submitted jobs |
@@ -506,7 +506,7 @@ bash scripts/lm_eval_harness/launch_evaluations.sh custom \
   model lowers the budget of long prompts instead of the server rejecting them.
 - **Answer prefills** (bbh cot, `arc_challenge_chat`, `drop`, `humaneval_instruct`,
   `mbpp_instruct`): `--prefill-mode after_think` (default; thinks, then continues the prefix) or
-  `empty_think` (no reasoning under a prefix, like other thinking models: cross-model tables).
+  `empty_think` (no reasoning under a prefix: for comparisons with models that cannot reason under one).
 - **Answer frame:** tasks score the reply by default. `--answer-frame claim` scores the payload of
   the last claim instead, as the Apertus 2 RL math reward does: no claim, or an answer cut at the
   token limit, scores as an empty answer. The run's name gets `-claim`. Needs a harness whose
@@ -561,7 +561,7 @@ Each module prints shell assignments and is run as `OUT=$(python3 -m ...) || die
 | `LM_EVAL_JUDGE_MODEL_DISCOVERY` | `1` | Query the judge endpoint's `/models` list and fall back to another matching hosted scope; set to `0` to disable |
 | `LM_EVAL_JUDGE_MODEL_DISCOVERY_TIMEOUT` | `10` | Timeout in seconds for hosted judge-model discovery |
 | `LM_EVAL_RATE_LIMIT_STATE_DIR` | per-launch controller directory | Shared request-slot state used to coordinate threads, processes, and Slurm nodes; point independent launches at the same directory to share budgets |
-| `OPENAI_API_KEY` | `scripts/secrets.env`, then `CSCS_SERVING_API` | OpenAI GPT judge or the endpoint's bearer token |
+| `OPENAI_API_KEY` | `scripts/secrets.env`, then the [CSCS key for the endpoint](../README.md#credentials) | OpenAI GPT judge or the endpoint's bearer token |
 | `LM_EVAL_HARNESS_BRANCH` | commit in `requirements/lm-eval-harness.txt` | Branch, tag, or commit installed from the task-selected harness repository (not allowed with `EVAL_PREBUILT_ENV=1`) |
 | `APPLY_CHAT_TEMPLATE` | `true` | Apply the chat template to every task of the run (post-trained models); `false` for base models; `by-type`: generative tasks only |
 | `TOKENIZER` | same as model | Custom tokenizer path |
@@ -581,7 +581,7 @@ Each module prints shell assignments and is run as `OUT=$(python3 -m ...) || die
 | `EVAL_PREBUILT_ENV` | (unset) | `1` in the prebuilt image: no environment preparation or installs; the launcher writes the manifest (see [Prebuilt evaluation image](#prebuilt-evaluation-image-no-installs-at-run-time)) |
 | `EVAL_RUN_CONFIG` | required | Launcher-generated normalized provenance used to exclude incompatible results during resume |
 | `EVAL_CHUNKS_FILE` | (unset) | One comma-separated task chunk per line; indexed by `SLURM_ARRAY_TASK_ID` |
-| `LOGS_ROOT` | `<repo>/logs/lm_eval` | Root directory for evaluation logs |
+| `LOGS_ROOT` | `<repo>/logs` | Parent of every framework's output (`$LOGS_ROOT/<framework>/<run>`); lm-eval writes to `$LOGS_ROOT/lm_eval/` |
 | `WANDB_ENTITY` | `apertus` | W&B entity |
 | `WANDB_PROJECT` | `swissai-evals-test` | W&B project. This is `run_lm_eval.sbatch`'s own default when invoked directly; `launch_evaluations.sh` sets its own default of `e-p-t-pool` before the sbatch script ever runs (see [The Launch Script](#the-launch-script)), so export `WANDB_PROJECT` explicitly to keep test/smoke runs out of the production project. |
 | `ENABLE_THINKING` | *(unset)* | Chat-template argument: whether the model reasons. Emitted **only when set explicitly**; unset leaves the template's default. |
@@ -641,8 +641,10 @@ produces). lm-eval's own packages live in `/opt/lm-eval-venv` (`LM_EVAL_VENV`),
 which comes first on `PATH`, so the image's `python` is that venv's (Python 3.13, as
 `apertus-common` requires). CI (`.github/workflows/eval-image.yml`) publishes it as
 `ghcr.io/swiss-ai/evals-post-train-eval:<commit>` for every pushed commit that changes what it is built from
-(`containers/Dockerfile.eval`, `requirements/`, `scripts/harbor/fetch_chisel.sh`, the workflow). A commit that changes none of them runs in the image of the
-last one that did: `git log -1 --format=%H -- containers/Dockerfile.eval requirements scripts/harbor/fetch_chisel.sh .github/workflows/eval-image.yml`.
+(`containers/Dockerfile.eval`, `containers/eval-image-inputs.txt`, `requirements/`, `scripts/harbor/fetch_chisel.sh`, the workflow). A commit that changes none of them runs in the image of the
+last one that did: `git log -1 --format=%H -- containers/Dockerfile.eval containers/eval-image-inputs.txt requirements scripts/harbor/fetch_chisel.sh .github/workflows/eval-image.yml`.
+Each image is also tagged `inputs-<hash>` after the files listed in `containers/eval-image-inputs.txt`, so any checkout can name
+its image without the git history: `scripts/common/eval_image_inputs_tag.sh`. A file the Dockerfile newly copies goes in that list.
 
 On a Slurm cluster, `EVAL_PREBUILT_ENV=1` also needs the EDF that starts that image: set
 `EVAL_PREBUILT_CONTAINER_CONFIG` to a file with `image = "ghcr.io#swiss-ai/evals-post-train-eval:<commit>"`

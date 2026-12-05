@@ -15,6 +15,7 @@ on:
   push:
     paths:
       - containers/Dockerfile.eval
+      - containers/eval-image-inputs.txt
       - requirements/**
       - scripts/harbor/fetch_chisel.sh
       - .github/workflows/eval-image.yml
@@ -92,6 +93,9 @@ jobs:
     timeout-minutes: 15
 
     steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
       - uses: actions/download-artifact@v8
         with:
           path: /tmp/digests
@@ -112,6 +116,17 @@ jobs:
           # shellcheck disable=SC2046
           docker buildx imagetools create -t "$IMAGE:${{ github.sha }}" \
             $(printf "$IMAGE@sha256:%s " *)
+
+      # The same image under a name any commit with these inputs can work out. The first build
+      # of a set of inputs keeps the name: a later rebuild does not move it under runs that used it.
+      - name: Tag the image by its inputs
+        run: |
+          tag="$(scripts/common/eval_image_inputs_tag.sh)"
+          if docker buildx imagetools inspect "$IMAGE:$tag" >/dev/null 2>&1; then
+            echo "$IMAGE:$tag exists already"
+          else
+            docker buildx imagetools create -t "$IMAGE:$tag" "$IMAGE:${{ github.sha }}"
+          fi
 
       - name: Inspect the image
         run: docker buildx imagetools inspect "$IMAGE:${{ github.sha }}"

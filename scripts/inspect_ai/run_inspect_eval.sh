@@ -59,7 +59,7 @@
 #                              .out/.err logs read like lm-eval-harness's; pass `-- --display
 #                              <mode>` to override (e.g. --display none).
 #   --name <name>              Run name, used for the log directory (default: derived from --model).
-#   --out-dir <path>          Where Inspect writes .eval log files (default: logs/inspect/<name>).
+#   --out-dir <path>          Where Inspect writes .eval log files (default: $LOGS_ROOT/inspect/<name>).
 #   --sandbox <type>           Override the tasks' sandbox (Inspect's --sandbox): docker, local or
 #                              opensandbox. opensandbox runs each sample's sandbox as a Kata
 #                              microVM through an OpenSandbox server
@@ -94,8 +94,8 @@
 # Environment variables (used if the matching flag is not given; keys also from
 # scripts/secrets.env, see scripts/common/secrets.sh):
 #   API_BASE_URL, API_MODEL_NAME (defaults to --model) -- endpoint for the model under test.
-#   TARGET_API_KEY -- API key for the --api-base-url endpoint (default: CSCS_SERVING_API, same
-#   fallback as run_lm_eval.sbatch's openai backend).
+#   TARGET_API_KEY -- API key for the --api-base-url endpoint (default: the CSCS key for
+#   that URL, see scripts/common/secrets.sh).
 #   WANDB_ENTITY, WANDB_PROJECT -- see --wandb-entity/--wandb-project above.
 #   WANDB_API_KEY -- for the W&B upload (without it, no upload).
 #   CRITPT_API_KEY -- grading-server credential for the CritPt task (scripts/aaii/aa_critpt.py).
@@ -184,6 +184,8 @@ done
     die "--sandbox must be docker, local or opensandbox, got: $SANDBOX"
 # shellcheck source=scripts/common/secrets.sh
 source scripts/common/secrets.sh
+# A `gateway` judge (scripts/inspect_ai/tasks/*_gateway.py) on a CSCS gateway.
+export_endpoint_key GATEWAY_API_KEY "${GATEWAY_BASE_URL:-}"
 if [[ "$SANDBOX" == opensandbox ]]; then
     [[ -n "${OPENSANDBOX_API_KEY:-}" ]] || die "--sandbox opensandbox needs OPENSANDBOX_API_KEY (environment or scripts/secrets.env)"
     export OPENSANDBOX_API_KEY
@@ -202,7 +204,9 @@ fi
 
 API_MODEL_NAME=${API_MODEL_NAME:-$MODEL}
 NAME=${NAME:-$(echo "$MODEL" | tr '/: ' '---')}
-LOGS_DIR=${LOGS_DIR:-"logs/inspect/$NAME"}
+# shellcheck source=scripts/common/log_dirs.sh
+source scripts/common/log_dirs.sh
+LOGS_DIR=${LOGS_DIR:-"$LOGS_ROOT/inspect/$NAME"}
 
 if [[ -n "$API_BASE_URL" ]]; then
     PROVIDER_ENV_NAME=$(echo "$PROVIDER_NAME" | tr '[:lower:]-' '[:upper:]_')
@@ -213,7 +217,7 @@ if [[ -n "$API_BASE_URL" ]]; then
         API_BASE_URL="${API_BASE_URL%/}/v1"
     fi
 
-    TARGET_API_KEY="${TARGET_API_KEY:-${CSCS_SERVING_API:-}}"
+    TARGET_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
     key_var="${PROVIDER_ENV_NAME}_API_KEY"
     export "${key_var}"="${!key_var:-$TARGET_API_KEY}"
     export "${PROVIDER_ENV_NAME}_BASE_URL"="$API_BASE_URL"
