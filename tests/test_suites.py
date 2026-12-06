@@ -164,7 +164,7 @@ class SuiteTests(unittest.TestCase):
         # the setup's sampling profile (no sampling flags of its own)
         swe = rows["swe_bench_openhands"]
         self.assertEqual(swe["repeats"]["n"], 3)
-        self.assertEqual(swe["metric"]["label"], "pass@1, pass@3, mean@3")
+        self.assertEqual(swe["metric"]["label"], "pass@1, pass@3")
         self.assertEqual(swe["flags"][swe["flags"].index("--attempts") + 1], "3")
         self.assertEqual(swe["flags"][swe["flags"].index("--pass-at-k") + 1], "2,3")
         self.assertIn("max_iterations=100", swe["flags"])
