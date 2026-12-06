@@ -71,12 +71,23 @@ class SuiteTests(unittest.TestCase):
             self.assertIn(name, full)
         # the expert suites pick theirs from it, as the same setups
         v02_v03 = ["chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903"]
-        for name, models in ((MATH_SUITE, v02_v03), (SWE_SUITE, [*v02_v03, "r1-2026-11-18"]),
-                             (TERMINAL_SUITE, [*v02_v03, "r1-2026-11-18"])):
+        for name, models in ((MATH_SUITE, v02_v03), (TERMINAL_SUITE, [*v02_v03, "r1-2026-11-18"])):
             picked = suites.load(name)["setups"]
             self.assertEqual(list(picked), models, name)
             for model, setup in picked.items():
                 self.assertEqual(setup, full[model])
+
+    def test_the_swe_suite_serves_the_shared_setups_with_its_own_sampling_defaults(self):
+        # a copy (models_serving_swe.json): a change to a setup in models_serving.json belongs in both
+        full = suites.load(SUITE)["setups"]
+        picked = suites.load(SWE_SUITE)["setups"]
+        self.assertEqual(list(picked), ["chonk-lc-16k-v0.1-ep1", "chonk-lc-16k-v0.2-sft",
+                                        "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"])
+        for model, setup in picked.items():
+            *serving, flag, defaults = setup["serving"]
+            self.assertEqual(flag, "--override-generation-config", model)
+            self.assertEqual(json.loads(defaults), {"temperature": 0.7, "top_p": 0.8, "top_k": 20}, model)
+            self.assertEqual({**setup, "serving": serving}, full[model], model)
 
     def test_every_launched_model_is_served_on_20_one_node_replicas(self):
         for name, setup in suites.load(SUITE)["setups"].items():

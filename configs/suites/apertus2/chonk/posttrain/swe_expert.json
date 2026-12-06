@@ -3,7 +3,7 @@
   "wandb_project": "apertus2-chonk-posttrain-swe-expert",
   "title": "Compare Chonk to other post-trained thinking models on SWE benchmarks",
   "results_dir": "/capstor/store/cscs/swissai/infra01/evals/evals-post-train_results/suites/apertus2/chonk/posttrain/swe-expert",
-  "description": "The SWE benchmarks (SWE-bench Verified, Multi-SWE-bench, DeepSWE) of apertus2/chonk/posttrain/sft, in their own suite, for Apertus 2 Chonk SFT, its earlier v0.1 checkpoint and the r1-2026-11-18 expert checkpoint (the models of models_serving.json, shared with sft). All rows are Harbor runs (terminus-2, OpenHands, or OpenCode with compaction.auto=false; OpenSandbox/Kata sandbox, 4 attempts: pass@1, pass@4, mean@4; SWE-bench Verified: 3 attempts, pass@1, pass@3, mean@3). The SWE-bench Verified rows sample at temperature 0.7, top-p 0.8 and top-k 20 and stop after 100 agent steps (terminus-2 max_turns, OpenHands max_iterations, OpenCode steps), as in arXiv:2604.01496; OpenCode cannot send top-k. The other rows keep the thinking sampling profile and the agents' own limits.",
+  "description": "The SWE benchmarks (SWE-bench Verified, Multi-SWE-bench, DeepSWE) of apertus2/chonk/posttrain/sft, in their own suite, for Apertus 2 Chonk SFT, its earlier v0.1 checkpoint and the r1-2026-11-18 expert checkpoint (models_serving_swe.json: sft's setups of these models, plus server sampling defaults of temperature 0.7, top-p 0.8 and top-k 20 for requests that name none). All rows are Harbor runs (terminus-2, OpenHands, or OpenCode with compaction.auto=false; OpenSandbox/Kata sandbox, 4 attempts: pass@1, pass@4, mean@4; SWE-bench Verified: 3 attempts, pass@1, pass@3, mean@3). The SWE-bench Verified rows sample at temperature 0.7, top-p 0.8 and top-k 20 and stop after 100 agent steps (terminus-2 max_turns, OpenHands max_iterations, OpenCode steps), as in arXiv:2604.01496; OpenCode cannot send top-k. The other rows keep the thinking sampling profile and the agents' own limits.",
   "groups": ["SWE"],
   "benchmarks": [
     {"label": "SWE-bench Verified", "group": "SWE", "task": "swe_bench", "framework": "harbor",
@@ -22,6 +22,5 @@
      "repeats": {"n": 4, "via": "task"}, "metric": {"label": "pass@1, pass@4, mean@4", "key": null},
      "flags": ["--agent", "terminus-2", "--sandbox", "opensandbox", "--sandbox-storage-request", "500M", "--max-concurrency", "300", "--attempts", "4"]}
   ],
-  "setups": "models_serving.json",
-  "models": ["chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"]
+  "setups": "models_serving_swe.json"
 }
