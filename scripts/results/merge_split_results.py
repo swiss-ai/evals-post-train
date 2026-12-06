@@ -16,6 +16,7 @@ def merge_split_results(
     """Merge results and samples from multiple chunk directories."""
     excluded_tasks = excluded_tasks or set()
     merged_results = None
+    timestamp = None  # the merged results file's, and so that of its sample files
     repeats = {}
 
     for split_dir in split_dirs:
@@ -25,6 +26,8 @@ def merge_split_results(
             continue
 
         result_file = result_files[0]
+        split_timestamp = result_file.stem.replace("results_", "")
+        timestamp = timestamp or split_timestamp
         with open(result_file) as f:
             split_results = json.load(f)
 
@@ -67,7 +70,10 @@ def merge_split_results(
                 for task in excluded_tasks
             ):
                 continue
-            dest = output_dir / sample_file.name
+            # The W&B upload finds a task's samples by the results file's timestamp,
+            # and each split (an lm-eval command or a chunk) has its own.
+            dest = output_dir / sample_file.name.replace(
+                f"_{split_timestamp}.jsonl", f"_{timestamp}.jsonl")
             # Directories are passed oldest-to-newest; a retry or forced rerun
             # must replace the older samples together with its metrics.
             shutil.copy2(sample_file, dest)
@@ -102,15 +108,6 @@ def merge_split_results(
     merged_results.pop("repeat_results", None)
     if repeat_results:
         merged_results["repeat_results"] = repeat_results
-
-    # Write merged results with a consistent timestamp
-    # Use the timestamp from the base results file name
-    base_result_files = list(split_dirs[0].glob("**/results_*.json"))
-    timestamp = (
-        base_result_files[0].stem.replace("results_", "")
-        if base_result_files
-        else "merged"
-    )
 
     output_file = output_dir / f"results_{timestamp}.json"
     with open(output_file, "w") as f:

@@ -28,7 +28,7 @@ usage() {
 	echo " WANDB_ENTITY: WandB entity name for uploading results (default: apertus)."
 	echo " WANDB_PROJECT: WandB project name for uploading results (default: swissai-evals-test)."
     echo " API_BASE_URL: Endpoint to evaluate against. Required. Accepts a bare host (http://host:8000), a /v1 root, or a full /v1/(chat/)completions URL."
-    echo " API_CHAT_ENDPOINT: 'true' to use /v1/chat/completions (server-side chat template; generative tasks ONLY). Default: /v1/completions, which serves mixed suites."
+    echo " API_CHAT_ENDPOINT: 'auto' (the launcher's default): generative tasks on /v1/chat/completions, the others on /v1/completions. 'true': every task on chat/completions (generative tasks ONLY). 'false' or unset: every task on /v1/completions."
     echo " API_MODEL_NAME: 'model' field sent in requests (default: the <model> positional argument)."
     echo " API_NUM_CONCURRENT: Concurrent requests (default: 8)."
     echo " API_REQUESTS_PER_MINUTE: Optional endpoint-wide request limit for the benchmarked model."
@@ -441,8 +441,8 @@ fi
 # $CMD is re-parsed by the inner `bash -lc`, so --model_args is single-quoted (a token like
 # think_end_token=</think> would otherwise redirect, and $(...) in a path would execute).
 # A single quote in the value can't be nested safely, so refuse it.
-if [[ "$COMMON_MODEL_ARGS" == *\'* ]]; then
-    die "Model args must not contain a single quote: $COMMON_MODEL_ARGS"
+if [[ "$COMMON_MODEL_ARGS$CHAT_MODEL_ARGS" == *\'* ]]; then
+    die "Model args must not contain a single quote: $COMMON_MODEL_ARGS $CHAT_MODEL_ARGS"
 fi
 
 # The BOS settings of each lm-eval command (BOS=auto is resolved per command, whether the chat template applies
@@ -458,15 +458,25 @@ $PASS_PROBE"
     return 0
 }
 
-# make_cmd <tasks> <output dir> <chat template: true|false>: one lm-eval pass, in CMD.
+# make_cmd <tasks> <output dir> <command: chat|template|raw>: one lm-eval pass, in CMD (task_output_types.py says
+# what the three are). "chat" is the chat/completions command of an auto run; the other two use the run's model.
 make_cmd() {
+    local template=true
+    [[ $3 == raw ]] && template=false
+    local API_LM_EVAL_MODEL=$API_LM_EVAL_MODEL API_BASE_URL=$API_BASE_URL
+    local COMMON_MODEL_ARGS=$COMMON_MODEL_ARGS CHAT_TEMPLATE_ARGS=$CHAT_TEMPLATE_ARGS
+    if [[ $3 == chat ]]; then
+        API_LM_EVAL_MODEL=local-chat-completions API_BASE_URL=$CHAT_BASE_URL
+        COMMON_MODEL_ARGS=$CHAT_MODEL_ARGS CHAT_TEMPLATE_ARGS=$CHAT_TEMPLATE_ARGS_CHAT
+    fi
+    export API_LM_EVAL_MODEL API_BASE_URL
     local eval_args="${COMMON_EVAL_ARGS[*]} --tasks $1 --output_path $2"
     local pass_out
-    pass_out=$(python3 -m scripts.lm_eval_harness.bos_pass --chat-template "$3") \
+    pass_out=$(python3 -m scripts.lm_eval_harness.bos_pass --chat-template "$template") \
         || die "Could not resolve the BOS settings of this command (see above)."
     eval "$pass_out"
     [[ -z "$PASS_NOTES" ]] || printf '%s\n' "$PASS_NOTES"
-    local COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS$PASS_MODEL_ARGS"
+    COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS$PASS_MODEL_ARGS"
     local repeat_setup="" repeat_file
     if [[ -n "${EVAL_REPEAT_CONFIG:-}" ]]; then
         printf -v repeat_file '%q' "$2/repeat_config.json"
@@ -475,9 +485,18 @@ make_cmd() {
             "$PWD" "$EVAL_REPEAT_CONFIG" "${EVAL_REPEAT_TASKS:-}" "$1" "$2/repeat_config.json"
         eval_args="$eval_args --config $repeat_file"
     fi
-    [[ $3 == true ]] && eval_args="$eval_args --apply_chat_template --fewshot_as_multiturn"
+    [[ $template == true ]] && eval_args="$eval_args --apply_chat_template --fewshot_as_multiturn"
     CMD="python -m lm_eval --model $API_LM_EVAL_MODEL --model_args '$COMMON_MODEL_ARGS'$CHAT_TEMPLATE_ARGS $eval_args"
     CMD="$repeat_setup$CMD"
+}
+
+# add_pass <tasks> <output dir> <command>: make_cmd's pass and its BOS probe, appended to TIMED_CMD.
+add_pass() {
+    make_cmd "$1" "$2" "$3"
+    append_bos_probe
+    TIMED_CMD="$TIMED_CMD
+$CMD"
+    echo "Final command ($3): $CMD"
 }
 
 # EVAL_PREBUILT_CONTAINER_CONFIG (an EDF, written by the launcher for EVAL_PREBUILT_ENV=1) names the
@@ -492,51 +511,46 @@ if [[ "$CHAT_FORMAT" == "apertus2" ]]; then
     TIMED_CMD="$TIMED_CMD
 cd $PWD && python -m scripts.lm_eval_harness.task_output_types --tasks '$TASKS' --require-generative"
 fi
-if [[ $APPLY_CHAT_TEMPLATE != by-type ]]; then
-    make_cmd "$TASKS" "$HARNESS_EVAL_DIR" "$APPLY_CHAT_TEMPLATE"
-    append_bos_probe "$APPLY_CHAT_TEMPLATE"
-    TIMED_CMD="$TIMED_CMD
-$CMD"
-    echo "Final command: $CMD"
+if [[ $APPLY_CHAT_TEMPLATE != by-type && "$API_CHAT_ENDPOINT" != auto ]]; then
+    # Every task goes into one command.
+    if [[ $APPLY_CHAT_TEMPLATE == true ]]; then
+        add_pass "$TASKS" "$HARNESS_EVAL_DIR" template
+    else
+        add_pass "$TASKS" "$HARNESS_EVAL_DIR" raw
+    fi
 else
-    # Sort the tasks by how lm-eval scores them, in the evaluation container (it reads
-    # the harness's task index), then run each kind as its own pass and merge the two
-    # into $HARNESS_EVAL_DIR, so everything downstream sees one result as usual.
+    # Sort the tasks by the command that can run them, in the evaluation container (it reads
+    # the harness's task index), then run each command and merge them into
+    # $HARNESS_EVAL_DIR, so everything downstream sees one result as usual.
+    SORT_ENDPOINT=false
+    [[ "$API_CHAT_ENDPOINT" == auto ]] && SORT_ENDPOINT=auto
     KINDS_FILE="$HARNESS_EVAL_DIR/.task-kinds.sh"
     srun -n 1 --mpi=pmix -ul --environment=$BASE_CONTAINER_ENV bash -lc "
     set -euo pipefail
     unset SSL_CERT_FILE
     $LOAD_ENV_CMD
-    cd $PWD && python -m scripts.lm_eval_harness.task_output_types --tasks '$TASKS' --output '$KINDS_FILE'
+    cd $PWD && python -m scripts.lm_eval_harness.task_output_types --tasks '$TASKS' --endpoint $SORT_ENDPOINT --template $APPLY_CHAT_TEMPLATE --output '$KINDS_FILE'
     " || die "Could not sort the tasks by output type (scripts/lm_eval_harness/task_output_types.py)."
     source "$KINDS_FILE"
-    if [[ -z "$RAW_TASKS" || -z "$CHAT_TASKS" ]]; then
-        # One kind only: a single pass straight into the eval directory.
-        if [[ -n "$RAW_TASKS" ]]; then
-            make_cmd "$RAW_TASKS" "$HARNESS_EVAL_DIR" false
-            append_bos_probe false
+    PASSES=()
+    [[ -z "$CHAT_TASKS" ]] || PASSES+=(chat)
+    [[ -z "$TEMPLATE_TASKS" ]] || PASSES+=(template)
+    [[ -z "$RAW_TASKS" ]] || PASSES+=(raw)
+    # Outside eval_* so the result scan never takes a pass for a whole evaluation.
+    PASS_ROOT="$HARNESS_DIR/.passes/$(basename "$HARNESS_EVAL_DIR")"
+    PASS_DIRS=""
+    for pass in "${PASSES[@]}"; do
+        pass_tasks="${pass^^}_TASKS"
+        if (( ${#PASSES[@]} == 1 )); then
+            # One command only: straight into the eval directory.
+            add_pass "${!pass_tasks}" "$HARNESS_EVAL_DIR" "$pass"
         else
-            make_cmd "$CHAT_TASKS" "$HARNESS_EVAL_DIR" true
-            append_bos_probe true
+            add_pass "${!pass_tasks}" "$PASS_ROOT/$pass" "$pass"
+            PASS_DIRS="$PASS_DIRS '$PASS_ROOT/$pass'"
         fi
-        TIMED_CMD="$TIMED_CMD
-$CMD"
-        echo "Final command: $CMD"
-    else
-        # Outside eval_* so the result scan never takes a pass for a whole evaluation.
-        PASS_ROOT="$HARNESS_DIR/.passes/$(basename "$HARNESS_EVAL_DIR")"
-        make_cmd "$CHAT_TASKS" "$PASS_ROOT/chat" true
-        append_bos_probe true
-        TIMED_CMD="$TIMED_CMD
-$CMD"
-        echo "Final command (chat template): $CMD"
-        make_cmd "$RAW_TASKS" "$PASS_ROOT/raw" false
-        append_bos_probe false
-        TIMED_CMD="$TIMED_CMD
-$CMD
-cd $PWD && python -m scripts.results.merge_split_results --split_dirs '$PASS_ROOT/chat' '$PASS_ROOT/raw' --output_dir '$HARNESS_EVAL_DIR'"
-        echo "Final command (no chat template): $CMD"
-    fi
+    done
+    [[ -z "$PASS_DIRS" ]] || TIMED_CMD="$TIMED_CMD
+cd $PWD && python -m scripts.results.merge_split_results --split_dirs$PASS_DIRS --output_dir '$HARNESS_EVAL_DIR'"
 fi
 
 # Environment preparation happens once in a dependency job. This duration is

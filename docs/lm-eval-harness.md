@@ -28,6 +28,18 @@ bash scripts/lm_eval_harness/launch_evaluations.sh <mode> --api-base-url <url> -
 ```
 `--model` names the run and, without `--tokenizer`, the tokenizer (default: `--api-model-name`). The run name is derived automatically. The chat template is applied to every task by default: always for post-trained models, never for base (pre-trained) models, which need `--no-chat-template`. `--chat-template-by-type` sorts the tasks instead: generative ones with the template, log-likelihood ones without.
 
+**Which API a task goes to** (`--api-endpoint`, default `auto`):
+
+| Task | `auto` sends it to | Who renders the template and parses the reply |
+|---|---|---|
+| generative (`generate_until`, multi-turn) | `/v1/chat/completions` | the server: its template, reasoning parser and tool parser |
+| log-likelihood (`multiple_choice`, `loglikelihood`, `loglikelihood_rolling`) | `/v1/completions` | the harness (template applied unless `--chat-template-by-type`) |
+| generative with an answer prefill (`gen_prefix`: BBH CoT, DROP, HumanEval, ...) | `/v1/completions` | the harness, which can put the prefill after the model's reasoning |
+| a Python task whose yaml says `requires_completions: true` (`squadv2`: its class makes log-likelihood requests) | `/v1/completions` | the harness |
+| a group or tag with members of different kinds, or a name the task index doesn't know | `/v1/completions` | the harness |
+
+`task_output_types.py` sorts the tasks in the evaluation container; each kind present is one lm-eval command, merged into one result, and the run config records `api_chat_endpoint=auto`. With `--no-chat-template` (base models) and with `--answer-frame claim` every task goes to completions, as with `--api-endpoint completions`. `--api-endpoint chat-completions` sends every task to chat. The server needs a chat template (Apertus 2: the [`apertus-common` plugin](thinking.md#apertus-2-on-v1chatcompletions-temporary)); for an endpoint without one pass `--api-endpoint completions`. Runs from before `auto` was the default sent everything to completions: their generative numbers are not the same measurement, and relaunching them under the same name reruns them.
+
 > A multiple-choice task through the chat template is scored by how likely the model is to *start its reply* with each answer, not as a raw continuation of the prompt. That is comparable across the tasks of one run and across post-trained models, not with raw-continuation numbers (base models, `--no-chat-template` or `--chat-template-by-type` runs). `--chat-template-by-type` keeps multiple choice on the raw-continuation number for a post-trained model.
 
 ### Options / Key Hyperparameters
@@ -38,7 +50,7 @@ bash scripts/lm_eval_harness/launch_evaluations.sh <mode> --api-base-url <url> -
 | `--task <task>` | Task name(s) for `single` mode (single task or comma-separated list) |
 | `--chat-template` | Force the chat template on every task (the default; right for post-trained models) |
 | `--no-chat-template` | Turn it off for the whole run: base (pre-trained) models need it |
-| `--chat-template-by-type` | Generative tasks with the chat template, log-likelihood ones (`output_type` `multiple_choice`, `loglikelihood`, `loglikelihood_rolling`) without it. `task_output_types.py` sorts them in the evaluation container from the harness's task index: a group or tag follows its members, a mixed group or an unknown name keeps the template. Two lm-eval passes per job (one when only one kind is present), merged into one result; the run config records `apply_chat_template=by-type`. Thinking and effort flags keep it, since they only affect the generative tasks. Not with `--chat-format apertus2` or `--api-endpoint chat-completions` |
+| `--chat-template-by-type` | Generative tasks with the chat template, log-likelihood ones (`output_type` `multiple_choice`, `loglikelihood`, `loglikelihood_rolling`) without it. `task_output_types.py` sorts them in the evaluation container from the harness's task index: a group or tag follows its members, a mixed group or an unknown name keeps the template. Two lm-eval passes per job (one when only one kind is present), merged into one result; the run config records `apply_chat_template=by-type`. Thinking and effort flags keep it, since they only affect the generative tasks. With `--api-endpoint auto` it only changes the tasks that stay on completions. Not with `--chat-format apertus2` or `--api-endpoint chat-completions` |
 | `--tokenizer <path>` | Custom tokenizer (default: same as model) |
 | `--num-fewshot N` | Override num_fewshot globally. Tasks with explicit `num_fewshot: 0` in their YAML are never overridden. OLMo3 paper uses 5-shot for most MC tasks. |
 | `--api-base-url <url>` | The endpoint to evaluate (required). Accepts a bare host (`http://host:8000`), a `/v1` root, or a full `/v1/(chat/)completions` URL. |
@@ -395,15 +407,16 @@ Two caveats:
 
 ### How the reasoning is handled
 
-The harness renders the chat template itself before sending the prompt to
-`/v1/completions`, so the template switches reach the model. With `--thinking` or a think token it
+For the tasks on `/v1/completions` the harness renders the chat template itself before sending the
+prompt, so the template switches reach the model (for the tasks on chat/completions see the end of
+this paragraph). With `--thinking` or a think token it
 also holds the task's stop sequences back while the model reasons (they often occur inside the
 reasoning), strips the reasoning before scoring and records the thinking metrics.
 Reasoning markers made of special tokens (gpt-oss's `<|channel|>…<|message|>`) are kept in the
 server's text for that (`skip_special_tokens: false`). `--enable-thinking` on its own only switches
 the template: the reasoning is then scored with the answer, so prefer `--thinking`. A reasoning
 effort raises the default token budget like `--enable-thinking` does (gpt-oss reasons at every
-level). With `--api-endpoint chat-completions` the server renders the template: these settings go
+level). On chat/completions the server renders the template: these settings go
 with each request as `chat_template_kwargs`, and the server returns the reasoning in its own field,
 which the harness puts back between `--think-start-token`/`--think-end-token` (when given) so it is
 stripped and measured the same way.
@@ -488,9 +501,16 @@ Behaviour specific to `--thinking`:
 ## Apertus 2 native format
 
 Post-trained Apertus 2 checkpoints use a native chat format instead of a Jinja template. With
-`--chat-format apertus2` the harness model `apertus2-completions` renders prompts and parses outputs
-with [`apertus-common`](https://github.com/swiss-ai/apertus-common) and sends text to
-`/v1/completions` (details: the harness's `docs/apertus2.md`).
+`--chat-format apertus2` the run is an Apertus 2 thinking run. Under the default `--api-endpoint auto`
+its generative tasks go to `/v1/chat/completions`, where the server's `apertus-common` plugin renders
+and parses: the effort goes with each request, the server's reasoning field is wrapped in
+`<think>`/`</think>` so the task's stops apply to the reply only, a reasoning that never closed answers
+nothing, and multi-turn tasks send earlier reasoning back. Tasks with an answer prefill (the plugin
+takes no trailing assistant message), `--answer-frame claim` and `--api-endpoint completions` use the
+harness model `apertus2-completions`, which renders prompts and parses outputs with
+[`apertus-common`](https://github.com/swiss-ai/apertus-common) itself and sends text to
+`/v1/completions` (details: the harness's `docs/apertus2.md`; its per-sample parse and truncation
+flags exist only there).
 
 ```bash
 bash scripts/lm_eval_harness/launch_evaluations.sh custom \
@@ -503,7 +523,8 @@ bash scripts/lm_eval_harness/launch_evaluations.sh custom \
   for every task (`MAX_NEW_TOKENS`), sampling `THINK_TEMPERATURE`/`THINK_TOP_P` (0.6 / 0.95;
   `THINK_TOP_K`, `THINK_MIN_P`, `THINK_REPETITION_PENALTY` only when set), length metrics.
 - **Context:** `--max-length` is the server's `--max-model-len` (65536 for the 32768 budget); the
-  model lowers the budget of long prompts instead of the server rejecting them.
+  model lowers the budget of long prompts instead of the server rejecting them. A prompt that leaves
+  no room at all is not sent: it answers empty, flagged `generation_prompt_too_long`.
 - **Answer prefills** (bbh cot, `arc_challenge_chat`, `drop`, `humaneval_instruct`,
   `mbpp_instruct`): `--prefill-mode after_think` (default; thinks, then continues the prefix) or
   `empty_think` (no reasoning under a prefix: for comparisons with models that cannot reason under one).
@@ -512,8 +533,8 @@ bash scripts/lm_eval_harness/launch_evaluations.sh custom \
   token limit, scores as an empty answer. The run's name gets `-claim`. Needs a harness whose
   `apertus2-completions` takes `answer_frame`.
 - **Generative tasks only:** `custom` or `single` runs; the job stops if a task (or a group or tag
-  member) is scored by log-likelihood in its yaml (Python task classes such as `squadv2` are not
-  seen).
+  member) is scored by log-likelihood in its yaml, or says `requires_completions: true` there (Python task
+  classes such as `squadv2`).
 - **Refused:** `--thinking`, `--(no-)enable-thinking`, think tokens, `--track-thinking-metrics`,
   `--no-chat-template`, `--chat-template-by-type`, `--api-endpoint chat-completions`, `--bos`.
 - **Environment:** `apertus-common` (`requirements/apertus2.txt`) is installed `--no-deps` into a
@@ -688,7 +709,7 @@ docker build -f containers/Dockerfile.eval -t evals-post-train-eval .
 
 ## Notes
 
-- **Endpoint**: the job evaluates an already-running endpoint (e.g. `vllm serve`, the CSCS serving platform) and never loads the model. It uses lm-eval's `local-completions` against `/v1/completions`, which serves **both** generative and loglikelihood/MC tasks (mixed suites work) *provided* the server returns prompt logprobs with echo (vLLM does; most commercial APIs do not). With the chat template on, the harness renders the model's template client-side via the HF tokenizer, so the tokenizer must be resolvable (use `--tokenizer` when the served model name is not a pullable HF repo). `--api-endpoint chat-completions` (or `API_CHAT_ENDPOINT=true`) switches to `/v1/chat/completions` (server-side template; generative tasks ONLY, so not with `--no-chat-template`/`--chat-template-by-type`; required by tasks that send the functions in the request's `tools` field). The run records it as `api_chat_endpoint`. Auth uses `OPENAI_API_KEY` (defaults to the CSCS serving key). Use `--api-requests-per-minute 30` when the endpoint is rate limited; all chunks in the launch coordinate that budget.
+- **Endpoint**: the job evaluates an already-running endpoint (e.g. `vllm serve`, the CSCS serving platform) and never loads the model. By default (`--api-endpoint auto`, [above](#options--key-hyperparameters)) generative tasks go to `/v1/chat/completions` and log-likelihood ones to lm-eval's `local-completions` on `/v1/completions`, which needs the server to return prompt logprobs with echo (vLLM does; most commercial APIs do not). With the chat template on, the harness renders it client-side there via the HF tokenizer, so the tokenizer must be resolvable (use `--tokenizer` when the served model name is not a pullable HF repo). `--api-endpoint completions` or `chat-completions` (`API_CHAT_ENDPOINT=false`/`true`) sends every task to one of the two. The run records it as `api_chat_endpoint`. Auth uses `OPENAI_API_KEY` (defaults to the CSCS serving key). Use `--api-requests-per-minute 30` when the endpoint is rate limited; all chunks in the launch coordinate that budget.
 - **Time limits**: The default 11h59m SLURM limit applies to each chunk. Adjust `--chunk-size` to keep individual jobs below it and `--max-parallel` to control concurrent nodes.
 
 ---
