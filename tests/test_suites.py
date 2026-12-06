@@ -129,7 +129,8 @@ class SuiteTests(unittest.TestCase):
         # Comparable by construction: the same sandbox, concurrency, attempts, repeats, metric and network policy;
         # the agent, its pinned version, the tunnel to the model and the install's dependency date are what differ.
         rows = harbor_rows()
-        agent_only = {"--agent", "--model-tunnel", "--agent-kwarg", "--agent-env"}
+        # top-k is among them: terminus-2 takes the flag, OpenHands only its own LLM_TOP_K environment variable.
+        agent_only = {"--agent", "--model-tunnel", "--agent-kwarg", "--agent-env", "--top-k"}
 
         def common(flags):
             out, i = [], 0
@@ -145,6 +146,11 @@ class SuiteTests(unittest.TestCase):
             row, oh = rows[plain], rows[f"{plain}_openhands"]
             self.assertEqual(common(oh["flags"]), common(row["flags"]), plain)
             self.assertEqual((oh["repeats"], oh["metric"]), (row["repeats"], row["metric"]), plain)
+            if plain == "swe_bench":
+                top_k = row["flags"][row["flags"].index("--top-k") + 1]
+                self.assertIn(f"LLM_TOP_K={top_k}", oh["flags"])
+                self.assertIn("max_turns=100", row["flags"])
+                self.assertIn("max_iterations=100", oh["flags"])
             flags = oh["flags"]
             self.assertEqual(flags[flags.index("--agent") + 1], "openhands")
             self.assertIn("--model-tunnel", flags)
@@ -164,7 +170,10 @@ class SuiteTests(unittest.TestCase):
             flags = oc["flags"]
             self.assertEqual(flags[flags.index("--agent") + 1], "opencode")
             self.assertIn("--model-tunnel", flags)
-            self.assertEqual(json.loads(flags[flags.index("--agent-kwarg") + 1].partition("=")[2]), {"compaction": {"auto": False}})
+            config = {"compaction": {"auto": False}}
+            if plain == "swe_bench":
+                config["agent"] = {"build": {"steps": 100}}
+            self.assertEqual(json.loads(flags[flags.index("--agent-kwarg") + 1].partition("=")[2]), config)
             self.assertEqual([f for f in flags if f in ("--sandbox", "--max-concurrency", "--attempts", "--agent-network")],
                              [f for f in row["flags"] if f in ("--sandbox", "--max-concurrency", "--attempts", "--agent-network")])
 
