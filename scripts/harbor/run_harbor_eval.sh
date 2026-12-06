@@ -11,6 +11,7 @@
 #   terminal_bench_2_1 Terminal-Bench 2.1, 89 tasks (Artificial Analysis's protocol: --attempts 3)
 #   terminal_bench_4   Terminal-Bench 4.0.0, 66 tasks
 #   deep_swe           DeepSWE v1.1, 113 tasks
+#   multi_swe_bench_openhands, deep_swe_openhands   The two above, under their own names for --agent openhands
 #   slop_code_bench    SlopCodeBench, 36 problems
 #   senior_swe_bench   Senior SWE-bench v2026.06, 50 public tasks (--sandbox docker or opensandbox, not
 #                       k8s: wildcard-hostname network allowlists, which a NetworkPolicy cannot
@@ -71,6 +72,7 @@
 #   --task <glob>               Only tasks matching this name (repeatable).
 #   --max-concurrency <n>       Trials in flight at once = containers alive at once (default: 4).
 #   --attempts <n>              Attempts per task (default: 1; more add Harbor's pass@k to summary.json).
+#   --pass-at-k <k,...>         The pass@k of summary.json and W&B, e.g. 2,3 (default: Harbor's own: 2, 4, 5, ...).
 #   --timeout-multiplier <f>    Multiplies every task's timeouts (default: 1.0).
 #   --agent-network allowlist|public  SWE-bench Verified/Pro: during the agent phase the sandbox
 #                               reaches only package indexes (allowlist, the default), not GitHub
@@ -151,7 +153,7 @@ while (( $# > 0 )); do
         --wandb-entity) WANDB_ENTITY=$2; shift 2 ;;
         --wandb-project) WANDB_PROJECT=$2; shift 2 ;;
         --no-wandb) NO_WANDB=1; shift ;;
-        --benchmark|--agent|--agent-kwarg|--agent-env|--agent-network|--limit|--task|--max-concurrency|--attempts|--timeout-multiplier|\
+        --benchmark|--agent|--agent-kwarg|--agent-env|--agent-network|--limit|--task|--max-concurrency|--attempts|--pass-at-k|--timeout-multiplier|\
         --temperature|--top-p|--top-k|--min-p|--repetition-penalty|--sampling-profile|--sampling-config)
             RUN_ARGS+=("$1" "$2"); shift 2 ;;
         --enable-thinking|--no-enable-thinking|--model-tunnel) RUN_ARGS+=("$1"); shift ;;

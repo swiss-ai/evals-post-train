@@ -115,6 +115,23 @@ class LaunchFlowTests(unittest.TestCase):
             self.assertNotEqual(completed.returncode, 0)
             self.assertIn(message, completed.stdout + completed.stderr)
 
+    def test_the_endpoints_key_is_the_eval_jobs_before_one_of_secrets_env(self) -> None:
+        start = SBATCH.index('OPENAI_API_KEY="${OPENAI_API_KEY:-${EVAL_ENDPOINT_KEY:-}}"')
+        end = SBATCH.index("\n", SBATCH.index("export OPENAI_API_KEY=", start))
+        with tempfile.TemporaryDirectory() as tmp:
+            common = Path(tmp) / "scripts" / "common"
+            common.mkdir(parents=True)
+            (common / "secrets.sh").write_text((REPO_ROOT / "scripts" / "common" / "secrets.sh").read_text())
+            (common.parent / "secrets.env").write_text("OPENAI_API_KEY=from-file\nCSCS_SERVING_API=cscs\n")
+            script = SBATCH[start:end] + '\necho "$OPENAI_API_KEY"'
+            for env, key in (({"EVAL_ENDPOINT_KEY": "local"}, "local"),
+                             ({"EVAL_ENDPOINT_KEY": "local", "OPENAI_API_KEY": "exported"}, "exported"),
+                             ({}, "from-file")):
+                with self.subTest(env=env):
+                    done = subprocess.run(["bash", "-euc", script], cwd=tmp, capture_output=True, text=True, check=True,
+                                          env={"PATH": "/usr/bin:/bin", **env})
+                    self.assertEqual(done.stdout.strip(), key)
+
     def test_lm_eval_runs_in_a_cpu_only_job(self) -> None:
         output = _dry_run(
             "single",

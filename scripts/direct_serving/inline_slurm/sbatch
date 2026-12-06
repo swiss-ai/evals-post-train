@@ -14,6 +14,8 @@ while [ $# -gt 0 ]; do
         *) break ;;
     esac
 done
+# The Inspect and tau2 batch scripts cd to the directory sbatch was run from.
+export SLURM_SUBMIT_DIR=$PWD
 bash "$@" 1>&2
 STATUS=$?
 echo 0

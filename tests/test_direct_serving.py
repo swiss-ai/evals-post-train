@@ -1,6 +1,7 @@
 import contextlib
 import hashlib
 import io
+import os
 import re
 import shutil
 import subprocess
@@ -482,6 +483,21 @@ class InlineSlurmTests(unittest.TestCase):
         self.assertEqual(result.stderr, "ran with bar and arg\n")
         self.assertEqual(result.returncode, 0)
 
+    def test_sbatch_sets_the_submit_dir_to_where_it_was_run(self) -> None:
+        script = self._script('echo "$SLURM_SUBMIT_DIR"\n')
+        directory = os.path.realpath(os.path.dirname(script))
+
+        result = subprocess.run(
+            [str(eval_steps.INLINE_SLURM_DIR / "sbatch"), script],
+            cwd=directory,
+            env={**os.environ, "SLURM_SUBMIT_DIR": "/where/the/serving/job/was/submitted"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.stderr, f"{directory}\n")
+
     def test_sbatch_passes_the_scripts_failure_on(self) -> None:
         self.assertEqual(self._run("sbatch", self._script("exit 3\n")).returncode, 3)
 
@@ -537,7 +553,7 @@ class EvalOnlyJobTests(unittest.TestCase):
 
     def _echo(self, label: str) -> str:
         return (f'[ "${{EVAL_PREFLIGHT:-0}}" = 1 ] && exit 0; echo {label} "$EVAL_API_BASE_URL" >> {self.tmp}/ran; '
-                f'echo "$OPENAI_API_KEY $TARGET_API_KEY" >> {self.tmp}/keys')
+                f'echo "$EVAL_ENDPOINT_KEY $TARGET_API_KEY ${{OPENAI_API_KEY-unset}}" >> {self.tmp}/keys')
 
     def test_each_server_gets_its_own_evals_at_its_own_url_and_is_cancelled_when_they_succeed(self) -> None:
         self._server("11", "http://a:8090/v1")
@@ -550,7 +566,7 @@ class EvalOnlyJobTests(unittest.TestCase):
         self.assertEqual(sorted((self.tmp / "ran").read_text().splitlines()),
                          ["one http://a:8090/v1", "one http://b:8090/v1", "two http://a:8090/v1"])
         self.assertEqual(sorted((self.tmp / "cancelled").read_text().split()), ["11", "22"])
-        self.assertEqual(set((self.tmp / "keys").read_text().splitlines()), {"local local"})
+        self.assertEqual(set((self.tmp / "keys").read_text().splitlines()), {"local local unset"})
 
     def test_a_failed_eval_keeps_its_server_and_an_ended_server_runs_nothing(self) -> None:
         self._server("11", "http://a:8090/v1")

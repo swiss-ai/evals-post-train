@@ -3,19 +3,19 @@
   "wandb_project": "apertus2-chonk-posttrain-terminal-expert",
   "title": "Compare Chonk to other post-trained thinking models on Terminal benchmarks",
   "artifacts_dir": "/capstor/store/cscs/swissai/infra01/evals/evals-post-train_results/suites/apertus2/chonk/posttrain/terminal-expert",
-  "description": "The Terminal benchmarks (Terminal-Bench 2) of apertus2/chonk/posttrain/sft, in their own suite, for Apertus 2 Chonk SFT, its earlier v0.1 checkpoint and the r1-2026-11-18 expert checkpoint (the models of models_serving.json, shared with sft). All rows are Harbor runs (terminus-2, OpenHands, or OpenCode with compaction.auto=false; OpenSandbox/Kata sandbox, 4 attempts: pass@1, pass@4, mean@4).",
+  "description": "The Terminal benchmarks (Terminal-Bench 2) of apertus2/chonk/posttrain/sft, in their own suite, for Apertus 2 Chonk SFT, its earlier v0.1 checkpoint and the r1-2026-11-18 expert checkpoint (the models of sft_models_serving.json, shared with sft). All rows are Harbor runs (terminus-2, OpenHands, or OpenCode with compaction.auto=false; OpenSandbox/Kata sandbox, 500 concurrent sandboxes, 4 attempts: pass@1, pass@4, mean@4).",
   "groups": ["Terminal"],
   "benchmarks": [
     {"label": "Terminal-Bench 2", "group": "Terminal", "task": "terminal_bench_2", "framework": "harbor",
      "repeats": {"n": 4, "via": "task"}, "metric": {"label": "pass@1, pass@4, mean@4", "key": null},
-     "flags": ["--agent", "terminus-2", "--sandbox", "opensandbox", "--sandbox-storage-request", "500M", "--max-concurrency", "300", "--attempts", "4"]},
+     "flags": ["--agent", "terminus-2", "--sandbox", "opensandbox", "--sandbox-storage-request", "500M", "--max-concurrency", "500", "--attempts", "4"]},
     {"label": "Terminal-Bench 2 (OpenHands)", "group": "Terminal", "task": "terminal_bench_2_openhands", "framework": "harbor",
      "repeats": {"n": 4, "via": "task"}, "metric": {"label": "pass@1, pass@4, mean@4", "key": null},
-     "flags": ["--agent", "openhands", "--model-tunnel", "--agent-kwarg", "version=1.2.0", "--agent-env", "UV_EXCLUDE_NEWER=2026-01-20T00:00:00Z", "--sandbox", "opensandbox", "--sandbox-storage-request", "500M", "--max-concurrency", "300", "--attempts", "4"]},
+     "flags": ["--agent", "openhands", "--model-tunnel", "--agent-kwarg", "version=1.2.0", "--agent-env", "UV_EXCLUDE_NEWER=2026-01-20T00:00:00Z", "--sandbox", "opensandbox", "--sandbox-storage-request", "500M", "--max-concurrency", "500", "--attempts", "4"]},
     {"label": "Terminal-Bench 2 (OpenCode)", "group": "Terminal", "task": "terminal_bench_2_opencode", "framework": "harbor",
      "repeats": {"n": 4, "via": "task"}, "metric": {"label": "pass@1, pass@4, mean@4", "key": null},
-     "flags": ["--agent", "opencode", "--model-tunnel", "--agent-kwarg", "opencode_config={\"compaction\": {\"auto\": false}}", "--sandbox", "opensandbox", "--sandbox-storage-request", "500M", "--max-concurrency", "300", "--attempts", "4"]}
+     "flags": ["--agent", "opencode", "--model-tunnel", "--agent-kwarg", "opencode_config={\"compaction\": {\"auto\": false}}", "--sandbox", "opensandbox", "--sandbox-storage-request", "500M", "--max-concurrency", "500", "--attempts", "4"]}
   ],
-  "setups": "models_serving.json",
+  "setups": "sft_models_serving.json",
   "models": ["chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"]
 }

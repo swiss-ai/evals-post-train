@@ -548,6 +548,26 @@ class SummaryTest(unittest.TestCase):
             summary = run.summarize_job(Path(job))
         self.assertEqual(summary["pass_at_k"], {"2": 0.5, "3": 0.75})
 
+    def test_multi_swe_bench_and_deep_swe_have_openhands_names_like_swe_bench(self):
+        for name in ("multi_swe_bench", "deep_swe"):
+            self.assertEqual(run.BENCHMARKS[f"{name}_openhands"], run.BENCHMARKS[name])
+            self.assertNotIn(f"{name}_opencode", run.BENCHMARKS)
+
+    def test_pass_at_k_picks_the_k(self):
+        # Task a: 1 of its 4 attempts solved; task b: none, one of them without a reward.
+        with tempfile.TemporaryDirectory() as job:
+            for number, (task, reward) in enumerate([("a", 1), ("a", 0), ("a", 0), ("a", 0), ("b", 0), ("b", 0), ("b", 0), ("b", None)]):
+                Path(job, f"t{number}").mkdir()
+                verifier = None if reward is None else {"rewards": {"reward": reward}}
+                Path(job, f"t{number}", "result.json").write_text(json.dumps({"task_name": task, "verifier_result": verifier}))
+            Path(job, "result.json").write_text(json.dumps({"stats": {"evals": {"e": {"pass_at_k": {"2": 0.9, "4": 0.9}}}}}))
+            summary = run.summarize_job(Path(job), ks=[2, 3, 5])
+        self.assertEqual(summary["pass_at_k"], {"2": 0.25, "3": 0.375})  # no 5: the tasks have 4 trials
+        self.assertEqual(run.parse_args(["--benchmark", "swe_bench", "--gold", "--out-dir", "o", "--sandbox", "docker",
+                                         "--attempts", "4", "--pass-at-k", "2,3"]).pass_at_k, [2, 3])
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            run.parse_args(["--benchmark", "swe_bench", "--gold", "--out-dir", "o", "--sandbox", "docker", "--pass-at-k", "3"])
+
 
 class TaskPatchesTest(unittest.TestCase):
     CPP_BUILD = 'if cmake .. && make; then\n    run\nelse\n        echo "CMake build failed"\n        exit 1\nfi\n'

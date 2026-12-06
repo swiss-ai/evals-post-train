@@ -37,7 +37,8 @@ usage() {
     echo " JUDGE_REQUESTS_PER_MINUTE: Optional endpoint-wide request limit, applied separately to each judge model."
     echo " JUDGE_MODEL_PREFIX: Preferred host scope for judge model IDs (default: USER)."
     echo " LM_EVAL_RATE_LIMIT_STATE_DIR: Shared coordination directory for rate-limited Slurm workers (set by launcher)."
-    echo " OPENAI_API_KEY: Bearer token for the endpoint (default: the CSCS key for that URL, scripts/common/secrets.sh)."
+    echo " OPENAI_API_KEY: Bearer token for the endpoint (default: EVAL_ENDPOINT_KEY, which an eval job sets for its"
+    echo "   servers; else the CSCS key for that URL, scripts/common/secrets.sh)."
     echo " HARNESS_LIMIT: Optional argument to pass as --limit to the lm-evaluation-harness, to limit the number of samples per task (default: no limit)."
     echo " LM_EVAL_HARNESS_BRANCH: Branch/ref resolved once by the environment-preparation job (default: the commit in requirements/lm-eval-harness.txt)."
     echo " EVAL_ENV_MANIFEST: Prepared base environment and harness overlay (required; set by launcher)."
@@ -205,6 +206,9 @@ API_REQUEST_TIMEOUT=${API_REQUEST_TIMEOUT:-3600}
 export JUDGE_REQUESTS_PER_MINUTE=${JUDGE_REQUESTS_PER_MINUTE:-""}
 export JUDGE_MODEL_PREFIX=${JUDGE_MODEL_PREFIX:-${USER:-}}
 
+# EVAL_ENDPOINT_KEY: for servers that check no key (scripts/direct_serving/eval_job.py). Taken before
+# secrets.sh, so that no key of scripts/secrets.env goes to them.
+OPENAI_API_KEY="${OPENAI_API_KEY:-${EVAL_ENDPOINT_KEY:-}}"
 # shellcheck source=scripts/common/secrets.sh
 source scripts/common/secrets.sh
 export HF_TOKEN="${HF_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" CSCS_SERVING_API="${CSCS_SERVING_API:-}"

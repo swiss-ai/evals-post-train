@@ -9,7 +9,7 @@ Evaluation infrastructure for LLMs on CSCS Alps (Clariden), with results in W&B.
 | [Harbor](https://github.com/harbor-framework/harbor) | Agentic coding and terminal benchmarks (SWE-bench, Terminal-Bench, DeepSWE, Aider Polyglot, ...) | `scripts/harbor/run_harbor_eval.sh` | [docs/harbor.md](docs/harbor.md) |
 | [EvalScope](https://github.com/modelscope/evalscope) | SWE-bench Verified / Pro, LiveCodeBench | `scripts/evalscope/run_evalscope_eval.sh` | [docs/evalscope.md](docs/evalscope.md) |
 
-`scripts/aaii/` has Artificial Analysis's versions of some benchmarks ([docs/inspect-ai.md](docs/inspect-ai.md)). Results: [docs/results.md](docs/results.md) (W&B, tables, Every Eval Ever / Hugging Face exports). Every launcher takes the same sampling flags (`--temperature`, `--top-p`, `--top-k`, `--min-p`, `--repetition-penalty`) over one default policy: [docs/sampling.md](docs/sampling.md). The same goes for thinking and reasoning effort (`--enable-thinking`, `--no-enable-thinking`, `--reasoning-effort`): [docs/thinking.md](docs/thinking.md). A comparison's benchmarks, repeats and per-setup flags are written down in a suite file: [docs/suites.md](docs/suites.md).
+`scripts/aaii/` has Artificial Analysis's versions of some benchmarks ([docs/inspect-ai.md](docs/inspect-ai.md)). Results: [docs/results.md](docs/results.md) (W&B, tables, Every Eval Ever / Hugging Face exports). Every launcher takes the same sampling flags (`--temperature`, `--top-p`, `--top-k`, `--min-p`, `--repetition-penalty`) over one default policy: [docs/sampling.md](docs/sampling.md). The same goes for thinking and reasoning effort (`--enable-thinking`, `--no-enable-thinking`, `--reasoning-effort`): [docs/thinking.md](docs/thinking.md). A comparison's benchmarks, repeats and per-setup flags are written down in a suite file: [docs/suites.md](docs/suites.md). Its miniF2F (Lean) rows need a Lean server job of their own: [docs/kimina.md](docs/kimina.md).
 
 ### How a run can be set up
 
@@ -165,12 +165,13 @@ Serve x models of a suite, then run its y benchmarks against all of them from **
 ```bash
 # python3.11: a Clariden login node's python3 is too old
 # 1. one serving job per model: checkpoint, nodes and server arguments come from the setup
-#    (sft.json takes its setups from models_serving.json; `suites show <suite>` lists them)
+#    (sft.json takes its setups from sft_models_serving.json; `suites show <suite>` lists them)
 python3.11 -m scripts.common.suites serve apertus2/chonk/posttrain/sft \
   --setup chonk-lc-16k-v0.2-sft --setup chonk-lc-131k-v0.3-iter_0017903 \
-  --serve-only --time 12:00:00 --submit      # 20 nodes each; ends with the next command, job ids filled in
+  --serve-only --time 12:00:00 --submit      # 20 nodes each; prints the next command with the job ids
 
-# 2. one eval job for all of them (it starts once the servers have, and waits until they are ready)
+# 2. one eval job for all of them (it starts once the servers have, and waits until they are ready).
+#    --cancel-servers is not in the printed command: add it, or the servers run until their time limit or scancel
 export HELPER_URL=<helper URL>
 python3.11 -m scripts.common.suites evaluate apertus2/chonk/posttrain/sft \
   --server chonk-lc-16k-v0.2-sft=<job id> --server chonk-lc-131k-v0.3-iter_0017903=<job id> \
@@ -274,6 +275,6 @@ evals-post-train/
 ├── configs/               # sampling_defaults.json, agent_allowlists.json, suites/ (comparison definitions), export mappings
 ├── containers/            # Enroot/Pyxis configs (serving images, env_vllm_apertus2.toml for Apertus 2) and the prebuilt evaluation image (Dockerfile.eval)
 ├── requirements/          # Dependencies per framework environment: .txt (edited) and .lock (generated; see CONTRIBUTING.md for what installs which)
-├── docs/                  # One doc per framework, plus direct-serving.md, results.md, sampling.md, thinking.md, suites.md, artifacts.md and repeated_sampling.md
+├── docs/                  # One doc per framework, plus direct-serving.md, results.md, sampling.md, thinking.md, suites.md, kimina.md, artifacts.md and repeated_sampling.md
 └── tests/
 ```
