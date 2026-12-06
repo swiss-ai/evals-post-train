@@ -140,8 +140,8 @@ class SuiteTests(unittest.TestCase):
         # Comparable by construction: the same sandbox, concurrency, attempts, repeats, metric and network policy;
         # the agent, its pinned version, the tunnel to the model and the install's dependency date are what differ.
         rows = harbor_rows()
-        # top-k is among them: terminus-2 takes the flag, OpenHands only its own LLM_TOP_K environment variable.
-        agent_only = {"--agent", "--model-tunnel", "--agent-kwarg", "--agent-env", "--top-k"}
+        # The sampling flags are among them: SWE-bench's OpenHands row leaves the sampling to the server.
+        agent_only = {"--agent", "--model-tunnel", "--agent-kwarg", "--agent-env", "--temperature", "--top-p", "--top-k"}
 
         def common(flags):
             out, i = [], 0
@@ -158,8 +158,10 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual(common(oh["flags"]), common(row["flags"]), plain)
             self.assertEqual((oh["repeats"], oh["metric"]), (row["repeats"], row["metric"]), plain)
             if plain == "swe_bench":
-                top_k = row["flags"][row["flags"].index("--top-k") + 1]
-                self.assertIn(f"LLM_TOP_K={top_k}", oh["flags"])
+                # OpenHands sends no sampling values, so the server's apply: its own defaults (0.0, 1.0) are unset too.
+                for flag in ("--temperature", "--top-p"):
+                    self.assertEqual(oh["flags"][oh["flags"].index(flag) + 1], "none")
+                self.assertIn("LLM_COMPLETION_KWARGS={'temperature': None, 'top_p': None}", oh["flags"])
                 self.assertIn("max_turns=100", row["flags"])
                 self.assertIn("max_iterations=100", oh["flags"])
             flags = oh["flags"]
