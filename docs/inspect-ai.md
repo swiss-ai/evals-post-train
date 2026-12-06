@@ -130,6 +130,13 @@ scripts/inspect_ai/run_inspect_eval.sh --task scripts/aaii/aa_omniscience.py \
   --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
   --model-role grader=openai-api/swissai/CSCS-Inference/swiss-ai/Apertus-v1.5-8B --limit 5
 
+# BrowseComp on the live web (scripts/inspect_ai/tasks/browsecomp_search.py; see "BrowseComp" below).
+# It needs TAVILY_API_KEY and a "grader" role, Qwen3-32B, and the model arguments of BrowseComp-Plus:
+INSPECT_HTTP_POOL_KEEPALIVE_CONNECTIONS=0 JUDGE_BASE_URL=http://<node>:8002/v1 JUDGE_API_KEY=local \
+  scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/browsecomp_search.py \
+  --model <model> --api-base-url <url> --model-role grader=openai-api/judge/qwen3-32b \
+  --task-arg tavily_cache=<absolute directory> --limit 5 -- -M strict_tools=false -M client_timeout=86400 -M max_retries=0
+
 # AA-LCR (scripts/aaii/aa_lcr.py, formerly custom_tasks/aa_lcr.py; same full-path / "grader"
 # role convention as AA-Omniscience). Each sample is a ~100k-token prompt (the full Document
 # Set), unlike every other task here. Keep --limit at 1 for a smoke test unless you mean to
@@ -188,6 +195,21 @@ python -m scripts.results.update_wandb_inspect --entity <entity> --project <proj
 ```
 
 `update_wandb_inspect.py` parses the `.eval` log(s) (task scores, metrics, and a bounded per-sample summary) into the same `ModelEvaluation` structure the harness pipeline uses, and uploads through the same shared `upload_multi_model_results`, so Inspect and lm-eval-harness runs look the same in W&B. Auth uses `WANDB_API_KEY` (environment or `scripts/secrets.env`, as for `run_lm_eval.sbatch`).
+
+#### BrowseComp
+
+`scripts/inspect_ai/tasks/browsecomp_search.py` runs [BrowseComp](https://openai.com/index/browsecomp/) on the live web: the 1,266 questions of OpenAI's file, with the query template of inspect_evals' `browse_comp`. A system message tells the model to find and check the facts with two tools on Tavily:
+
+- `search`: the top 5 results for a query, each with up to 600 characters of its text.
+- `fetch`: the parts of a page that match a goal, up to 4,000 characters.
+
+The tools do not show Tavily's own generated answer. They block the hosts that keep copies of the benchmark with its answers: Hugging Face, GitHub, Gitee, GitCode, Kaggle, ModelScope and jsDelivr. A blocked host can be anywhere in a URL, also in the URL of an archive or a redirect. The tools also refuse a result or a page whose returned text contains the canary string of OpenAI's file. A copy without this string, for example a decrypted one, is not blocked.
+
+An episode follows the rules of BrowseComp-Plus below, with up to 200 model calls. The judge is the `grader` role: serve Qwen3-32B, and the task gives it the prompt and sampling of BrowseComp-Plus. The metrics are `accuracy`, `calibration_error`, `search_calls`, `fetch_calls` (a refused call does not count) and `tavily_credits`.
+
+The run needs `TAVILY_API_KEY` and the four settings of BrowseComp-Plus. All runs on one key share its rate limit, so set their episodes at once (`-- --max-connections`) together. After a network fault, a rate limit (429) or a fault of Tavily (500, 502, 503, 504), the task tries again for about 3 minutes. Then the run stops. A request that Tavily refuses (400) goes to the model as a tool error. Any other answer stops the run. Do not pass `--no-fail-on-error`: a question that fails is then left out of the score.
+
+`--task-arg tavily_cache=<absolute directory>` keeps each answer of Tavily under a key of its exact request, and the same request later reads it. A page that failed to load is not kept. Use one directory for all your runs, and keep it. Each question's score holds the credits that Tavily reports for its requests, 0 from the cache. Tavily counts page reads in groups of 5 for each key, so the credits of one question are approximate.
 
 #### BrowseComp-Plus
 
