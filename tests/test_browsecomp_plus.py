@@ -20,6 +20,7 @@ from inspect_ai.model._openai import openai_chat_message
 from inspect_ai.tool import ToolCall
 from inspect_ai.scorer import CORRECT, INCORRECT
 
+from scripts.inspect_ai import search_agent as agent
 from scripts.inspect_ai.tasks import browsecomp_plus as bcp
 
 HITS = [{"docid": "1", "score": 0.5, "snippet": "a"}, {"docid": "2", "score": 0.4, "snippet": "b"}]
@@ -34,7 +35,7 @@ class VerdictTests(unittest.TestCase):
             ("extracted_final_answer: x\nreasoning: unclear", (None, None)),
         ]
         for text, expected in cases:
-            self.assertEqual(bcp._verdict(text), expected, text)
+            self.assertEqual(agent.verdict(text), expected, text)
 
 
 def _eval(episodes: list[list[ModelOutput]], grades: list[str]):
@@ -148,13 +149,13 @@ class ContextTests(unittest.TestCase):
         # of 300 tokens leave the model's view until it is at most 500: both the 1st and the 2nd. The transcript keeps them
         reply = ModelOutput.from_content("mockllm", "Exact Answer: X")
         reply.usage = ModelUsage(input_tokens=760, output_tokens=10)
-        with mock.patch.object(bcp, "_served_context", mock.AsyncMock(return_value=1000)):
+        with mock.patch.object(agent, "_served_context", mock.AsyncMock(return_value=1000)):
             sample = _sample([_call(100), _call(400), _call(700), reply])
         self.assertEqual(_sent(sample), [1, 3, 5, 3])
         self.assertEqual(sample.scores["judge"].metadata["search_calls"], 3)
 
     def test_a_refused_call_goes_again_without_the_oldest_round(self):
-        real = bcp.get_model
+        real = agent.get_model
         refused = []
 
         class Refusing:
@@ -171,14 +172,14 @@ class ContextTests(unittest.TestCase):
         def get(*args, **kwargs):
             return real(*args, **kwargs) if args or kwargs else Refusing()
 
-        with mock.patch.object(bcp, "get_model", side_effect=get):
+        with mock.patch.object(agent, "get_model", side_effect=get):
             sample = _sample([_call(), _call(), _call(), *_reply()])
         self.assertEqual(_sent(sample), [1, 3, 3, 5])
         self.assertEqual(sample.scores["judge"].metadata["search_calls"], 3)
 
     def test_a_reply_the_server_cannot_parse_ends_the_question(self):
         # vLLM answers 500 when its parser cannot read a reply; Inspect's openai-api provider retries a 500
-        real = bcp.get_model
+        real = agent.get_model
         attempts = []
 
         def get(*args, **kwargs):
@@ -198,14 +199,14 @@ class ContextTests(unittest.TestCase):
             model.api.should_retry = lambda ex: True
             return model
 
-        with mock.patch.object(bcp, "get_model", side_effect=get):
+        with mock.patch.object(agent, "get_model", side_effect=get):
             sample = _sample([_call(), _call(), *_reply()])
         score = sample.scores["judge"]
         self.assertEqual(len(attempts), 2)
         self.assertEqual((score.value, score.metadata["search_calls"], score.metadata["judged"]), (INCORRECT, 1, False))
 
     def test_a_500_of_a_server_that_is_not_healthy_stops_the_run(self):
-        real = bcp.get_model
+        real = agent.get_model
 
         def get(*args, **kwargs):
             model = real(*args, **kwargs)
@@ -220,8 +221,8 @@ class ContextTests(unittest.TestCase):
             return model
 
         with (
-            mock.patch.object(bcp, "get_model", side_effect=get),
-            mock.patch.object(bcp, "_healthy", mock.AsyncMock(return_value=False)),
+            mock.patch.object(agent, "get_model", side_effect=get),
+            mock.patch.object(agent, "_healthy", mock.AsyncMock(return_value=False)),
         ):
             sample = _sample(_reply())
         self.assertIn("Internal Server Error", sample.error.message)
@@ -243,7 +244,7 @@ class ContextTests(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         model = mock.Mock()
         model.api.base_url = f"http://127.0.0.1:{server.server_port}/v1"
-        self.assertEqual([asyncio.run(bcp._healthy(model)) for _ in status], [True, False])
+        self.assertEqual([asyncio.run(agent._healthy(model)) for _ in status], [True, False])
         server.shutdown()
         self.assertEqual(paths, ["/health", "/health"])
 
