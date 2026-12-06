@@ -164,7 +164,7 @@ Serve x models of a suite, then run its y benchmarks against all of them from **
 ```bash
 # python3.11: a Clariden login node's python3 is too old
 # 1. one serving job per model: checkpoint, nodes and server arguments come from the setup
-#    (sft.json takes its setups from models_serving.json; `suites show <suite>` lists them)
+#    (sft.json takes its setups from sft_models_serving.json; `suites show <suite>` lists them)
 python3.11 -m scripts.common.suites serve apertus2/chonk/posttrain/sft \
   --setup chonk-lc-16k-v0.2-sft --setup chonk-lc-131k-v0.3-iter_0017903 \
   --serve-only --time 12:00:00 --submit      # 20 nodes each; prints the next command with the job ids

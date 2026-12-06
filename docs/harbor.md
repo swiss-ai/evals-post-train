@@ -15,6 +15,7 @@
 | `terminal_bench_2_1` | Terminal-Bench 2.1, the version Artificial Analysis reports (their protocol: `terminus-2`, `--attempts 3`) | 89 |
 | `terminal_bench_4` | Terminal-Bench 4.0.0 | 66 |
 | `deep_swe` | DeepSWE v1.1 | 113 |
+| `multi_swe_bench_openhands`, `deep_swe_openhands` | the two above, under their own names for `--agent openhands` (results next to terminus-2's) | 1,632, 113 |
 | `slop_code_bench` | SlopCodeBench | 36 |
 | `senior_swe_bench` | Senior SWE-bench v2026.06 (public tasks); `--sandbox docker` or `opensandbox` (not `k8s`), grading needs `ANTHROPIC_API_KEY` (see below) | 50 |
 | `aider_polyglot` | Aider Polyglot (`aider-polyglot@1.0`), patched to run every test (see below) | 225 |
@@ -68,7 +69,7 @@ sbatch -p debug -t 1:25:00 scripts/harbor/run_harbor_eval.sbatch --benchmark swe
   --model RCP-AIaaS/Qwen/Qwen3.6-35B-A3B --api-base-url https://api.swissai.svc.cscs.ch/v1 --limit 1 --no-wandb
 ```
 
-With `--attempts <k>` > 1, `summary.json` also has Harbor's `pass_at_k` per benchmark. Harbor computes it itself and counts every trial without a reward as a failure, including the evaluation errors that `mean_reward` leaves out. Artificial Analysis's Terminal-Bench protocol:
+With `--attempts <k>` > 1, `summary.json` also has Harbor's `pass_at_k` per benchmark. Harbor computes it itself and counts every trial without a reward as a failure, including the evaluation errors that `mean_reward` leaves out. `--pass-at-k 2,3` reports those k instead of Harbor's own (2, 4, 5, ...), computed the same way (the SWE-bench Verified rows of `chonk/swe_expert` do). Artificial Analysis's Terminal-Bench protocol:
 
 ```bash
 scripts/harbor/run_harbor_eval.sh --benchmark terminal_bench_2_1 --attempts 3 \
