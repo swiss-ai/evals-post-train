@@ -65,7 +65,7 @@ class SuiteTests(unittest.TestCase):
             suites.load(name)
 
     def test_the_chonk_suites_share_their_models(self):
-        # one models_serving.json: a model is added or changed once for every suite
+        # one sft_models_serving.json: a model is added or changed once for every suite
         full = suites.load(SUITE)["setups"]
         for name in ("chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"):
             self.assertIn(name, full)
@@ -78,7 +78,7 @@ class SuiteTests(unittest.TestCase):
                 self.assertEqual(setup, full[model])
 
     def test_the_swe_suite_serves_the_shared_setups_with_its_own_sampling_defaults(self):
-        # a copy (swe_expert_models_serving.json): a change to a setup in models_serving.json belongs in both
+        # a copy (swe_expert_models_serving.json): a change to a setup in sft_models_serving.json belongs in both
         full = suites.load(SUITE)["setups"]
         picked = suites.load(SWE_SUITE)["setups"]
         self.assertEqual(list(picked), ["chonk-lc-16k-v0.1-ep1", "chonk-lc-16k-v0.2-sft",

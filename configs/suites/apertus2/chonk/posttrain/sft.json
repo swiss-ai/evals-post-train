@@ -300,5 +300,5 @@
      "task_args": {"judge_model": "openai-api/gateway/google/gemma-4-31B-it"},
      "env": {"GATEWAY_BASE_URL": "https://api.inference.cscs.ch/v1"}}
   ],
-  "setups": "models_serving.json"
+  "setups": "sft_models_serving.json"
 }
