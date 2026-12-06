@@ -141,6 +141,9 @@ BENCHMARKS: Dict[str, Dict[str, Any]] = {
 for _name in ("swe_bench", "terminal_bench_2"):
     for _agent in ("openhands", "opencode"):
         BENCHMARKS[f"{_name}_{_agent}"] = dict(BENCHMARKS[_name])
+# The two other SWE suites run with OpenHands only, under their own names likewise.
+for _name in ("multi_swe_bench", "deep_swe"):
+    BENCHMARKS[f"{_name}_openhands"] = dict(BENCHMARKS[_name])
 
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:

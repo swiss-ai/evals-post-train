@@ -548,6 +548,11 @@ class SummaryTest(unittest.TestCase):
             summary = run.summarize_job(Path(job))
         self.assertEqual(summary["pass_at_k"], {"2": 0.5, "3": 0.75})
 
+    def test_multi_swe_bench_and_deep_swe_have_openhands_names_like_swe_bench(self):
+        for name in ("multi_swe_bench", "deep_swe"):
+            self.assertEqual(run.BENCHMARKS[f"{name}_openhands"], run.BENCHMARKS[name])
+            self.assertNotIn(f"{name}_opencode", run.BENCHMARKS)
+
     def test_pass_at_k_picks_the_k(self):
         # Task a: 1 of its 4 attempts solved; task b: none, one of them without a reward.
         with tempfile.TemporaryDirectory() as job:

@@ -17,7 +17,6 @@ from scripts.common.suites import REPO_ROOT
 SUITE = "apertus2/chonk/posttrain/sft"
 SWE_SUITE = "apertus2/chonk/posttrain/swe_expert"
 TERMINAL_SUITE = "apertus2/chonk/posttrain/terminal_expert"
-MATH_SUITE = "apertus2/chonk/posttrain/stem_math_reason_expert"
 THINK = "apertus-1.5-70b-thinking"
 PRETRAIN_SUITE = "apertus2/chonk/pretrain/base_sft"
 
@@ -71,7 +70,7 @@ class SuiteTests(unittest.TestCase):
             self.assertIn(name, full)
         # the expert suites pick theirs from it, as the same setups
         v02_v03 = ["chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903"]
-        for name, models in ((MATH_SUITE, v02_v03), (TERMINAL_SUITE, [*v02_v03, "r1-2026-11-18"])):
+        for name, models in ((TERMINAL_SUITE, [*v02_v03, "r1-2026-11-18"]),):
             picked = suites.load(name)["setups"]
             self.assertEqual(list(picked), models, name)
             for model, setup in picked.items():
@@ -130,10 +129,10 @@ class SuiteTests(unittest.TestCase):
         # The default of the runner, written down: the agent reaches package indexes only, not the
         # code hosts that have the fix. The flag exists for SWE-bench Verified and Pro only.
         rows = harbor_rows()
-        flags = rows["swe_bench"]["flags"]
+        flags = rows["swe_bench_openhands"]["flags"]
         self.assertEqual(flags[flags.index("--agent-network") + 1], "allowlist")
         for task, row in rows.items():
-            if task not in ("swe_bench", "swe_bench_openhands", "swe_bench_opencode"):
+            if task != "swe_bench_openhands":
                 self.assertNotIn("--agent-network", row["flags"], task)
 
     def test_openhands_rows_differ_from_their_terminus_rows_only_in_the_agent(self):
@@ -152,18 +151,8 @@ class SuiteTests(unittest.TestCase):
                     i += 1
             return out
 
-        for plain in ("terminal_bench_2", "swe_bench"):
+        for plain in ("terminal_bench_2",):
             row, oh = rows[plain], rows[f"{plain}_openhands"]
-            if plain == "swe_bench":
-                # SWE-bench Verified's OpenHands row alone runs 3 attempts (pass@1, pass@3, mean@3), capped at 100 steps.
-                self.assertEqual(oh["repeats"]["n"], 3)
-                self.assertEqual(oh["metric"]["label"], "pass@1, pass@3, mean@3")
-                self.assertEqual(oh["flags"][oh["flags"].index("--attempts") + 1], "3")
-                self.assertEqual(oh["flags"][oh["flags"].index("--pass-at-k") + 1], "2,3")
-                self.assertIn("max_iterations=100", oh["flags"])
-                self.assertFalse({"--temperature", "--top-p", "--top-k"} & set(oh["flags"]))  # the setup's sampling profile
-                self.assertNotIn("max_iterations", " ".join(row["flags"]))
-                continue
             self.assertEqual(common(oh["flags"]), common(row["flags"]), plain)
             self.assertEqual((oh["repeats"], oh["metric"]), (row["repeats"], row["metric"]), plain)
             flags = oh["flags"]
@@ -171,15 +160,26 @@ class SuiteTests(unittest.TestCase):
             self.assertIn("--model-tunnel", flags)
             self.assertRegex(flags[flags.index("--agent-env") + 1], r"^UV_EXCLUDE_NEWER=\d{4}-\d\d-\d\dT00:00:00Z$")
             self.assertRegex(flags[flags.index("--agent-kwarg") + 1], r"^version=\d+\.\d+\.\d+$")
+        # SWE-bench Verified has only the OpenHands row: 3 attempts (pass@1, pass@3, mean@3), capped at 100 steps,
+        # the setup's sampling profile (no sampling flags of its own)
+        swe = rows["swe_bench_openhands"]
+        self.assertEqual(swe["repeats"]["n"], 3)
+        self.assertEqual(swe["metric"]["label"], "pass@1, pass@3, mean@3")
+        self.assertEqual(swe["flags"][swe["flags"].index("--attempts") + 1], "3")
+        self.assertEqual(swe["flags"][swe["flags"].index("--pass-at-k") + 1], "2,3")
+        self.assertIn("max_iterations=100", swe["flags"])
+        self.assertFalse({"--temperature", "--top-p", "--top-k"} & set(swe["flags"]))
+        self.assertNotIn("swe_bench", rows)
+        self.assertNotIn("swe_bench_opencode", rows)
         # the setup's own window and effort reach both agents through the same flags
-        for task in ("swe_bench", "swe_bench_openhands", "swe_bench_opencode"):
+        for task in ("swe_bench_openhands",):
             composed = suites.flags_for(suites.load(SWE_SUITE), "chonk-lc-16k-v0.2-sft", task)
             self.assertIn("--reasoning-effort", composed, task)
             self.assertIn('model_info={"max_input_tokens": 32768}', composed, task)
 
     def test_opencode_rows_differ_from_their_terminus_rows_only_in_the_agent_and_run_without_compaction(self):
         rows = harbor_rows()
-        for plain in ("terminal_bench_2", "swe_bench"):
+        for plain in ("terminal_bench_2",):
             row, oc = rows[plain], rows[f"{plain}_opencode"]
             self.assertEqual((oc["repeats"], oc["metric"]), (row["repeats"], row["metric"]), plain)
             flags = oc["flags"]

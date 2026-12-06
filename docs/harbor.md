@@ -15,6 +15,7 @@
 | `terminal_bench_2_1` | Terminal-Bench 2.1, the version Artificial Analysis reports (their protocol: `terminus-2`, `--attempts 3`) | 89 |
 | `terminal_bench_4` | Terminal-Bench 4.0.0 | 66 |
 | `deep_swe` | DeepSWE v1.1 | 113 |
+| `multi_swe_bench_openhands`, `deep_swe_openhands` | the two above, under their own names for `--agent openhands` (results next to terminus-2's) | 1,632, 113 |
 | `slop_code_bench` | SlopCodeBench | 36 |
 | `senior_swe_bench` | Senior SWE-bench v2026.06 (public tasks); `--sandbox docker` or `opensandbox` (not `k8s`), grading needs `ANTHROPIC_API_KEY` (see below) | 50 |
 | `aider_polyglot` | Aider Polyglot (`aider-polyglot@1.0`), patched to run every test (see below) | 225 |

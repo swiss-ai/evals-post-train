@@ -56,10 +56,10 @@ A `serve` command submits one job, which runs every row it selects on the same 2
 
 ```bash
 python -m scripts.common.suites serve apertus2/chonk/posttrain/swe_expert --setup chonk-lc-131k-v0.3-iter_0017903 \
-    --served-name chonk-v03 --framework harbor --task swe_bench_opencode --submit
+    --served-name chonk-v03 --framework harbor --task swe_bench_openhands --submit
 ```
 
-The rows' `--max-concurrency` decides how many requests are in flight; the SWE and Terminal rows run 300 trials. Timed SWE-bench runs with OpenCode and the model tunnel (2026-12-02/03, 15 minutes at most) found two limits on the OpenSandbox side. Through the server's own proxy, which the runners no longer use ([harbor.md](harbor.md)), about 100 commands could run at once, and runs of 200 and 300 trials scored nothing. Through the sandbox gateway, 300 trials ran for 12 minutes without an error (48 scored, about 240 requests in flight at 48 tokens/s each), while of 600 trials only about 350 to 400 got a sandbox and 343 failed with `SandboxTimeoutException` waiting for one (50 scored by the same minute). The other agents and full-length runs were not timed.
+The rows' `--max-concurrency` decides how many requests are in flight; the SWE and Terminal rows run 500 trials. Timed SWE-bench runs with OpenCode and the model tunnel (2026-12-02/03, 15 minutes at most) found two limits on the OpenSandbox side. Through the server's own proxy, which the runners no longer use ([harbor.md](harbor.md)), about 100 commands could run at once, and runs of 200 and 300 trials scored nothing. Through the sandbox gateway, 300 trials ran for 12 minutes without an error (48 scored, about 240 requests in flight at 48 tokens/s each), while of 600 trials only about 350 to 400 got a sandbox and 343 failed with `SandboxTimeoutException` waiting for one (50 scored by the same minute). The other agents and full-length runs were not timed.
 
 ## Preflight
 
