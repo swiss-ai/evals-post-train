@@ -22,6 +22,10 @@ python -m scripts.common.suites serve apertus2/chonk/posttrain/sft --setup chonk
 
 Export both variables: `scripts/secrets.env` does not pass them on. Without `KIMINA_URL`, or with a server that has stopped, the eval generates everything and only then fails, so the server's job must outlast the eval. It serves until its time limit (`--time`, 11:59:00 by default) or `scancel`.
 
+## Check the results
+
+If the server answers HTTP 500 on every attempt for one proof but still checks a trivial snippet, the eval carries on and counts that sample as not passed. `sample_server_error` is the share of such samples, in the lm-eval results and on W&B (`<task>/sample_server_error`); the suite's table does not show it. Above 0, the score is a lower bound.
+
 ## What the job runs
 
 | Part | From |
