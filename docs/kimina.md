@@ -24,7 +24,7 @@ Export both variables: `scripts/secrets.env` does not pass them on. Without `KIM
 
 ## Check the results
 
-If the server fails one proof on every attempt but still checks a trivial snippet, the eval carries on and counts that sample as not passed. `sample_server_error` in the lm-eval results is the share of such samples; the suite's table does not show it. Above 0, the score is a lower bound.
+If the server answers HTTP 500 on every attempt for one proof but still checks a trivial snippet, the eval carries on and counts that sample as not passed. `sample_server_error` is the share of such samples, in the lm-eval results and on W&B (`<task>/sample_server_error`); the suite's table does not show it. Above 0, the score is a lower bound.
 
 ## What the job runs
 
