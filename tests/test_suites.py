@@ -158,10 +158,8 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual(common(oh["flags"]), common(row["flags"]), plain)
             self.assertEqual((oh["repeats"], oh["metric"]), (row["repeats"], row["metric"]), plain)
             if plain == "swe_bench":
-                # OpenHands sends no sampling values, so the server's apply: its own defaults (0.0, 1.0) are unset too.
-                for flag in ("--temperature", "--top-p"):
-                    self.assertEqual(oh["flags"][oh["flags"].index(flag) + 1], "none")
-                self.assertIn("LLM_COMPLETION_KWARGS={'temperature': None, 'top_p': None}", oh["flags"])
+                # OpenHands keeps the setup's sampling profile: no sampling flags of its own.
+                self.assertFalse({"--temperature", "--top-p", "--top-k"} & set(oh["flags"]))
                 self.assertIn("max_turns=100", row["flags"])
                 self.assertIn("max_iterations=100", oh["flags"])
             flags = oh["flags"]
