@@ -156,6 +156,10 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--task", action="append", default=[], help="Task name (glob) to include; repeatable.")
     p.add_argument("--max-concurrency", type=int, default=4)
     p.add_argument("--attempts", type=int, default=1, help="Attempts per task (Harbor's -k).")
+    p.add_argument(
+        "--pass-at-k",
+        help="Comma-separated k (each at most --attempts): summary.json's pass_at_k has these instead of Harbor's own choice.",
+    )
     p.add_argument("--timeout-multiplier", type=float, default=1.0)
     p.add_argument("--agent-kwarg", action="append", default=[], help="Harbor --ak key=value; repeatable.")
     p.add_argument(
@@ -203,6 +207,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Directory with the node's chisel_<version>_linux_{amd64,arm64} (scripts/harbor/fetch_chisel.sh); default $CHISEL_DIR.",
     )
     args = p.parse_args(argv)
+    if args.pass_at_k is not None:
+        ks = args.pass_at_k.split(",")
+        if not all(k.isdigit() and 1 <= int(k) <= args.attempts for k in ks):
+            p.error(f"--pass-at-k takes whole numbers from 1 to --attempts ({args.attempts}), comma-separated (got {args.pass_at_k!r})")
+        args.pass_at_k = [int(k) for k in ks]
     if args.sandbox_storage_request and args.sandbox != "opensandbox":
         p.error("--sandbox-storage-request needs --sandbox opensandbox")
     if args.model_tunnel:
@@ -625,7 +634,28 @@ def wait_for_harbor(proc: subprocess.Popen, stopped: Callable[[], bool]) -> int:
                 proc.kill()
 
 
-def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False) -> Dict[str, Any]:
+def pass_at_k_of(job_dir: Path, ks: List[int]) -> Dict[str, float]:
+    """pass@k as Harbor computes it, for any k (Harbor reports only 2, 4, 5, 8, ...): per task, the chance
+    that k of its attempts drawn without replacement include a solved one, averaged over the tasks. A trial
+    without a reward counts as unsolved. A k above some task's number of trials is left out, and so is
+    everything for a verifier whose "reward" is not 0 or 1."""
+    solved: Dict[str, List[int]] = {}
+    for path in glob.glob(str(job_dir / "*" / "result.json")):
+        with open(path) as f:
+            trial = json.load(f)
+        reward = ((trial.get("verifier_result") or {}).get("rewards") or {"reward": 0}).get("reward")
+        if reward not in (0, 1):
+            return {}
+        solved.setdefault(trial.get("task_name"), []).append(int(reward))
+    fewest = min(map(len, solved.values()), default=0)
+    return {
+        str(k): sum(1 - math.comb(len(t) - sum(t), k) / math.comb(len(t), k) for t in solved.values()) / len(solved)
+        for k in ks
+        if k <= fewest
+    }
+
+
+def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False, ks: Optional[List[int]] = None) -> Dict[str, Any]:
     """Mean reward over the trials that were scored, and the trials that were not.
 
     Most verifiers write a single "reward"; some write several named metrics instead (e.g.
@@ -634,7 +664,9 @@ def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False) -> Dict[s
 
     missing_reward_is_zero (the benchmark's own setting): a verifier that ran but wrote no reward
     file scores 0 instead of being an evaluation error; those trials are listed under
-    no_reward_file."""
+    no_reward_file.
+
+    ks (--pass-at-k) picks the k of pass_at_k; without it, Harbor's own."""
     rewards: List[float] = []
     metrics: Dict[str, List[float]] = {}
     errors: List[Dict[str, str]] = []
@@ -682,6 +714,8 @@ def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False) -> Dict[s
         with open(job_result) as f:
             evals = ((json.load(f).get("stats") or {}).get("evals") or {}).values()
         pass_at_k = {k: v for ev in evals for k, v in (ev.get("pass_at_k") or {}).items()}
+        if ks:
+            pass_at_k = pass_at_k_of(job_dir, ks)
         if pass_at_k:
             summary["pass_at_k"] = pass_at_k
     return summary
@@ -754,7 +788,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             results[name]["patched_with"] = ", ".join(one.__name__ for one in patches)
         if BENCHMARKS[name].get("agent_allowlist"):
             results[name]["agent_network"] = args.agent_network
-        results[name].update(summarize_job(jobs_dir / name, BENCHMARKS[name].get("missing_reward_is_zero", False)))
+        results[name].update(summarize_job(jobs_dir / name, BENCHMARKS[name].get("missing_reward_is_zero", False), args.pass_at_k))
         if stopped:
             results[name]["interrupted"] = True
         elif code != 0:

@@ -70,6 +70,7 @@
 #   --task <glob>               Only tasks matching this name (repeatable).
 #   --max-concurrency <n>       Trials in flight at once = containers alive at once (default: 4).
 #   --attempts <n>              Attempts per task (default: 1; more add Harbor's pass@k to summary.json).
+#   --pass-at-k <k,...>         The pass@k of summary.json and W&B, e.g. 2,3 (default: Harbor's own: 2, 4, 5, ...).
 #   --timeout-multiplier <f>    Multiplies every task's timeouts (default: 1.0).
 #   --agent-network allowlist|public  SWE-bench Verified/Pro: during the agent phase the sandbox
 #                               reaches only package indexes (allowlist, the default), not GitHub
@@ -148,7 +149,7 @@ while (( $# > 0 )); do
         --wandb-entity) WANDB_ENTITY=$2; shift 2 ;;
         --wandb-project) WANDB_PROJECT=$2; shift 2 ;;
         --no-wandb) NO_WANDB=1; shift ;;
-        --benchmark|--agent|--agent-kwarg|--agent-env|--agent-network|--limit|--task|--max-concurrency|--attempts|--timeout-multiplier|\
+        --benchmark|--agent|--agent-kwarg|--agent-env|--agent-network|--limit|--task|--max-concurrency|--attempts|--pass-at-k|--timeout-multiplier|\
         --temperature|--top-p|--top-k|--min-p|--repetition-penalty|--sampling-profile|--sampling-config)
             RUN_ARGS+=("$1" "$2"); shift 2 ;;
         --enable-thinking|--no-enable-thinking|--model-tunnel) RUN_ARGS+=("$1"); shift ;;
