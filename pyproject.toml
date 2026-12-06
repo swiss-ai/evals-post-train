@@ -26,6 +26,8 @@ ci = [
     # inspect-ai imports acp.helpers, which agent-client-protocol 1.0.0 dropped
     "agent-client-protocol<1",
     "tokenizers==0.23.3",
+    # browsecomp_plus.py replaces a function of inspect_ai.model._openai, which imports the openai package
+    "openai",
 ]
 
 [tool.setuptools.packages.find]
