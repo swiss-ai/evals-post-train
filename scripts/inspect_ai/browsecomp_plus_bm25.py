@@ -1,9 +1,7 @@
 """The BrowseComp-Plus retriever: BM25 over the authors' Lucene index, searched with Pyserini as their BM25 searcher
-does. It needs Java 21, pyserini==1.2.0 and openai==1.97.0, the authors' versions (docs/inspect-ai.md). POST /search
-with {"query", "k"} returns the top k as [{"docid", "score"}], or 400 with {"error"} for a query Lucene refuses.
-GET /health answers 200 once the index is open.
-
-    python scripts/inspect_ai/browsecomp_plus_bm25.py --port 8001
+does. It runs in its own environment with Java 21 and the authors' Pyserini versions; docs/inspect-ai.md has the setup.
+POST /search with {"query", "k"} returns the top k as [{"docid", "score"}], or 400 with {"error"} for a query Lucene
+refuses. GET /health answers 200 once the index is open.
 """
 
 import argparse

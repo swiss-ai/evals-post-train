@@ -1,7 +1,6 @@
 """BrowseComp-Plus (arXiv:2508.06600, https://github.com/texttron/BrowseComp-Plus): the 830 BrowseComp questions over a
-fixed corpus of 100,195 web documents, with the BM25 retriever, search tool and judge of the authors' main table. Run
-via `run_inspect_eval.sh --task scripts/inspect_ai/tasks/browsecomp_plus.py --task-arg retriever_url=<BM25 retriever>
---model-role grader=<Qwen3-32B>`; docs/inspect-ai.md has the full command.
+fixed corpus of 100,195 web documents, with the BM25 retriever, search tool and judge of the authors' main table.
+docs/inspect-ai.md has the run command, its servers and its settings.
 """
 
 import asyncio
@@ -174,8 +173,8 @@ def search(retriever_url: str) -> Tool:
 
 
 def _assistant_content(message, reasoning_handler=None):
-    """An earlier turn's text as the model wrote it. Inspect's own version puts "\\n" before each text part, which
-    Chonk copies and lengthens turn by turn until a reply is only newlines."""
+    """An earlier turn's text as the model wrote it. Inspect's own version puts "\\n" before each text part, which some
+    models copy and lengthen turn by turn until a reply is only newlines."""
     if isinstance(message.content, str):
         return message.content, {}
     handler = reasoning_handler or inspect_openai.default_reasoning_handler
@@ -194,6 +193,7 @@ def _assistant_content(message, reasoning_handler=None):
     return "\n".join(parts), extra_body
 
 
+# For every OpenAI-compatible model in this process, the judge's too
 inspect_openai.openai_assistant_content = _assistant_content
 
 
@@ -215,16 +215,25 @@ async def _served_context(model) -> int | None:
     return next((m.get("max_model_len") for m in response.json()["data"] if m["id"] == name), None)
 
 
+async def _healthy(model) -> bool:
+    """Whether the model's server answers 200 at /health, as vLLM does while its engine runs. A model without a URL (a
+    test model) counts as healthy."""
+    base = getattr(model.api, "base_url", None)
+    if not base:
+        return True
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            response = await client.get(f"{base.rstrip('/').removesuffix('/v1')}/health")
+    except httpx.HTTPError:
+        return False
+    return response.status_code == 200
+
+
 @solver
 def search_agent(retriever_url: str) -> Solver:
     """Up to MAX_CALLS model calls, each followed by its searches; the first reply without a tool call ends the episode.
-    Before a call that would leave less than a quarter of the served context for its reply, the oldest search rounds
-    (a reply and its results) leave the model's view until the conversation takes at most half of it, so that the
-    calls after reuse the server's prompt cache. The question and the newest round stay, and the transcript keeps
-    every round. The next prompt is estimated as the last prompt + the last reply + the largest earlier round, as the
-    server counted them. A reply the server cannot parse (vLLM answers 500, as its gpt-oss parser does for some tool
-    calls) ends the episode without an answer, and Inspect does not send the call again (nor does the OpenAI client,
-    with -M max_retries=0)."""
+    A long conversation loses its oldest search rounds from the prompt, and the transcript keeps them. A reply that a
+    healthy server cannot parse ends the episode without an answer, and no call goes out twice."""
 
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         tools = [search(retriever_url)]
@@ -237,6 +246,10 @@ def search_agent(retriever_url: str) -> Solver:
         freed = 0  # tokens of the rounds hidden since the last call
         calls = 0
         while calls < MAX_CALLS:
+            # Before a call that would leave less than a quarter of the served context for its reply, the oldest rounds
+            # (a reply and its results) leave the prompt until it takes at most half of the context, so that the calls
+            # after reuse the server's prompt cache. The question and the newest round stay. The next prompt is
+            # estimated as the last prompt + the last reply + the largest earlier round, as the server counted them
             if context and last and len(rounds) > 1:
                 largest = max(tokens for _, tokens in rounds[:-1])
                 if sum(last) + largest - freed > context - context // 4:
@@ -251,7 +264,11 @@ def search_agent(retriever_url: str) -> Solver:
                 # An error Inspect retries comes, once max_retries is used up, inside tenacity's RetryError
                 error = ex.last_attempt.exception() if isinstance(ex, RetryError) else ex
                 if getattr(error, "status_code", None) == 500:
-                    break
+                    # vLLM answers 500 for a reply its parser cannot read, which ends the episode without an answer;
+                    # a 500 of a server that is not healthy stops the run instead
+                    if await _healthy(model):
+                        break
+                    raise
                 if CONTEXT_FULL not in str(error):
                     raise
                 if hidden >= len(rounds) - 1:

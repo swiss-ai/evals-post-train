@@ -68,7 +68,7 @@ def _call(prompt: int | None = None) -> ModelOutput:
 
 class ReplayTests(unittest.TestCase):
     def test_an_earlier_turn_goes_back_as_the_model_wrote_it(self):
-        # Inspect's own conversion sends a turn without text back as "\n", which Chonk lengthens turn by turn
+        # Inspect's own conversion sends a turn without text back as "\n", which some models lengthen turn by turn
         call = ToolCall(id="c1", function="search", arguments={"query": "x"})
         for text in ("", "Let me search."):
             message = ChatMessageAssistant(
@@ -203,6 +203,49 @@ class ContextTests(unittest.TestCase):
         score = sample.scores["judge"]
         self.assertEqual(len(attempts), 2)
         self.assertEqual((score.value, score.metadata["search_calls"], score.metadata["judged"]), (INCORRECT, 1, False))
+
+    def test_a_500_of_a_server_that_is_not_healthy_stops_the_run(self):
+        real = bcp.get_model
+
+        def get(*args, **kwargs):
+            model = real(*args, **kwargs)
+            if args or kwargs:
+                return model
+
+            async def generate(*a, **kw):
+                response = httpx.Response(500, request=httpx.Request("POST", "http://vllm/v1/chat/completions"))
+                raise openai.InternalServerError("Internal Server Error", response=response, body=None)
+
+            model.api.generate = generate
+            return model
+
+        with (
+            mock.patch.object(bcp, "get_model", side_effect=get),
+            mock.patch.object(bcp, "_healthy", mock.AsyncMock(return_value=False)),
+        ):
+            sample = _sample(_reply())
+        self.assertIn("Internal Server Error", sample.error.message)
+
+    def test_the_health_check_asks_the_root_of_the_server(self):
+        paths, status = [], [200, 503]
+
+        class Server(BaseHTTPRequestHandler):
+            def do_GET(self):
+                paths.append(self.path)
+                self.send_response(status[len(paths) - 1])
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        model = mock.Mock()
+        model.api.base_url = f"http://127.0.0.1:{server.server_port}/v1"
+        self.assertEqual([asyncio.run(bcp._healthy(model)) for _ in status], [True, False])
+        server.shutdown()
+        self.assertEqual(paths, ["/health", "/health"])
 
 
 class RetrieverTests(unittest.TestCase):
