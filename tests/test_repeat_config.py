@@ -57,13 +57,13 @@ class RepeatPolicyTests(unittest.TestCase):
                 (["--repeats", "4", "--temperature", "0.6", "--repeat-metric", "pass@8"], "needs at least 8"),
                 (["--repeat-metric", "mean"], "pass@K"),
             ]:
-                run = _launch(*base, *flags, "--logs-root", tmp)
+                run = _launch(*base, *flags, "--artifacts-dir", tmp)
                 self.assertNotEqual(run.returncode, 0, flags)
                 self.assertIn(message, run.stdout + run.stderr)
             ok = _launch(*base, "--repeats", "4", "--repeat-metric", "pass@4", "--temperature", "0.6",
-                         "--logs-root", tmp)
+                         "--artifacts-dir", tmp)
             self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
-            thinking = _launch(*base, "--repeats", "4", "--enable-thinking", "--logs-root", tmp)
+            thinking = _launch(*base, "--repeats", "4", "--enable-thinking", "--artifacts-dir", tmp)
             self.assertEqual(thinking.returncode, 0, thinking.stdout + thinking.stderr)
 
     def test_job_runs_repeat_config_from_the_repository(self):
@@ -136,7 +136,7 @@ class RepeatPolicyTests(unittest.TestCase):
                 run = _launch("single", "--task", "gsm8k_cot", "--model", "test/model",
                               "--api-base-url", "http://localhost:8000",
                               "--api-model-name", "test-model",
-                              "--repeat-config", str(policy), "--logs-root", str(logs))
+                              "--repeat-config", str(policy), "--artifacts-dir", str(logs))
                 self.assertEqual(run.returncode, 0, run.stderr)
                 config = _run_config(str(logs))
                 configs.append(config)

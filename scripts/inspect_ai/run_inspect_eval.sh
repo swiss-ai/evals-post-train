@@ -59,7 +59,8 @@
 #                              .out/.err logs read like lm-eval-harness's; pass `-- --display
 #                              <mode>` to override (e.g. --display none).
 #   --name <name>              Run name, used for the log directory (default: derived from --model).
-#   --out-dir <path>          Where Inspect writes .eval log files (default: $LOGS_ROOT/inspect/<name>).
+#   --out-dir <path>          Where Inspect writes .eval log files (default: <run folder>/results/inspect/<name>).
+#   --artifacts-dir <path>, --model-serve-id <id>  The run folder is <path>/<id> (scripts/common/artifacts.py).
 #   --sandbox <type>           Override the tasks' sandbox (Inspect's --sandbox): docker, local or
 #                              opensandbox. opensandbox runs each sample's sandbox as a Kata
 #                              microVM through an OpenSandbox server
@@ -157,6 +158,8 @@ while (( $# > 0 )); do
         --limit) LIMIT=$2; shift 2 ;;
         --eval-set) EVAL_SET=1; shift ;;
         --out-dir) LOGS_DIR=$2; shift 2 ;;
+        --artifacts-dir) export ARTIFACTS_DIR=$2; shift 2 ;;
+        --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
         --sandbox) SANDBOX=$2; shift 2 ;;
         --api-base-url) API_BASE_URL=$2; shift 2 ;;
         --wandb-entity) WANDB_ENTITY=$2; shift 2 ;;
@@ -204,9 +207,9 @@ fi
 
 API_MODEL_NAME=${API_MODEL_NAME:-$MODEL}
 NAME=${NAME:-$(echo "$MODEL" | tr '/: ' '---')}
-# shellcheck source=scripts/common/log_dirs.sh
-source scripts/common/log_dirs.sh
-LOGS_DIR=${LOGS_DIR:-"$LOGS_ROOT/inspect/$NAME"}
+ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "$API_MODEL_NAME") || exit 1
+eval "$ARTIFACTS_OUT"
+LOGS_DIR=${LOGS_DIR:-"$RUN_DIR/results/inspect/$NAME"}
 
 if [[ -n "$API_BASE_URL" ]]; then
     PROVIDER_ENV_NAME=$(echo "$PROVIDER_NAME" | tr '[:lower:]-' '[:upper:]_')

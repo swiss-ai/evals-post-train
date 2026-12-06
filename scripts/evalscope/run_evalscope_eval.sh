@@ -42,7 +42,8 @@
 #
 # Options:
 #   --name <name>              Run name for the work dir (default: derived from --model).
-#   --out-dir <path>          Output dir (default: $LOGS_ROOT/evalscope/<name>). Holds EvalScope's own
+#   --artifacts-dir <path>, --model-serve-id <id>  The run folder is <path>/<id> (scripts/common/artifacts.py).
+#   --out-dir <path>          Output dir (default: <run folder>/results/evalscope/<name>). Holds EvalScope's own
 #                               outputs (predictions/, reviews/, reports/, logs/) plus summary.json.
 #   --sandbox docker|k8s|opensandbox  See above.
 #   --sandbox-config <json>    Merged into every sandbox's config, e.g.
@@ -152,6 +153,8 @@ while (( $# > 0 )); do
         --model) MODEL=$2; shift 2 ;;
         --name) NAME=$2; shift 2 ;;
         --out-dir) WORK_DIR=$2; shift 2 ;;
+        --artifacts-dir) export ARTIFACTS_DIR=$2; shift 2 ;;
+        --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
         --sandbox) SANDBOX=$2; shift 2 ;;
         --api-base-url) API_BASE_URL=$2; shift 2 ;;
         --gold) GOLD=1; shift ;;
@@ -208,9 +211,9 @@ if [[ "$SANDBOX" == opensandbox ]]; then
 fi
 
 NAME=${NAME:-$(echo "${MODEL:-gold}" | tr '/: ' '---')}
-# shellcheck source=scripts/common/log_dirs.sh
-source scripts/common/log_dirs.sh
-WORK_DIR=${WORK_DIR:-"$LOGS_ROOT/evalscope/$NAME"}
+ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "${MODEL:-gold}") || exit 1
+eval "$ARTIFACTS_OUT"
+WORK_DIR=${WORK_DIR:-"$RUN_DIR/results/evalscope/$NAME"}
 
 if [[ "$GOLD" != "1" ]]; then
     # Same /v1 normalization as run_inspect_eval.sh.

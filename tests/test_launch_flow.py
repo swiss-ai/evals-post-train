@@ -26,7 +26,7 @@ def _dry_run(*arguments: str) -> str:
                 "bash",
                 "scripts/lm_eval_harness/launch_evaluations.sh",
                 *arguments,
-                "--logs-root",
+                "--artifacts-dir",
                 tmp,
                 "--debug",
             ],
@@ -47,7 +47,7 @@ def _prebuilt_dry_run(*arguments: str, **extra_env: str) -> tuple[subprocess.Com
                 "bash",
                 "scripts/lm_eval_harness/launch_evaluations.sh",
                 *arguments,
-                "--logs-root",
+                "--artifacts-dir",
                 tmp,
                 "--debug",
             ],
@@ -64,7 +64,7 @@ def _prebuilt_dry_run(*arguments: str, **extra_env: str) -> tuple[subprocess.Com
 
 
 def _launch(*arguments: str, **env: str) -> subprocess.CompletedProcess:
-    """A dry run that may fail; the caller passes --logs-root."""
+    """A dry run that may fail; the caller passes --artifacts-dir."""
     return subprocess.run(
         ["bash", "scripts/lm_eval_harness/launch_evaluations.sh", *arguments, "--debug"],
         cwd=REPO_ROOT,
@@ -149,7 +149,7 @@ class LaunchFlowTests(unittest.TestCase):
     def test_the_backend_flags_are_gone(self) -> None:
         for flag in (("--backend", "openai"), ("--megatron-iter", "4000000"), ("--script", "models.sh")):
             with self.subTest(flag=flag[0]), tempfile.TemporaryDirectory() as tmp:
-                completed = _launch("single", "--task", "hellaswag", *OPENAI_ARGS, *flag, "--logs-root", tmp)
+                completed = _launch("single", "--task", "hellaswag", *OPENAI_ARGS, *flag, "--artifacts-dir", tmp)
                 self.assertNotEqual(completed.returncode, 0)
                 self.assertIn("Unknown option", completed.stdout + completed.stderr)
 
@@ -323,7 +323,7 @@ class LaunchFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch(
                 "single", "--task", "uncheatable_eval", "--model", "test/model", *OPENAI_ARGS,
-                "--max-length", "65536", "--logs-root", tmp,
+                "--max-length", "65536", "--artifacts-dir", tmp,
             )
             output = completed.stdout + completed.stderr
             self.assertEqual(completed.returncode, 0, output)
@@ -334,7 +334,7 @@ class LaunchFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch(
                 "single", "--task", "uncheatable_eval", "--model", "test/model", *OPENAI_ARGS,
-                "--max-length", "32k", "--logs-root", tmp,
+                "--max-length", "32k", "--artifacts-dir", tmp,
             )
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("--max-length must be a positive integer", completed.stderr)
@@ -372,7 +372,7 @@ class LaunchFlowTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 completed = _launch(
                     "single", "--task", "hellaswag", "--api-base-url", "http://localhost:8000",
-                    "--api-model-name", "test-model", flag, value, "--logs-root", tmp,
+                    "--api-model-name", "test-model", flag, value, "--artifacts-dir", tmp,
                 )
             self.assertNotEqual(completed.returncode, 0, flag)
             self.assertIn(f"{flag} must be a positive integer", completed.stderr + completed.stdout)
@@ -381,7 +381,7 @@ class LaunchFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch(
                 "single", "--task", "aime25", "--model", "openai/gpt-oss-120b", *OPENAI_ARGS,
-                "--reasoning-effort", "high", "--logs-root", tmp,
+                "--reasoning-effort", "high", "--artifacts-dir", tmp,
             )
             output = completed.stdout + completed.stderr
             self.assertEqual(completed.returncode, 0, output)
@@ -396,7 +396,7 @@ class LaunchFlowTests(unittest.TestCase):
         # every earlier result look foreign and rerun it.
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch(
-                "single", "--task", "aime25", "--model", "test/model", *OPENAI_ARGS, "--logs-root", tmp,
+                "single", "--task", "aime25", "--model", "test/model", *OPENAI_ARGS, "--artifacts-dir", tmp,
             )
             self.assertEqual(completed.returncode, 0, completed.stderr)
             config = _run_config(tmp)
@@ -414,7 +414,7 @@ class LaunchFlowTests(unittest.TestCase):
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 completed = _launch(
                     "single", "--task", "aime25", "--model", "test/model",
-                    *arguments, "--logs-root", tmp,
+                    *arguments, "--artifacts-dir", tmp,
                 )
                 self.assertNotEqual(completed.returncode, 0)
                 self.assertIn(message, completed.stdout + completed.stderr)
@@ -433,7 +433,7 @@ class LaunchFlowTests(unittest.TestCase):
         for name, (arguments, expected) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 completed = _launch(
-                    "single", "--task", "aime25", *api, *arguments, "--logs-root", tmp,
+                    "single", "--task", "aime25", *api, *arguments, "--artifacts-dir", tmp,
                 )
                 output = completed.stdout + completed.stderr
                 self.assertEqual(completed.returncode, 0, output)
@@ -459,7 +459,7 @@ class LaunchFlowTests(unittest.TestCase):
         for name, (arguments, recorded, summary) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 completed = _launch(
-                    "single", "--task", "gsm8k", *api, *arguments, "--logs-root", tmp,
+                    "single", "--task", "gsm8k", *api, *arguments, "--artifacts-dir", tmp,
                 )
                 output = completed.stdout + completed.stderr
                 self.assertEqual(completed.returncode, 0, output)
@@ -486,7 +486,7 @@ class LaunchFlowTests(unittest.TestCase):
         }
         for name, (arguments, message) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                completed = _launch("single", "--task", "gsm8k", *arguments, "--logs-root", tmp)
+                completed = _launch("single", "--task", "gsm8k", *arguments, "--artifacts-dir", tmp)
                 self.assertNotEqual(completed.returncode, 0)
                 self.assertIn(message, completed.stdout + completed.stderr)
 
@@ -507,7 +507,7 @@ class LaunchFlowTests(unittest.TestCase):
         for name, arguments in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 completed = _launch(
-                    "single", "--task", "aime25", *api, *arguments, "--logs-root", tmp,
+                    "single", "--task", "aime25", *api, *arguments, "--artifacts-dir", tmp,
                 )
                 output = completed.stdout + completed.stderr
                 self.assertEqual(completed.returncode, 0, output)
@@ -519,7 +519,7 @@ class LaunchFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch(
                 "single", "--task", "aime25", "--api-base-url", "http://localhost:8000", "--api-model-name", "test-model",
-                "--enable-thinking", "--track-thinking-metrics", "true", "--logs-root", tmp,
+                "--enable-thinking", "--track-thinking-metrics", "true", "--artifacts-dir", tmp,
             )
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("no reasoning close token", completed.stdout + completed.stderr)
@@ -528,7 +528,7 @@ class LaunchFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch(
                 "single", "--task", "hellaswag", "--model", "test/model",
-                "--name", "test im", "--logs-root", tmp,
+                "--name", "test im", "--artifacts-dir", tmp,
             )
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("must not contain whitespace", completed.stdout + completed.stderr)
@@ -537,7 +537,7 @@ class LaunchFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch(
                 "single", "--task", "aime25", "--api-base-url", "http://localhost:8000", "--api-model-name", "test-model",
-                "--no-chat-template", "--enable-thinking", "--logs-root", tmp,
+                "--no-chat-template", "--enable-thinking", "--artifacts-dir", tmp,
             )
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("drop --no-chat-template", completed.stdout + completed.stderr)
@@ -546,7 +546,7 @@ class LaunchFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch(
                 "single", "--task", "hellaswag", "--model", "test/model", *OPENAI_ARGS,
-                "--qos", "highprio", "--partition", "highprio", "--logs-root", tmp,
+                "--qos", "highprio", "--partition", "highprio", "--artifacts-dir", tmp,
             )
         output = completed.stdout + completed.stderr
         self.assertEqual(completed.returncode, 0, output)
@@ -564,7 +564,7 @@ class LaunchFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch(
                 "single", "--task", "gsm8k,arc_easy", "--api-base-url", "http://localhost:8000", "--api-model-name", "test-model",
-                "--chat-template-by-type", "--reasoning-effort", "high", "--logs-root", tmp,
+                "--chat-template-by-type", "--reasoning-effort", "high", "--artifacts-dir", tmp,
             )
             output = completed.stdout + completed.stderr
             self.assertEqual(completed.returncode, 0, output)
@@ -594,7 +594,7 @@ class LaunchFlowTests(unittest.TestCase):
                     "--api-model-name", "test-model", "--chat-format", "apertus2",
                     "--tokenizer", "/ckpt/tokenizer", "--max-length", "65536"]
         with tempfile.TemporaryDirectory() as tmp:
-            completed = _launch("single", "--task", "gsm8k", *apertus2, "--logs-root", tmp)
+            completed = _launch("single", "--task", "gsm8k", *apertus2, "--artifacts-dir", tmp)
             output = completed.stdout + completed.stderr
             self.assertEqual(completed.returncode, 0, output)
             self.assertIn("Chat format: apertus2 (prefill=after_think)", output)
@@ -607,7 +607,7 @@ class LaunchFlowTests(unittest.TestCase):
         self.assertNotIn("answer_frame", config)
         with tempfile.TemporaryDirectory() as tmp:
             claimed = _launch("single", "--task", "gsm8k", *apertus2, "--answer-frame", "claim",
-                              "--logs-root", tmp)
+                              "--artifacts-dir", tmp)
             claimed_output = claimed.stdout + claimed.stderr
             self.assertEqual(claimed.returncode, 0, claimed_output)
             self.assertIn("Answer frame: claim", claimed_output)
@@ -623,13 +623,13 @@ class LaunchFlowTests(unittest.TestCase):
              "log_length_metrics": "true", "apertus_common": library, "harness_ref": _harness_pin()},
         )
         with tempfile.TemporaryDirectory() as tmp:
-            completed = _launch("single", "--task", "gsm8k", *apertus2, "--logs-root", tmp,
+            completed = _launch("single", "--task", "gsm8k", *apertus2, "--artifacts-dir", tmp,
                                 LM_EVAL_HARNESS_BRANCH="my-branch")
             self.assertIn("(swiss-ai/lm-evaluation-harness@my-branch)", completed.stdout)
         # --chat-format template wins over an ambient CHAT_FORMAT, in the job too.
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch("single", "--task", "gsm8k", *apertus2[:6], "--chat-format", "template",
-                                "--logs-root", tmp, CHAT_FORMAT="apertus2", PREFILL_MODE="empty_think")
+                                "--artifacts-dir", tmp, CHAT_FORMAT="apertus2", PREFILL_MODE="empty_think")
             self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
             self.assertNotIn("chat_format", _run_config(tmp)["configuration"])
             self.assertNotIn("apertus2", completed.stdout)
@@ -666,12 +666,12 @@ class LaunchFlowTests(unittest.TestCase):
             if arguments[0] != "posttrain":
                 arguments = [*single, *arguments]
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                completed = _launch(*arguments, "--logs-root", tmp, **(env[0] if env else {}))
+                completed = _launch(*arguments, "--artifacts-dir", tmp, **(env[0] if env else {}))
                 self.assertNotEqual(completed.returncode, 0)
                 self.assertIn(message, completed.stdout + completed.stderr)
         # An explicit --api-endpoint completions overrides an ambient API_CHAT_ENDPOINT.
         with tempfile.TemporaryDirectory() as tmp:
-            completed = _launch(*single, *apertus2, "--api-endpoint", "completions", "--logs-root", tmp,
+            completed = _launch(*single, *apertus2, "--api-endpoint", "completions", "--artifacts-dir", tmp,
                                 API_CHAT_ENDPOINT="true")
             self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
 
@@ -695,7 +695,7 @@ class LaunchFlowTests(unittest.TestCase):
 
         def config(*extra: str) -> dict:
             with tempfile.TemporaryDirectory() as tmp:
-                completed = _launch("single", "--task", "gsm8k", *apertus2, *extra, "--logs-root", tmp)
+                completed = _launch("single", "--task", "gsm8k", *apertus2, *extra, "--artifacts-dir", tmp)
                 self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
                 self.last_output = completed.stdout + completed.stderr
                 return _run_config(tmp)["configuration"]
@@ -723,16 +723,16 @@ class LaunchFlowTests(unittest.TestCase):
     def test_sampling_flags_on_a_run_that_does_not_think(self) -> None:
         api = ["--api-base-url", "http://localhost:8000", "--api-model-name", "test-model"]
         with tempfile.TemporaryDirectory() as tmp:
-            refused = _launch("single", "--task", "gsm8k", *api, "--top-p", "0.9", "--logs-root", tmp)
+            refused = _launch("single", "--task", "gsm8k", *api, "--top-p", "0.9", "--artifacts-dir", tmp)
             self.assertNotEqual(refused.returncode, 0)
             self.assertIn("need --temperature", refused.stdout + refused.stderr)
         with tempfile.TemporaryDirectory() as tmp:
-            invalid = _launch("single", "--task", "gsm8k", *api, "--temperature", "-1", "--logs-root", tmp)
+            invalid = _launch("single", "--task", "gsm8k", *api, "--temperature", "-1", "--artifacts-dir", tmp)
             self.assertNotEqual(invalid.returncode, 0)
             self.assertIn("temperature must be >= 0", invalid.stdout + invalid.stderr)
         with tempfile.TemporaryDirectory() as tmp:
             sampled = _launch("single", "--task", "gsm8k", *api, "--temperature", "0.7", "--top-k", "20",
-                              "--logs-root", tmp)
+                              "--artifacts-dir", tmp)
             self.assertEqual(sampled.returncode, 0, sampled.stdout + sampled.stderr)
             config = _run_config(tmp)["configuration"]
         self.assertEqual((config["nothink_temperature"], config["nothink_top_p"], config["think_top_k"]),

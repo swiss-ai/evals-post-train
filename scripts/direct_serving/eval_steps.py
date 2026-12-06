@@ -40,7 +40,7 @@ DEFAULT_MOUNTS = (
 def mount_unless_held(path: str, user: str) -> list[str]:
     """The directory itself, for the eval image, unless a default mount already holds it.
 
-    The evals read the checkpoint's tokenizer and write their results (a suite's `results_dir`); the server's image
+    The evals read the checkpoint's tokenizer and write their results (under the artifacts dir); the server's image
     mounts the whole store, the eval image does not, and what a container writes outside its mounts is gone when the
     job ends. Something that is not an absolute path (a Hugging Face model name) needs no mount.
     """
@@ -175,8 +175,9 @@ run_eval() {
 # one that does not stop would run its eval here, so each gets PREFLIGHT_TIMEOUT seconds (the image is pulled
 # in the first one).
 _PREFLIGHT = r"""
-# The eval image's EDF, next to the job's logs (the job runs from its working directory).
-eval_edf="$PWD/eval_image_${SLURM_JOB_ID}.toml"
+# The eval image's EDF, with the job's logs (the job runs from its run folder).
+mkdir -p "logs/${SLURM_JOB_ID}"
+eval_edf="$PWD/logs/${SLURM_JOB_ID}/eval_image.toml"
 cat > "$eval_edf" <<'EVAL_EDF_EOF'
 @@EDF@@EVAL_EDF_EOF
 
@@ -296,22 +297,36 @@ def add_job_arguments(parser) -> None:
         "changed what the image is built from).",
     )
     parser.add_argument("--mount", action="append", default=[], help="A directory to mount in the eval image besides the defaults, repeatable.")
-    parser.add_argument("--submit", action="store_true", help="sbatch the script from --workdir instead of printing it.")
+    parser.add_argument("--submit", action="store_true", help="sbatch the script from the job's run folder instead of printing it.")
     parser.add_argument(
-        "--workdir",
-        default=str(Path.home() / ".sml"),
-        help="Where --submit writes the script and the jobs' logs/ go (default ~/.sml).",
+        "--artifacts-dir",
+        help="Where the run folder <artifacts dir>/<model serve id>/ goes (default: the suite's artifacts_dir, else ARTIFACTS_DIR, "
+        "else $SCRATCH/evals-post-train/artifacts, else <repo>/artifacts; scripts/common/artifacts.py). Mounted in the eval image.",
     )
+    parser.add_argument("--model-serve-id", help="The run folder's name (default: MODEL_SERVE_ID, else the served model name; for eval_job.py the job name).")
 
 
-def emit(script: str, job_name: str, args) -> int:
-    """Print the job script, or with --submit sbatch it from --workdir (--parsable: stdout is the job id)."""
+def exports(**variables: str) -> str:
+    """The lines that set `variables` for a job script's commands."""
+    return "".join(f"export {name}={shlex.quote(value)}\n" for name, value in variables.items())
+
+
+def emit(script: str, job_name: str, run_dir: str, args) -> int:
+    """Print the job script, or with --submit sbatch it from the run folder, which then holds the job's
+    logs/<job id>/ with the submitted script (--parsable: stdout is the job id)."""
     if not args.submit:
         sys.stdout.write(script)
         return 0
-    workdir = Path(args.workdir)
-    workdir.mkdir(parents=True, exist_ok=True)
-    path = workdir / f"job_{job_name}.sh"
+    logs = Path(run_dir, "logs")
+    logs.mkdir(parents=True, exist_ok=True)
+    path = Path(run_dir, f"job_{job_name}.sh")
     path.write_text(script)
     path.chmod(0o755)
-    return subprocess.run(["sbatch", "--parsable", "--chdir", str(workdir), str(path)], check=False).returncode
+    done = subprocess.run(["sbatch", "--parsable", "--chdir", run_dir, str(path)], stdout=subprocess.PIPE, text=True, check=False)
+    sys.stdout.write(done.stdout or "")
+    job_id = (done.stdout or "").strip().split(";")[0]
+    if done.returncode == 0 and job_id.isdigit():
+        (logs / job_id).mkdir(exist_ok=True)
+        path.replace(logs / job_id / "job.sh")  # sbatch has its own copy
+        print(f"logs: {logs / job_id}", file=sys.stderr)
+    return done.returncode

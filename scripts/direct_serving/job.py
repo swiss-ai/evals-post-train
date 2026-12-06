@@ -28,7 +28,7 @@ from this checkout, with `sbatch` and `srun` that run in place (inline_slurm/), 
 prebuilt eval image (docs/lm-eval-harness.md): the image of the last commit that changed what
 it is built from, which CI published (.github/workflows/eval-image.yml). The job writes the
 EDF that starts it; the checkout, the usual scratch directories and the model's directory
-(unless one of those holds it: the evals read its tokenizer) and the suite's `results_dir` (the same) are mounted, more
+(unless one of those holds it: the evals read its tokenizer) and the artifacts dir (the same) are mounted, more
 with `--mount`.
 
 Print the job script (to submit it another way). scripts/direct_serving/job.sh runs this module from
@@ -54,7 +54,7 @@ from swiss_ai_model_launch.launchers import framework as ml_framework
 from swiss_ai_model_launch.launchers.launch_args import FRAMEWORK_PORT, LaunchArgs
 from swiss_ai_model_launch.launchers.topology import Topology
 
-from scripts.common import suites
+from scripts.common import artifacts, suites
 from scripts.direct_serving.eval_steps import (
     DEFAULT_MOUNTS,
     HEALTH_POLL_SECONDS,
@@ -64,6 +64,7 @@ from scripts.direct_serving.eval_steps import (
     checked_image_commit,
     emit,
     eval_edf,
+    exports,
     fill,
     mount_unless_held,
     preamble,
@@ -267,8 +268,9 @@ def render(
     serial_evals: list[str] = (),
     reservation: str | None = None,
     qos: str | None = None,
+    variables: dict[str, str] | None = None,
 ) -> str:
-    """The whole job script, `#SBATCH` header included."""
+    """The whole job script, `#SBATCH` header included. `variables` are set for its eval commands."""
     options = launch_args.to_sbatch_args(reservation=reservation)
     if qos:
         options.append(f"--qos={qos}")
@@ -277,6 +279,7 @@ def render(
     return (
         "\n".join(["#!/bin/bash", *header])
         + "\n"
+        + exports(**(variables or {}))
         + preamble(eval_edf(image_commit, mounts), [*evals, *serial_evals], f"http://127.0.0.1:{server_port(replicas)}/v1",
                    refusal="Not loading the model")
         + serving_half(launch_args)
@@ -325,7 +328,7 @@ def _parser() -> argparse.ArgumentParser:
         "--serve-only",
         action="store_true",
         help="Run no evals: serve until scancel or the time limit, for evals in jobs of their own. The server's "
-        "URL is written to logs/<job id>/endpoint_url in --workdir.",
+        "URL is written to logs/<job id>/endpoint_url in the run folder.",
     )
     parser.add_argument(
         "--parallel",
@@ -349,14 +352,14 @@ def _apply_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> N
     """Fill what the command line left out from the suite's launch block, then the defaults."""
     if bool(args.suite) != bool(args.setup):
         parser.error("--suite and --setup go together")
-    args.results_dir = None
+    args.suite_name, args.suite_artifacts_dir = "", None
     if args.suite:
         try:
             suite = suites.load(args.suite)
             launch = suites.launch_for(suite, args.setup)
         except (ValueError, OSError) as error:
             parser.error(str(error))
-        args.results_dir = suite.get("results_dir")
+        args.suite_name, args.suite_artifacts_dir = suite["name"], suite.get("artifacts_dir")
         args.model = args.model or launch["model_path"]
         args.environment = args.environment or launch["environment"]
         args.nodes = args.nodes or launch["nodes"]
@@ -386,9 +389,15 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("give --serve-only, or at least one --eval or --serial-eval")
     args.pre_launch_cmds = "; ".join(filter(None, [RAY_TMPDIR_EXPORT, args.pre_launch_cmds]))
     user = getpass.getuser()
+    served = args.served_model_name or os.path.basename(args.model.rstrip("/"))
+    try:
+        root = artifacts.artifacts_dir(args.artifacts_dir or args.suite_artifacts_dir, below=args.suite_name)
+        serve_id = artifacts.model_serve_id(served, args.model_serve_id)
+    except ValueError as error:
+        parser.error(str(error))
     launch_args = build_launch_args(
         model=args.model,
-        served_model_name=args.served_model_name or os.path.basename(args.model.rstrip("/")),
+        served_model_name=served,
         nodes=args.nodes,
         replicas=args.replicas,
         environment=args.environment,
@@ -407,7 +416,7 @@ def main(argv: list[str] | None = None) -> int:
         mounts=[
             *DEFAULT_MOUNTS,
             *mount_unless_held(args.model, user),
-            *mount_unless_held(args.results_dir or "", user),
+            *mount_unless_held(root, user),
             *args.mount,
         ],
         evals=args.evals,
@@ -416,10 +425,10 @@ def main(argv: list[str] | None = None) -> int:
         parallel=args.parallel,
         reservation=args.reservation,
         qos=args.qos,
+        # An eval command that names no folder of its own writes into the serving job's.
+        variables={"ARTIFACTS_DIR": root, "MODEL_SERVE_ID": serve_id},
     )
-    if args.submit and args.results_dir:
-        Path(args.results_dir).mkdir(parents=True, exist_ok=True)  # a mount whose source is missing fails the job at start
-    return emit(script, launch_args.job_name, args)
+    return emit(script, launch_args.job_name, os.path.join(root, serve_id), args)
 
 
 if __name__ == "__main__":
