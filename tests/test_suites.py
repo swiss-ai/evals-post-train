@@ -140,8 +140,7 @@ class SuiteTests(unittest.TestCase):
         # Comparable by construction: the same sandbox, concurrency, attempts, repeats, metric and network policy;
         # the agent, its pinned version, the tunnel to the model and the install's dependency date are what differ.
         rows = harbor_rows()
-        # The sampling flags are among them: SWE-bench's OpenHands row leaves the sampling to the server.
-        agent_only = {"--agent", "--model-tunnel", "--agent-kwarg", "--agent-env", "--temperature", "--top-p", "--top-k"}
+        agent_only = {"--agent", "--model-tunnel", "--agent-kwarg", "--agent-env"}
 
         def common(flags):
             out, i = [], 0
@@ -155,13 +154,18 @@ class SuiteTests(unittest.TestCase):
 
         for plain in ("terminal_bench_2", "swe_bench"):
             row, oh = rows[plain], rows[f"{plain}_openhands"]
+            if plain == "swe_bench":
+                # SWE-bench Verified's OpenHands row alone runs 3 attempts (pass@1, pass@3, mean@3), capped at 100 steps.
+                self.assertEqual(oh["repeats"]["n"], 3)
+                self.assertEqual(oh["metric"]["label"], "pass@1, pass@3, mean@3")
+                self.assertEqual(oh["flags"][oh["flags"].index("--attempts") + 1], "3")
+                self.assertEqual(oh["flags"][oh["flags"].index("--pass-at-k") + 1], "2,3")
+                self.assertIn("max_iterations=100", oh["flags"])
+                self.assertFalse({"--temperature", "--top-p", "--top-k"} & set(oh["flags"]))  # the setup's sampling profile
+                self.assertNotIn("max_iterations", " ".join(row["flags"]))
+                continue
             self.assertEqual(common(oh["flags"]), common(row["flags"]), plain)
             self.assertEqual((oh["repeats"], oh["metric"]), (row["repeats"], row["metric"]), plain)
-            if plain == "swe_bench":
-                # OpenHands keeps the setup's sampling profile: no sampling flags of its own.
-                self.assertFalse({"--temperature", "--top-p", "--top-k"} & set(oh["flags"]))
-                self.assertIn("max_turns=100", row["flags"])
-                self.assertIn("max_iterations=100", oh["flags"])
             flags = oh["flags"]
             self.assertEqual(flags[flags.index("--agent") + 1], "openhands")
             self.assertIn("--model-tunnel", flags)
@@ -181,10 +185,7 @@ class SuiteTests(unittest.TestCase):
             flags = oc["flags"]
             self.assertEqual(flags[flags.index("--agent") + 1], "opencode")
             self.assertIn("--model-tunnel", flags)
-            config = {"compaction": {"auto": False}}
-            if plain == "swe_bench":
-                config["agent"] = {"build": {"steps": 100}}
-            self.assertEqual(json.loads(flags[flags.index("--agent-kwarg") + 1].partition("=")[2]), config)
+            self.assertEqual(json.loads(flags[flags.index("--agent-kwarg") + 1].partition("=")[2]), {"compaction": {"auto": False}})
             self.assertEqual([f for f in flags if f in ("--sandbox", "--max-concurrency", "--attempts", "--agent-network")],
                              [f for f in row["flags"] if f in ("--sandbox", "--max-concurrency", "--attempts", "--agent-network")])
 
