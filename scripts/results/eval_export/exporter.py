@@ -1936,7 +1936,6 @@ def _parser() -> argparse.ArgumentParser:
         "--run-dir", type=Path, required=True,
         help="the model's run folder: <artifacts dir>/<served name>",
     )
-    suite.add_argument("--output-dir", type=Path, required=True)
     suite.add_argument("--model-id", required=True, help="owner/model")
     suite.add_argument("--model-name")
 
@@ -2007,15 +2006,14 @@ def main(argv: list[str] | None = None) -> None:
         elif args.command == "suite":
             from scripts.results.eval_export.suite_export import export_suite
 
-            exported, left_out = export_suite(
+            output_dir, exported, left_out = export_suite(
                 args.suite,
                 args.setup,
                 args.run_dir,
-                args.output_dir,
                 args.model_id,
                 args.model_name,
             )
-            print(f"Exported {len(exported)} suite row(s) to {args.output_dir}")
+            print(f"Exported {len(exported)} suite row(s) to {output_dir}")
             for task, reason in left_out.items():
                 print(f"Left out {task}: {reason}")
             print("No files were published.")

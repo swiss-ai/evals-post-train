@@ -105,18 +105,16 @@ The binary metrics used for correctness classification are defined in `BINARY_ME
 python scripts/results/export_eval_results.py suite apertus2/chonk/posttrain/sft \
   --setup chonk-lc-131k-v0.3-iter_0017903 \
   --run-dir <artifacts dir>/<served name> \
-  --output-dir eval-results/chonk-v03 \
   --model-id swiss-ai/<model>
 ```
 
-Each [suite](suites.md) row with a complete result in the [run folder](artifacts.md) becomes an export of its own in
-`<output dir>/<task>/` (lm-eval, Inspect, Harbor, BFCL and tau2 rows; reading Inspect logs needs `inspect_ai`).
+The records go to a new `eee_export/<time>/` in the run folder, so under the suite's `artifacts_dir`. Each [suite](suites.md) row with a complete result in the [run folder](artifacts.md) becomes an export of its own in
+`eee_export/<time>/<task>/` (lm-eval, Inspect, Harbor, BFCL and tau2 rows; reading Inspect logs needs `inspect_ai`).
 The row's suite settings are in `source_metadata.additional_details` (`suite_*`: setup, launcher flags, repeats,
 sampling profile, judge settings, serving). Rows without a complete result are listed and left out: no result, a
 `--limit` run, an unfinished one, one with unscored trials, tasks or samples, or one with failed requests (BFCL:
 a context overflow is the model's failure and counts). A tau2 `--limit` run is not recognisable
-from its results: check `num_samples`. Of several results of a row the newest is taken. Export into a fresh output
-directory: records of an earlier export are not removed.
+from its results: check `num_samples`. Of several results of a row the newest is taken.
 
 The settings are those the launch saved in the run folder (`suite_settings/<task>.json`, written by `suites run`,
 `serve` and `evaluate` without `--limit`). A run without them takes the suite file of the checkout that exports, so

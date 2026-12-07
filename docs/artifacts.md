@@ -7,7 +7,8 @@ Everything of one served model is in one folder:
 ├── logs/<job id>/                  Slurm output of the job; of a direct-serving job also the server's logs,
 │                                   its endpoint_url, the submitted job.sh and the eval image's file
 ├── results/<framework>/<run>/      each framework's own output, which resuming reads
-└── suite_settings/<task>.json      a suite row's settings at launch, for the EEE export (results.md)
+├── suite_settings/<task>.json      a suite row's settings at launch, for the EEE export (results.md)
+└── eee_export/<time>/<task>/       Every Eval Ever records, when exported (results.md)
 ```
 
 | | Chosen by, first match wins |

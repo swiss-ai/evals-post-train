@@ -31,11 +31,12 @@ class SuiteExportTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.run_dir = Path(directory.name) / "run"
         self.run_dir.mkdir()
-        self.out = Path(directory.name) / "out"
 
     def export(self, suite):
         setup = "chonk-lc-131k-v0.3-iter_0017903"
-        return export_suite(suite, setup, self.run_dir, self.out, "swiss-ai/Chonk")
+        self.out, exported, left_out = export_suite(suite, setup, self.run_dir, "swiss-ai/Chonk")
+        self.assertEqual(self.out.parent, self.run_dir / "eee_export")
+        return exported, left_out
 
     def record(self, row):
         (path,) = (self.out / row / "eee").rglob("*.json")

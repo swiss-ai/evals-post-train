@@ -235,13 +235,13 @@ def export_suite(
     suite_name: str,
     setup_name: str,
     run_dir: Path,
-    output_dir: Path,
     model_id: str,
     model_name: str | None = None,
-) -> tuple[list[str], dict[str, str]]:
-    """Export every row of the suite that has a complete result in `run_dir` to <output_dir>/<row>/.
+) -> tuple[Path, list[str], dict[str, str]]:
+    """Export every row of the suite that has a complete result in `run_dir` to <output dir>/<row>/.
 
-    Returns (the tasks exported, {task left out: why})."""
+    The output dir is a new <run_dir>/eee_export/<time>/, so no earlier export's records are in it.
+    Returns (the output dir, the tasks exported, {task left out: why})."""
     suite = suites.load(suite_name)
     suites.setup(suite, setup_name)
     if not run_dir.is_dir():
@@ -250,6 +250,7 @@ def export_suite(
         raise ExportError(f"--model-id must be owner/model, got {model_id!r}")
     model_name = model_name or model_id.split("/", 1)[1]
     retrieved = exporter._epoch_string(None, time.time())
+    output_dir = run_dir / "eee_export" / time.strftime("%Y%m%d-%H%M%S")
     exported, left_out = [], {}
     for bench in suite["benchmarks"]:
         task, framework = bench["task"], bench["framework"]
@@ -272,4 +273,4 @@ def export_suite(
             left_out[task] = str(error)
         else:
             exported.append(task)
-    return exported, left_out
+    return output_dir, exported, left_out
