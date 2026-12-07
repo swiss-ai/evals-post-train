@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -335,6 +336,39 @@ class HarborCommandTest(unittest.TestCase):
             again = patch()  # an OpenHands without the lines fails the trial instead of running with a leak
             self.assertNotEqual(again.returncode, 0)
             self.assertIn("cannot keep OpenHands' packages out", again.stderr)
+
+    @unittest.skipUnless(HAS_HARBOR, "needs harbor")
+    def test_openhands_sends_reasoning_back_only_when_asked(self):
+        from scripts.harbor import openhands_agent as oh
+
+        self.assertTrue(oh.IsolatedOpenHands.options_model.model_validate({"send_reasoning": "true"}).send_reasoning)
+        with tempfile.TemporaryDirectory() as tmp:
+            for kwargs, patches in (({}, [oh.PATCH]), ({"send_reasoning": "true"}, [oh.PATCH, oh.REASONING_PATCH])):
+                agent = oh.IsolatedOpenHands(logs_dir=Path(tmp), model_name="openai/m", version="1.2.0", **kwargs)
+                with mock.patch.object(oh.OpenHands, "install", new=mock.AsyncMock()), \
+                        mock.patch.object(agent, "exec_as_agent", new=mock.AsyncMock()) as run_in_sandbox:
+                    asyncio.run(agent.install(mock.Mock()))
+                commands = [call.kwargs["command"] for call in run_in_sandbox.await_args_list]
+                self.assertEqual(commands, [f"{oh.VENV_PYTHON} -I -c {shlex.quote(patch)}" for patch in patches])
+            # The patch itself, on a stand-in for the installed package.
+            package = Path(tmp) / "openhands"
+            package.mkdir()
+            (package / "__init__.py").write_text("")
+            for name, anchor, _ in oh.REASONING_EDITS:
+                (package / name).parent.mkdir(exist_ok=True)
+                with (package / name).open("a") as stand_in:
+                    stand_in.write(anchor)
+
+            def patch():
+                return subprocess.run([sys.executable, "-c", oh.REASONING_PATCH], cwd=tmp, capture_output=True, text=True)
+
+            self.assertEqual(patch().returncode, 0)
+            for name, anchor, added in oh.REASONING_EDITS:
+                self.assertIn(anchor + added, (package / name).read_text())
+            (package / "core" / "message.py").write_text("")  # an OpenHands without the lines fails the trial
+            changed = patch()
+            self.assertNotEqual(changed.returncode, 0)
+            self.assertIn("cannot send reasoning back", changed.stderr)
 
     def test_openhands_benchmarks_are_the_same_datasets_under_their_own_names(self):
         for name in ("swe_bench", "terminal_bench_2"):
