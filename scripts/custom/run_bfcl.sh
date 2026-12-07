@@ -20,8 +20,9 @@
 #                               see scripts/common/secrets.sh; also from scripts/secrets.env).
 #
 # Options:
+#   --artifacts-dir <path>, --model-serve-id <id>  The run folder is <path>/<id> (scripts/common/artifacts.py).
 #   --out-dir <path>           Results (<workdir>/result), scores (<workdir>/score) and summary.json
-#                               (default: $LOGS_ROOT/bfcl/<model>-<version>). Rerunning with the same workdir resumes:
+#                               (default: <run folder>/results/bfcl/<model>-<version>). Rerunning with the same workdir resumes:
 #                               bfcl-eval skips the entries it already has.
 #   --num-threads <n>          Parallel requests (default: 32).
 #   --request-timeout <s>      Seconds per request (default: 3600; the OpenAI SDK's own 600 cuts off a few long
@@ -79,6 +80,8 @@ while (( $# > 0 )); do
         --model) MODEL=$2; shift 2 ;;
         --api-base-url) API_BASE_URL=$2; shift 2 ;;
         --out-dir) WORKDIR=$2; shift 2 ;;
+        --artifacts-dir) export ARTIFACTS_DIR=$2; shift 2 ;;
+        --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
         --num-threads) NUM_THREADS=$2; shift 2 ;;
         --request-timeout) REQUEST_TIMEOUT=$2; shift 2 ;;
         --limit) NUM_TASKS=$2; shift 2 ;;
@@ -105,9 +108,9 @@ done
 [[ -n "$MODEL" ]] || die "Missing --model. See --help."
 [[ -n "$API_BASE_URL" ]] || die "Missing --api-base-url. See --help."
 [[ "$API_BASE_URL" == */v1 || "$API_BASE_URL" == */v1/ ]] || API_BASE_URL="${API_BASE_URL%/}/v1"
-# shellcheck source=scripts/common/log_dirs.sh
-source scripts/common/log_dirs.sh
-WORKDIR=${WORKDIR:-"$LOGS_ROOT/bfcl/$(tr '/' '_' <<<"$MODEL")-$VERSION"}
+ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "$MODEL") || exit 1
+eval "$ARTIFACTS_OUT"
+WORKDIR=${WORKDIR:-"$RUN_DIR/results/bfcl/$(tr '/' '_' <<<"$MODEL")-$VERSION"}
 
 # shellcheck source=scripts/common/secrets.sh
 source scripts/common/secrets.sh

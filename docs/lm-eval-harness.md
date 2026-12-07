@@ -56,7 +56,7 @@ bash scripts/lm_eval_harness/launch_evaluations.sh <mode> --api-base-url <url> -
 | `--failure-policy <resume\|fail-fast>` | `resume` scans existing results, runs missing tasks, retries, and aggregates (default); `fail-fast` runs the full suite once (inside a [direct-serving job](direct-serving.md) it is the default and `resume` is refused: the job runs `sbatch` in place, which has no array jobs) |
 | `--force-tasks <patterns>` | Comma-separated task substrings to evaluate again even when results exist |
 | `--task-file <path>` / `--table-metrics <path>` | Task and main-metric files for `custom` mode |
-| `--logs-root <path>` | Override `LOGS_ROOT` (the parent of every framework's output) for this run; lm-eval writes to `<path>/lm_eval/` |
+| `--artifacts-dir <path>` / `--model-serve-id <id>` | The model's [run folder](artifacts.md) `<path>/<id>/`: results under `results/lm_eval/`, every job's Slurm files under `logs/<job id>/` |
 | `--wandb-entity <name>` / `--wandb-project <name>` | Override the W&B destination |
 | `--no-wandb` | Don't upload the results to W&B (exports `WANDB_MODE=disabled`; also skipped without a W&B key) |
 | `--account <name>` | Override the Slurm account used by submitted jobs |
@@ -284,7 +284,7 @@ The launcher handles all dependencies via `sbatch --parsable` and `--dependency`
 
 - Chunk jobs do **not** upload to W&B individually. Only the aggregation job does, avoiding concurrent `wandb.init(resume="allow")` conflicts.
 - Output directories are unique per job ID (`eval_<timestamp>_$SLURM_JOBID`), so file writes never collide.
-- Each job also keeps its own stdout and stderr, from the point the output directory exists, in `run.log` next to the results (Slurm's `logs/%x_%j.out`/`.err` stay and hold the whole job, including the setup before that).
+- Each job also keeps its own stdout and stderr, from the point the output directory exists, in `run.log` next to the results (Slurm's files in the run folder's `logs/<job id>/` hold the whole job, including the setup before that).
 
 ---
 
@@ -581,7 +581,7 @@ Each module prints shell assignments and is run as `OUT=$(python3 -m ...) || die
 | `EVAL_PREBUILT_ENV` | (unset) | `1` in the prebuilt image: no environment preparation or installs; the launcher writes the manifest (see [Prebuilt evaluation image](#prebuilt-evaluation-image-no-installs-at-run-time)) |
 | `EVAL_RUN_CONFIG` | required | Launcher-generated normalized provenance used to exclude incompatible results during resume |
 | `EVAL_CHUNKS_FILE` | (unset) | One comma-separated task chunk per line; indexed by `SLURM_ARRAY_TASK_ID` |
-| `LOGS_ROOT` | `<repo>/logs` | Parent of every framework's output (`$LOGS_ROOT/<framework>/<run>`); lm-eval writes to `$LOGS_ROOT/lm_eval/` |
+| `ARTIFACTS_DIR` / `MODEL_SERVE_ID` | see [artifacts](artifacts.md) | The run folder `$ARTIFACTS_DIR/$MODEL_SERVE_ID/`; set by `launch_evaluations.sh` for its jobs |
 | `WANDB_ENTITY` | `apertus` | W&B entity |
 | `WANDB_PROJECT` | `swissai-evals-test` | W&B project. This is `run_lm_eval.sbatch`'s own default when invoked directly; `launch_evaluations.sh` sets its own default of `e-p-t-pool` before the sbatch script ever runs (see [The Launch Script](#the-launch-script)), so export `WANDB_PROJECT` explicitly to keep test/smoke runs out of the production project. |
 | `ENABLE_THINKING` | *(unset)* | Chat-template argument: whether the model reasons. Emitted **only when set explicitly**; unset leaves the template's default. |

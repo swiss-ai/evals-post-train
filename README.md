@@ -114,7 +114,7 @@ scripts/direct_serving/job.sh \
   --submit
 ```
 
-`--submit` prints the job id; without it the job script is printed. Logs: `~/.sml/logs/<job id>/`. More examples (several evals in one job, a suite setup, Chonk on 20 nodes) and all options: [the direct route](#serving-the-model-in-the-eval-job-direct-route).
+`--submit` prints the job id; without it the job script is printed. Logs: `<run folder>/logs/<job id>/`, printed at submission ([artifacts](docs/artifacts.md)). More examples (several evals in one job, a suite setup, Chonk on 20 nodes) and all options: [the direct route](#serving-the-model-in-the-eval-job-direct-route).
 
 ### Smoke-test options
 
@@ -138,11 +138,12 @@ JOB=$(scripts/direct_serving/job.sh \
   --serve-only --submit)
 ```
 
-**2. Wait until it is ready.** The URL file appears only once the server answers; loading can take half an hour. If the job leaves `squeue` without writing it, read `~/.sml/logs/$JOB/log.out`.
+**2. Wait until it is ready.** The URL file appears only once the server answers; loading can take half an hour. If the job leaves `squeue` without writing it, read `$LOGS/log.out`.
 
 ```bash
-cat ~/.sml/logs/$JOB/endpoint_url      # http://<node>:8080/v1 (port 8090 with replicas)
-URL=$(cat ~/.sml/logs/$JOB/endpoint_url)
+LOGS=$(scontrol show job --oneliner $JOB | grep -o 'WorkDir=[^ ]*' | cut -d= -f2)/logs/$JOB    # also printed at submission
+cat $LOGS/endpoint_url      # http://<node>:8080/v1 (port 8090 with replicas)
+URL=$(cat $LOGS/endpoint_url)
 ```
 
 **3. Launch the evals**, one command per benchmark, each submitting its own jobs (for many benchmarks use [one eval job](#a-whole-suite-against-several-models) instead). They need no GPU, but Clariden's partitions give every job a whole node. The server needs no key: `TARGET_API_KEY=local` (lm-eval: `OPENAI_API_KEY=local`) keeps your CSCS key from being sent to it.
@@ -198,7 +199,7 @@ sbatch                       scripts/direct_serving/job.py
 - **End**: status 1 if the server died or any command failed; a failed command does not stop the next one.
 - **Suite**: a setup's `launch` block (checkpoint, serving EDF, nodes, time, parallelism) and `serving` arguments are read by `--suite` and `--setup` ([docs/suites.md](docs/suites.md)).
 
-Run it from this checkout (on storage the compute nodes see) on a Clariden login node, with `scripts/direct_serving/job.sh` (it builds its own pinned venv: nothing to install by hand). `--submit` submits and prints the job id; without it the job script is printed. Logs are in `~/.sml/logs/<job id>/` (`--workdir` changes it): `log.out` for the commands, `replica_0.out`/`.err` for the server.
+Run it from this checkout (on storage the compute nodes see) on a Clariden login node, with `scripts/direct_serving/job.sh` (it builds its own pinned venv: nothing to install by hand). `--submit` submits and prints the job id; without it the job script is printed. Logs are in `<run folder>/logs/<job id>/` ([artifacts](docs/artifacts.md)): `log.out` for the commands, `replica_0.out`/`.err` for the server.
 
 **A model by hand**: Qwen3-32B on one node, Inspect and lm-eval, 3 samples each. lm-eval needs a Hugging Face name or path as `--tokenizer`, not the served name.
 
@@ -274,6 +275,6 @@ evals-post-train/
 ├── configs/               # sampling_defaults.json, agent_allowlists.json, suites/ (comparison definitions), export mappings
 ├── containers/            # Enroot/Pyxis configs (serving images, env_vllm_apertus2.toml for Apertus 2) and the prebuilt evaluation image (Dockerfile.eval)
 ├── requirements/          # Dependencies per framework environment: .txt (edited) and .lock (generated; see CONTRIBUTING.md for what installs which)
-├── docs/                  # One doc per framework, plus direct-serving.md, results.md, sampling.md, thinking.md, suites.md, kimina.md and repeated_sampling.md
+├── docs/                  # One doc per framework, plus direct-serving.md, results.md, sampling.md, thinking.md, suites.md, kimina.md, artifacts.md and repeated_sampling.md
 └── tests/
 ```

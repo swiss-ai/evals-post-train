@@ -33,10 +33,10 @@ JUDGE_LLM = "openai/openai/gpt-oss-120b"  # the tau2 user and retail's NL-assert
 JUDGE_BASE = "http://helper:8080/v1"  # where it is reached (--helper-url), whatever serves the agent
 
 
-def without_results_dir(suite):
-    """A copy of `suite` writing to the default logs/ layout: the tests of the row flags don't depend on where results go."""
+def without_artifacts_dir(suite):
+    """A copy of `suite` writing under the default artifacts dir (ARTIFACTS_DIR, /art in these tests)."""
     suite = copy.deepcopy(suite)
-    suite.pop("results_dir", None)
+    suite.pop("artifacts_dir", None)
     return suite
 
 
@@ -54,7 +54,9 @@ class SuiteTests(unittest.TestCase):
         patcher = mock.patch.dict(os.environ)
         patcher.start()
         self.addCleanup(patcher.stop)
-        os.environ.pop("LOGS_ROOT", None)  # the default paths are the repo's, whatever the caller exported
+        os.environ.pop("LOGS_ROOT", None)  # the paths are these, whatever the caller exported
+        os.environ.pop("MODEL_SERVE_ID", None)
+        os.environ["ARTIFACTS_DIR"] = "/art"
 
     def test_every_shipped_suite_is_valid(self):
         names = suites.suite_names()
@@ -439,17 +441,20 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(qwen_lm_eval[qwen_lm_eval.index("--api-model-name") + 1], "qwen")
 
     def test_tau2_rows_are_one_sbatch_per_domain_with_the_agents_thinking_flags(self):
-        suite = without_results_dir(suites.load(SUITE))
+        suite = without_artifacts_dir(suites.load(SUITE))
         rows = {(r["setup"], r["label"]): r["argv"] for r in suites.commands(
             suite, {"chonk-lc-16k-v0.2-sft": "chonk", "qwen3-32b-thinking": "qwen"}, api_base_url="http://x/v1",
             limit=2, qos="highprio", partition="highprio", helper_url=JUDGE_BASE)}
         domains = ["airline", "retail", "telecom", "banking_knowledge"]
         for domain in domains:
             argv = rows["chonk-lc-16k-v0.2-sft", f"tau2-bench {domain}"]
-            self.assertEqual(argv, ["sbatch", "--qos=highprio", "--partition=highprio", "scripts/custom/run_tau2_bench.sbatch",
+            run = f"/art/{suite['name']}/chonk"
+            self.assertEqual(argv, ["sbatch", "--qos=highprio", "--partition=highprio", f"--output={run}/logs/%j/%x.out",
+                                    f"--error={run}/logs/%j/%x.err", "scripts/custom/run_tau2_bench.sbatch",
                                     "--domain", domain, "--model", "chonk", "--api-base-url", "http://x/v1",
                                     "--limit", "2", "--sampling-profile", suites.sampling_for(suite, "chonk-lc-16k-v0.2-sft", domain),
-                                    "--out-dir", f"logs/tau2/{suite['name']}/chonk/{domain}",
+                                    "--artifacts-dir", f"/art/{suite['name']}", "--model-serve-id", "chonk",
+                                    "--out-dir", f"{run}/results/tau2/{domain}",
                                     "--reasoning-effort", "high", "--max-concurrency", "64", "--user-llm", JUDGE_LLM, "--user-api-base-url", JUDGE_BASE, "--user-llm-args", USER_LLM_ARGS]
                              + (["--retrieval-config", "bm25"] if domain == "banking_knowledge" else [])
                              + (["--judge-llm", JUDGE_LLM, "--judge-api-base-url", JUDGE_BASE, "--judge-llm-args", USER_LLM_ARGS] if domain in ("airline", "retail") else []))
@@ -471,7 +476,7 @@ class SuiteTests(unittest.TestCase):
             self.assertNotIn("--wandb-project", row["argv"])
 
     def test_sbatch_rows_write_to_their_own_log_dir(self):
-        suite = without_results_dir(suites.load(SUITE))
+        suite = without_artifacts_dir(suites.load(SUITE))
         flag = {"inspect": "--out-dir", "evalscope": "--out-dir", "harbor": "--out-dir", "bfcl": "--out-dir", "tau2": "--out-dir"}
         seen = set()
         for row in suites.commands(suite, {"chonk-lc-16k-v0.2-sft": "chonk"}, helper_url=JUDGE_BASE):
@@ -486,27 +491,25 @@ class SuiteTests(unittest.TestCase):
                 task = argv[argv.index("--domain") + 1]
             else:
                 task = argv[argv.index("--task") + 1] if "--task" in argv else argv[argv.index("--benchmark") + 1]
-            expected = f"logs/{row['framework']}/{suite['name']}/chonk/{task}"
+            expected = f"/art/{suite['name']}/chonk/results/{row['framework']}/{task}"
             self.assertEqual(argv[argv.index(flag[row["framework"]]) + 1], expected)
             seen.add(expected)
-        self.assertIn(f"logs/bfcl/{suite['name']}/chonk/bfcl_v4", seen)
+        self.assertIn(f"/art/{suite['name']}/chonk/results/bfcl/bfcl_v4", seen)
 
-    def test_logs_root_moves_the_default_output_of_every_launch(self):
+    def test_the_old_ways_to_place_output_are_refused(self):
         suite = suites.load(SUITE)
-        suite.pop("results_dir", None)
+        with self.assertRaisesRegex(ValueError, "results_dir is now artifacts_dir"):
+            suites.validate({**suite, "results_dir": "/old"})
         os.environ["LOGS_ROOT"] = "/scratch/logs"
-        for row in suites.commands(suite, {"chonk-lc-16k-v0.2-sft": "chonk"}, helper_url=JUDGE_BASE):
-            argv = row["argv"]
-            for flag in ("--out-dir", "--logs-root"):
-                if flag in argv:
-                    self.assertTrue(argv[argv.index(flag) + 1].startswith("/scratch/logs/"), argv)
+        with self.assertRaisesRegex(ValueError, "LOGS_ROOT is gone"):
+            suites.commands(suite, {"chonk-lc-16k-v0.2-sft": "chonk"}, helper_url=JUDGE_BASE)
 
     def test_every_runner_takes_the_flags_the_suite_passes_it(self):
         # suites.RUNNERS is the one place the runners differ; the scripts must agree with it.
         repo = Path(__file__).resolve().parents[1]
         for framework, runner in suites.RUNNERS.items():
             text = (repo / runner.script).with_suffix(".sh").read_text()  # the .sbatch files forward to the .sh
-            wanted = {"--model", "--api-base-url", "--limit", runner.task_flag}
+            wanted = {"--model", "--api-base-url", "--limit", "--artifacts-dir", "--model-serve-id", runner.task_flag}
             wanted |= {runner.out_flag} if runner.out_flag else set()
             wanted |= {"--wandb-project", "--no-wandb"} if runner.wandb else set()
             wanted |= {"--sampling-profile"} if runner.sampling_profile else set()
@@ -514,25 +517,29 @@ class SuiteTests(unittest.TestCase):
             for flag in sorted(wanted):
                 self.assertRegex(text, rf"(?m)^\s*(?:--[a-z-]+\|)*{flag}[|)]", f"{framework} does not parse {flag}")
 
-    def test_results_dir_holds_results_and_slurm_files(self):
+    def test_a_models_rows_share_one_run_folder(self):
         suite = suites.load(SUITE)
-        root = suite["results_dir"]
-        for row in suites.commands(suite, {"chonk-lc-16k-v0.2-sft": "chonk"}, helper_url=JUDGE_BASE):
-            argv = row["argv"]
-            if row["framework"] == "lm_eval":
-                self.assertEqual(argv[argv.index("--logs-root") + 1], root)
-                continue
-            self.assertIn(f"--output={root}/slurm/%x_%j.out", argv)
-            self.assertIn(f"--error={root}/slurm/%x_%j.err", argv)
-            self.assertTrue(argv[argv.index("--out-dir") + 1].startswith(f"{root}/{row['framework']}/chonk/"))
+        for chosen, root in ((None, suite["artifacts_dir"]), ("/mine", "/mine")):
+            run = f"{root}/swiss-ai-chonk"  # the served name, folder-safe
+            for row in suites.commands(suite, {"chonk-lc-16k-v0.2-sft": "swiss-ai/chonk"}, helper_url=JUDGE_BASE, artifacts_dir=chosen):
+                argv = row["argv"]
+                self.assertEqual(argv[argv.index("--artifacts-dir") + 1], root)
+                self.assertEqual(argv[argv.index("--model-serve-id") + 1], "swiss-ai-chonk")
+                self.assertEqual(row["run_dir"], run)
+                if row["framework"] == "lm_eval":
+                    continue
+                self.assertIn(f"--output={run}/logs/%j/%x.out", argv)
+                self.assertIn(f"--error={run}/logs/%j/%x.err", argv)
+                self.assertTrue(argv[argv.index("--out-dir") + 1].startswith(f"{run}/results/{row['framework']}/"))
 
     def test_bfcl_rows_run_the_custom_runner(self):
-        suite = without_results_dir(suites.load(SUITE))
+        suite = without_artifacts_dir(suites.load(SUITE))
         rows = {r["label"]: r["argv"] for r in suites.commands(
             suite, {"chonk-lc-16k-v0.2-sft": "chonk"}, api_base_url="http://x/v1", limit=2, qos="highprio", helper_url=JUDGE_BASE)}
         for label, version in (("BFCL v3", "v3"), ("BFCL v4", "v4")):
             argv = rows[label]
-            self.assertEqual(argv[:3], ["sbatch", "--qos=highprio", "scripts/custom/run_bfcl.sbatch"])
+            self.assertEqual(argv[:2], ["sbatch", "--qos=highprio"])
+            self.assertEqual(argv[4], "scripts/custom/run_bfcl.sbatch")  # after --output and --error
             self.assertEqual(argv[argv.index("--version") + 1], version)
             self.assertEqual(argv[argv.index("--model") + 1], "chonk")
             self.assertEqual(argv[argv.index("--api-base-url") + 1], "http://x/v1")
@@ -635,8 +642,8 @@ class SuiteTests(unittest.TestCase):
                                       "--limit", "2", "--no-wandb", "--partition", "debug", "--time", "01:00:00")
 
         self.assertEqual(code, 0, err)
-        self.assertEqual(argv[:9], ["scripts/direct_serving/job.sh", "--suite", SUITE, "--setup", "chonk-lc-16k-v0.2-sft",
-                                    "--served-model-name", "chonk", "--parallel", "3"])
+        self.assertEqual(argv[:11], ["scripts/direct_serving/job.sh", "--suite", SUITE, "--setup", "chonk-lc-16k-v0.2-sft",
+                                     "--served-model-name", "chonk", "--model-serve-id", "chonk", "--parallel", "3"])
         self.assertIn(["--partition", "debug"], [argv[i:i + 2] for i in range(len(argv) - 1)])
         parallel = [argv[i + 1] for i, a in enumerate(argv) if a == "--eval"]
         serial = [argv[i + 1] for i, a in enumerate(argv) if a == "--serial-eval"]

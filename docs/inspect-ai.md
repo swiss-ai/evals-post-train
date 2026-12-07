@@ -151,7 +151,7 @@ scripts/inspect_ai/run_inspect_eval.sh --task ifeval \
 
 The model under test is passed straight through as an Inspect-native model string, or, when `--api-base-url` is given, wrapped through Inspect's generic `openai-api` provider (the same OpenAI-compatible endpoints this pipeline evaluates with `--backend openai`). Model roles (`--model-role role=model`, repeatable) and extra task parameters (`--task-arg key=value`, repeatable) cover needs like tau2's user simulator or an LLM-as-judge grader; each role's provider credentials (e.g. `OPENAI_API_KEY`) are your responsibility. See `scripts/inspect_ai/run_inspect_eval.sh --help` for all options.
 
-Results are **not** viewed at inspect.aisi.org.uk, which is Inspect's documentation site. Logs land as `.eval` files under `logs/inspect/<name>/`; view them with `inspect view --log-dir logs/inspect/<name>`.
+Results are **not** viewed at inspect.aisi.org.uk, which is Inspect's documentation site. Logs land as `.eval` files under `results/inspect/<name>/` in the model's [run folder](artifacts.md); view them with `inspect view --log-dir <that folder>`.
 
 #### Chat template
 

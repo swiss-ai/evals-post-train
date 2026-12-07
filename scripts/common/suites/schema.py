@@ -90,6 +90,8 @@ def _no_reserved(where, framework, setup, items):
 def validate(suite):
     """Raise ValueError naming the broken field; return the suite otherwise."""
     profiles = sampling.read_config()["profiles"]
+    if "results_dir" in suite:
+        raise ValueError("results_dir is now artifacts_dir: rename it")
     for key in ("name", "title", "description", "benchmarks", "setups"):
         if key not in suite:
             raise ValueError(f"suite is missing {key!r}")

@@ -13,11 +13,13 @@ import argparse
 import getpass
 import grp
 import os
+import re
 import shlex
+import subprocess
 import sys
-from pathlib import Path
 from typing import NamedTuple
 
+from scripts.common import artifacts
 from scripts.direct_serving.eval_steps import (
     DEFAULT_MOUNTS,
     HEALTH_POLL_SECONDS,
@@ -26,6 +28,7 @@ from scripts.direct_serving.eval_steps import (
     checked_image_commit,
     emit,
     eval_edf,
+    exports,
     fill,
     mount_unless_held,
     preamble,
@@ -65,10 +68,10 @@ take_turn() {
 }
 end_turn() { rmdir "$turn"; }
 
-# attach <server job id>: wait for its URL, then export it as $EVAL_API_BASE_URL and watch the job.
+# attach <server job id> <its logs/<job id>/>: wait for its URL, then export it as $EVAL_API_BASE_URL and watch the job.
 attach() {
     server_job=$1
-    server_logs=@@LOGS@@/$server_job
+    server_logs=$2
     echo "Waiting for the server of job $server_job"
     while :; do
         if server_ended "$server_job"; then
@@ -119,7 +122,7 @@ class Server(NamedTuple):
 def render(
     *,
     servers: list[Server],
-    server_logs: str,
+    server_logs: dict[str, str],
     image_commit: str,
     mounts: list[str],
     account: str,
@@ -130,9 +133,10 @@ def render(
     cancel_servers: bool = False,
     reservation: str | None = None,
     qos: str | None = None,
+    variables: dict[str, str] | None = None,
 ) -> str:
-    """The whole job script. `server_logs` is the directory with the server jobs' logs/<job id>/. The job starts
-    once every server job has started."""
+    """The whole job script. `server_logs` maps each server's job id to its logs/<job id>/; `variables` are set for
+    the eval commands. The job starts once every server job has started."""
     options = [
         f"--job-name={job_name}", f"--account={account}", f"--partition={partition}", f"--time={time}", "--nodes=1",
         "--dependency=after:" + ":".join(server.job for server in servers),
@@ -141,7 +145,7 @@ def render(
     ]  # fmt: skip
     groups, commands = [], []
     for server in servers:
-        steps = [f"    attach {server.job} || exit 1"]
+        steps = [f"    attach {server.job} {shlex.quote(server_logs[server.job])} || exit 1"]
         if server.evals or server.serial_evals:
             steps.append(run_calls(parallel, server.evals, server.serial_evals, first=len(commands) + 1))
         commands += [*server.evals, *server.serial_evals]
@@ -152,12 +156,12 @@ def render(
     return (
         "\n".join(["#!/bin/bash", *(f"#SBATCH {option}" for option in options)])
         + "\n"
+        + exports(**(variables or {}))
         + preamble(eval_edf(image_commit, mounts), commands, PENDING_URL, refusal="Not running anything")
         + fill(
             _SCRIPT,
             RUN_EVAL=run_eval_function(),
             SCHEDULE=SCHEDULE,
-            LOGS=shlex.quote(server_logs),
             POLL=str(HEALTH_POLL_SECONDS),
             WATCH=str(SERVER_WATCH_SECONDS),
             CANCEL=str(int(cancel_servers)),
@@ -178,6 +182,15 @@ def servers_of(evals: list[list[str]], serial_evals: list[list[str]], exclusive_
     if not servers:
         raise ValueError("give at least one --eval, --serial-eval or --exclusive-eval")
     return list(servers.values())
+
+
+def server_logs_of(job: str) -> str:
+    """The logs/<job id>/ of a --serve-only job, in the run folder Slurm started it in."""
+    shown = subprocess.run(["scontrol", "show", "job", "--oneliner", job], capture_output=True, text=True, check=False)
+    found = re.search(r"\bWorkDir=(\S+)", shown.stdout)
+    if shown.returncode or not found:
+        raise RuntimeError(f"Slurm does not say where job {job} runs: {shown.stderr.strip() or 'no WorkDir'}")
+    return os.path.join(found.group(1), "logs", job)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -228,11 +241,17 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(error))
     user = getpass.getuser()
     job_name = args.job_name or f"eval-{user}"
+    try:
+        root = artifacts.artifacts_dir(args.artifacts_dir)
+        serve_id = artifacts.model_serve_id(job_name, args.model_serve_id)
+        server_logs = {server.job: server_logs_of(server.job) for server in servers}
+    except (ValueError, RuntimeError, OSError) as error:
+        parser.error(str(error))
     script = render(
         servers=servers,
-        server_logs=str(Path(args.workdir).resolve() / "logs"),
+        server_logs=server_logs,
         image_commit=checked_image_commit(args.eval_image_commit),
-        mounts=[*DEFAULT_MOUNTS, *(held for path in args.mount for held in mount_unless_held(path, user))],
+        mounts=[*DEFAULT_MOUNTS, *(held for path in (root, *args.mount) for held in mount_unless_held(path, user))],
         account=args.account or grp.getgrgid(os.getgid()).gr_name,
         partition=args.partition,
         time=args.time,
@@ -241,8 +260,9 @@ def main(argv: list[str] | None = None) -> int:
         cancel_servers=args.cancel_servers,
         reservation=args.reservation,
         qos=args.qos,
+        variables={"ARTIFACTS_DIR": root},
     )
-    return emit(script, job_name, args)
+    return emit(script, job_name, os.path.join(root, serve_id), args)
 
 
 if __name__ == "__main__":
