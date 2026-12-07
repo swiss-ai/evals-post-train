@@ -113,8 +113,9 @@
 #   OPENSANDBOX_API_KEY  --sandbox opensandbox: key for the OpenSandbox server.
 #   OPENSANDBOX_DOMAIN   --sandbox opensandbox: the server (default: Breithorn's Kata endpoint).
 #
-# The run exits non-zero when any trial ended without a verifier reward (an infrastructure
-# failure, listed under evaluation_errors in summary.json): its benchmark's score is incomplete.
+# The run exits non-zero when any trial could not be scored (no verifier reward, or a failure that is
+# not the model's; listed under evaluation_errors in summary.json): its benchmark's score is
+# incomplete. Run it again with the same --out-dir to redo those trials.
 #
 # Examples:
 #   scripts/harbor/run_harbor_eval.sh --benchmark swe_bench,terminal_bench_2 --gold --limit 2

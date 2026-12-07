@@ -41,14 +41,6 @@ def tau2_results(n_tasks: int, n_done: int) -> dict:
     }
 
 
-def trial(reward: float, error: str = "", message: str = "", tokens: int | None = 10) -> dict:
-    return {
-        "verifier_result": {"rewards": {"reward": reward}},
-        "exception_info": {"exception_type": error, "exception_message": message} if error else None,
-        "agent_result": {"n_output_tokens": tokens},
-    }
-
-
 class SuiteExportTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -66,12 +58,8 @@ class SuiteExportTest(unittest.TestCase):
         self.assertEqual(self.out.parent, self.run_dir / "eee_export")
         return exported, left_out
 
-    def harbor_run(self, trials=None, **result):
-        row = self.run_dir / "results/harbor/swe_bench_openhands"
-        trials = trials or [trial(0.0)] * 6
-        write(row / "summary.json", harbor_summary(n_trials=len(trials), **result))
-        for index, one in enumerate(trials):
-            write(row / f"jobs/swe_bench_openhands/t{index}/result.json", one)
+    def harbor_run(self, **result):
+        write(self.run_dir / "results/harbor/swe_bench_openhands/summary.json", harbor_summary(**result))
 
     def record(self, row):
         (path,) = (self.out / row / "eee").rglob("*.json")
@@ -147,17 +135,6 @@ class SuiteExportTest(unittest.TestCase):
         self.assertIn("47 of 50", left_out["retail"])
         names = [r["metric_config"]["metric_name"] for r in self.record("airline")["evaluation_results"]]
         self.assertFalse([name for name in names if "excluding" in name])
-
-    def test_a_crash_that_is_not_the_models_leaves_the_harbor_row_out(self):
-        models = [trial(1.0, "NonZeroAgentExitCodeError"), trial(0.0, "AgentTimeoutError"),
-                  trial(0.0, "NonZeroAgentExitCodeError", "400: maximum context length is 262144")]
-        self.harbor_run(models)
-        self.assertEqual(self.export(SWE)[0], ["swe_bench_openhands"])
-        self.harbor_run(models + [trial(0.0, "NonZeroAgentExitCodeError", "ConnectError", tokens=None),
-                                  trial(0.0, "AgentTimeoutError", tokens=0)])
-        exported, left_out = self.export(SWE)
-        self.assertEqual(exported, [])
-        self.assertIn("2 trials scored after a crash", left_out["swe_bench_openhands"])
 
     def test_incomplete_harbor_row_is_left_out(self):
         self.harbor_run(evaluation_errors=[{"task": "t"}])
