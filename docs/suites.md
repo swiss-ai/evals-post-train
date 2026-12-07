@@ -75,7 +75,7 @@ scripts/direct_serving/job.sh --model /capstor/store/cscs/swissai/infra01/hf_mod
   --framework-args '--tensor-parallel-size 4 --max-model-len 131072' --serve-only --submit
 ```
 
-Pass the URL it writes to `logs/<job id>/endpoint_url` in its [run folder](artifacts.md) ([serving only](direct-serving.md#serving-only-evals-in-jobs-of-their-own)) as `--judge-url`. The served name must stay `google/gemma-4-31B-it`, the one the rows ask for.
+Pass the URL it writes to `logs/<job id>/endpoint_url` in its [run folder](artifacts.md) ([serving only](direct-serving.md#serving-only-evals-in-jobs-of-their-own)) as `--judge-url`. The served name must stay `google/gemma-4-31B-it`, the one the rows ask for. `scancel` the judge job when the runs are done: `--cancel-servers` stops only the `--server` jobs.
 
 ## Every succeeded run is uploaded to W&B
 
