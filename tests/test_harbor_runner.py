@@ -535,6 +535,9 @@ class SummaryTest(unittest.TestCase):
                                "RuntimeError: Agent reached maximum iteration. Current iteration: 30",
                                "LLMContextWindowExceedError: Conversation history longer than the window"):
                 self.assertIsNone(error(d, log=stop(models_own)))
+            never_ends = stop("Timeout: litellm.Timeout: APITimeoutError - Request timed out.")
+            self.assertIsNone(error(d, log=never_ends))
+            self.assertEqual(error(d, log=retrying + "\n" + never_ends), "Timeout")
             self.assertEqual(error(d, log=gave_up), "STATUS$ERROR_LLM_INTERNAL_SERVER_ERROR")
             bad_gateway = stop("RuntimeError: There was an unexpected error while running the agent: BadGatewayError")
             self.assertEqual(error(d, log=bad_gateway), "RuntimeError")

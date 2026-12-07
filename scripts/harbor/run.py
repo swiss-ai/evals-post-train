@@ -16,7 +16,8 @@ OOM-killed, the build replay failed, the cluster API dropped out) is an evaluati
 not a wrong answer: it is listed under evaluation_errors and the run exits non-zero. Harbor
 also has the verifier grade what a failed agent left behind. A trial that did not pass is an
 evaluation error too if the agent exited with an error other than a context overflow, if
-OpenHands stopped on anything but a loop, its step limit or a context overflow, or if it timed out without a reply because the server
+OpenHands stopped on anything but a loop, its step limit, a context overflow or a request
+timeout without server errors, or if it timed out without a reply because the server
 failed (infrastructure_failure). A rerun into the same work dir runs the evaluation errors
 again; their folders are moved to <work-dir>/rerun/<benchmark>/<time>/.
 
@@ -692,7 +693,10 @@ def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[s
     log_file = trial_dir / "agent" / "openhands.txt"
     log = log_file.read_text(errors="replace") if log_file.exists() else ""
     if stops := OPENHANDS_STOP.findall(log):
-        return None if stops[-1].startswith(OPENHANDS_MODEL_STOPS) else stops[-1].split(":")[0].strip()
+        # A request timeout is a reply that never ended, unless the server was failing as well.
+        never_ended = stops[-1].startswith("Timeout:") and not OPENHANDS_SERVER_ERROR.search(log)
+        models = never_ended or stops[-1].startswith(OPENHANDS_MODEL_STOPS)
+        return None if models else stops[-1].split(":")[0].strip()
     # Rate limited, OpenHands waits until its time is up.
     if re.findall(r"to AgentState\.(\w+)", log)[-1:] == ["RATE_LIMITED"]:
         return "RateLimited"
