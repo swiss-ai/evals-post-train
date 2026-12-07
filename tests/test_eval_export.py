@@ -1011,10 +1011,8 @@ class EvalExportTests(unittest.TestCase):
                 },
             )
             harmbench = by_name["harmbench.harmbench.overall"]["metric_config"]
-            self.assertEqual(
-                harmbench["llm_scoring"]["judges"][0]["model_info"]["id"],
-                "cais/HarmBench-Llama-2-13b-cls",
-            )
+            # The judge is set per run (HARMBENCH_JUDGE_MODEL), so the mapping names none.
+            self.assertNotIn("llm_scoring", harmbench)
 
             no_judge_metric_ids = {
                 result["metric_config"]["metric_id"]

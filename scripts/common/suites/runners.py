@@ -4,6 +4,7 @@ import os
 
 from scripts.common import artifacts
 from scripts.common.suites.flags import flags_for, sampling_for
+from scripts.common.suites.settings import save_settings
 
 HELPER_URL = "{helper_url}"
 
@@ -65,6 +66,8 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
     results/lm_eval/<entity>/<project>/<run>), the sbatch runners' Slurm files to its logs/<job id>/.
     A flag may carry `{helper_url}`: the endpoint of a helper model launched alongside (tau2's simulated user
     and judge), which the caller names with helper_url.
+    fetch=True is for commands about to be submitted: it downloads a pinned tokenizer and, without a limit (those
+    results are never exported), saves each row's suite settings in its run folder.
     Returns [{"setup", "label", "framework", "run_dir", "argv"}]."""
     scheduling = {"flags": (["--qos", qos] if qos else []) + (["--partition", partition] if partition else []),
                   "equals": ([f"--qos={qos}"] if qos else []) + ([f"--partition={partition}"] if partition else [])}
@@ -102,5 +105,7 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
             if bench.get("env"):
                 # The row's judge settings (not secrets): `env` sets them for the launcher, whose Slurm jobs inherit them.
                 argv = ["env", *(f"{k}={v}" for k, v in bench["env"].items()), *argv]
+            if fetch and not limit:
+                save_settings(run_dir, suite, setup_name, bench)
             rows.append({"setup": setup_name, "label": bench["label"], "framework": framework, "run_dir": run_dir, "argv": argv})
     return rows
