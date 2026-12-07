@@ -116,31 +116,32 @@ class RequireGenerativeTests(unittest.TestCase):
                 cwd=REPO_ROOT, env={"PYTHONPATH": tmp}, capture_output=True, text=True,
             )
 
-    def test_prefills_need_a_template_that_keeps_the_reasoning_before_them(self) -> None:
-        def keeps(messages):
-            return f"<think>{messages[-1]['reasoning_content']}</think>{messages[-1]['content']}"
+    def test_prefills_need_a_template_the_harness_can_hand_the_reasoning_back_to(self) -> None:
+        # The rule itself is the harness's (and tested there); here, what it is asked and what each answer means.
+        tokenizer = SimpleNamespace(chat_template="template")
 
-        def drops(messages):
-            return f"<think></think>{messages[-1]['content']}"
-
-        def refuses(messages):
+        def refuses():
             raise ValueError("no")
 
-        declared = "{% set outer_token = '</think>' %}"
-        for render, close, declares, expected in (
-            (keeps, "</think>", "", True), (keeps, None, declared, True), (keeps, None, "", False),
-            (keeps, "</other>", "", False), (drops, "</think>", "", False), (refuses, "</think>", "", False),
+        for form, tokens, expected in (
+            (lambda: False, ("<w>", "<x>"), True), (lambda: True, ("<w>", "<x>"), True),
+            (lambda: None, ("<w>", "<x>"), False), (refuses, ("<w>", "<x>"), False),
+            (lambda: True, ("<w>", ""), False),  # no close token: not asked
         ):
-            tokenizer = SimpleNamespace(chat_template=declares,
-                                        apply_chat_template=lambda messages, render=render, **_: render(messages))
+            asked = []
             modules = {
                 "transformers": SimpleNamespace(AutoTokenizer=SimpleNamespace(from_pretrained=lambda *a, **k: tokenizer)),
                 "lm_eval": SimpleNamespace(), "lm_eval.models": SimpleNamespace(),
+                "lm_eval.models.api_models": SimpleNamespace(PrefixedChat=lambda prompt, head, markers: markers),
+                "lm_eval.models.openai_completions": SimpleNamespace(LocalChatCompletion=SimpleNamespace(
+                    _client_render=lambda *a, **k: "",
+                    _replay_form=lambda model, held, render, form=form: asked.append(held) or form())),
                 "lm_eval.models.utils": SimpleNamespace(
-                    detect_think_end_token=lambda text: "</think>" if "outer_token" in text else None),
+                    resolve_think_tokens=lambda template, autodetect, start, end: (start, end)),
             }
-            with self.subTest(render=render.__name__, close=close), unittest.mock.patch.dict(sys.modules, modules):
-                self.assertEqual(replays_reasoning("/ckpt", close), expected)
+            with self.subTest(tokens=tokens, expected=expected), unittest.mock.patch.dict(sys.modules, modules):
+                self.assertEqual(replays_reasoning("/ckpt", *tokens, False), expected)
+                self.assertEqual(asked, [tokens] if tokens[1] else [])
 
     def test_stops_on_a_loglikelihood_task(self) -> None:
         refused = self._run("--tasks", "gsm8k,hellaswag", "--require-generative")

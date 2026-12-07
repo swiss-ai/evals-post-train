@@ -598,15 +598,17 @@ class LaunchFlowTests(unittest.TestCase):
         start = SBATCH.index('SORT_PREFILLS=""')
         script = SBATCH[start: SBATCH.index("\n    fi\n", start) + len("\n    fi\n")]
         api = {"MODEL": "m", "API_BASE_URL": "http://host:8000", "TOKENIZER": "/ckpt", "MAX_LENGTH": "65536"}
-        def flags(close: str) -> str:
-            return f"--prefill-tokenizer '/ckpt' --close-token '{close}'"
+        def flags(start: str, close: str, autodetect: str) -> str:
+            return (f"--prefill-tokenizer '/ckpt' --open-token '{start}' --close-token '{close}'"
+                    f" --autodetect '{autodetect}'")
 
-        for env, flag in (({"THINK_END_TOKEN": "<|x|>"}, flags("<|x|>")), ({}, ""),
-                          ({"AUTODETECT_THINK_TOKENS": "true"}, flags("")),
+        for env, flag in (({"THINK_END_TOKEN": "<|x|>"}, flags("", "<|x|>", "False")), ({}, ""),
+                          ({"THINK_START_TOKEN": "<|w|>", "THINK_END_TOKEN": "<|x|>"}, flags("<|w|>", "<|x|>", "False")),
+                          ({"AUTODETECT_THINK_TOKENS": "true"}, flags("", "", "True")),
                           ({"CHAT_FORMAT": "apertus2"}, "")):  # apertus2 runs can set neither
             with self.subTest(env=env):
                 built = job_settings.build({**api, **env})[0]
-                names = ("THINK_END_TOKEN", "AUTODETECT_THINK_TOKENS", "TOKENIZER")
+                names = ("THINK_START_TOKEN", "THINK_END_TOKEN", "AUTODETECT_THINK_TOKENS", "TOKENIZER")
                 done = subprocess.run(["bash", "-euc", script + 'echo "$SORT_PREFILLS"'], capture_output=True,
                                       text=True, check=True,
                                       env={"PATH": "/usr/bin:/bin", "SORT_ENDPOINT": "auto",
