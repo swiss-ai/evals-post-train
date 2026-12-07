@@ -44,7 +44,9 @@ class EndpointKeyTest(unittest.TestCase):
         self.assertEqual(endpoint_key(self.UNLIMITED, "JUDGE_API_KEY=other;").stdout, "personal")
 
     def test_a_server_of_ones_own_gets_no_cscs_key(self):
-        self.assertEqual(endpoint_key("http://nid001234:8000/v1").stdout, "unset")
+        self.assertEqual(endpoint_key("http://nid001234:8000/v1").stdout, "local")
+        self.assertEqual(endpoint_key("http://nid001234:8000/v1", "JUDGE_API_KEY=mine;").stdout, "mine")
+        self.assertEqual(endpoint_key("").stdout, "unset")
 
     def test_a_missing_gateway_key_stops_the_run(self):
         result = endpoint_key(self.UNLIMITED, "CSCS_SERVING_API_PERSONAL=;")

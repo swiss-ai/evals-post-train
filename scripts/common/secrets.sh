@@ -55,14 +55,16 @@ serving_key() {
     printf '%s' "${!name:-}"
 }
 
-# export_endpoint_key <NAME> <url>: for a helper model (judge, simulated user) on a CSCS gateway,
-# exports NAME, the variable its tool reads, as that gateway's key. Any other URL (a server of your
-# own) gets no CSCS key: NAME keeps what it holds.
+# export_endpoint_key <NAME> <url>: for a helper model (judge, simulated user) at <url>, exports NAME,
+# the variable its tool reads. A CSCS gateway gets its key. Any other URL (a server of your own) gets no
+# CSCS key: NAME keeps what it holds, else "local" -- left unset, the tool would fall back to a CSCS key
+# (lm-eval's judges) or not run (LTB). Without a URL nothing changes.
 export_endpoint_key() {
     case "$2" in
         https://api.inference.cscs.ch|https://api.inference.cscs.ch/*) ;;
         https://api.swissai.svc.cscs.ch|https://api.swissai.svc.cscs.ch/*) ;;
-        *) return 0 ;;
+        "") return 0 ;;
+        *) printf -v "$1" '%s' "${!1:-local}"; export "${1?}"; return 0 ;;
     esac
     local key
     key=$(cscs_key_name "$2")

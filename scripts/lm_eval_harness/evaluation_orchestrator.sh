@@ -152,7 +152,7 @@ _eval_create_run_config() {
         --field "api_chat_endpoint=${API_CHAT_ENDPOINT:-false}"
         --field "judge_mode=${JUDGE_MODE:-none}"
         --field "judge_args=${JUDGE_EXTRA_ARGS:-}"
-        --field "judge_model_prefix=${JUDGE_MODEL_PREFIX:-}"
+        --field "judge_model_prefix=${JUDGE_MODEL_PREFIX:-${USER:-}}"
     )
     # Only when set: run_config_matches() compares exactly, so an always-present field
     # would make every earlier result look foreign and rerun it.

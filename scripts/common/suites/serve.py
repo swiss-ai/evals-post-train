@@ -13,7 +13,7 @@ API_PLACEHOLDER = "__EVAL_API_BASE_URL__"
 
 
 def eval_commands(suite, setup_name, served, frameworks=(), tasks=(), limit=None, no_wandb=False, helper_url=None, fetch=False,
-                  exclusive=(), artifacts_dir=None):
+                  exclusive=(), artifacts_dir=None, judge_url=None):
     """The shell commands of the suite's benchmarks (those of `frameworks` and `tasks` if given), each running its runner
     against $EVAL_API_BASE_URL, in table order: (those that may run beside others, those that run one at a time, those of
     the `exclusive` frameworks, which an eval job runs for one server at a time).
@@ -23,7 +23,7 @@ def eval_commands(suite, setup_name, served, frameworks=(), tasks=(), limit=None
     if not keep:
         raise ValueError("no benchmark of the suite matches --framework/--task")
     rows = commands({**suite, "benchmarks": keep}, {setup_name: served}, API_PLACEHOLDER, None, limit, no_wandb,
-                    fetch=fetch, helper_url=helper_url, artifacts_dir=artifacts_dir)
+                    fetch=fetch, helper_url=helper_url, artifacts_dir=artifacts_dir, judge_url=judge_url)
     parallel, serial, apart = [], [], []
     for row in rows:
         command = shlex.join(row["argv"]).replace(API_PLACEHOLDER, '"$EVAL_API_BASE_URL"')
