@@ -517,7 +517,10 @@ class SummaryTest(unittest.TestCase):
             return run.evaluation_error(trial, False, Path(trial_dir))
 
         crashed, timeout = "NonZeroAgentExitCodeError", "AgentTimeoutError"
-        gave_up = "ERROR: loop.py:32 - STATUS$ERROR_LLM_INTERNAL_SERVER_ERROR"
+        def stop(reason):
+            return f"\x1b[92m12:43:59 - openhands:ERROR\x1b[0m: loop.py:32 - {reason}\n"
+
+        gave_up = stop("STATUS$ERROR_LLM_INTERNAL_SERVER_ERROR")
         retrying = "ERROR: retry_mixin.py:105 - litellm.InternalServerError: Connection error.. Attempt #1"
         overflow = "This model's maximum context length is 32768 tokens"
         with tempfile.TemporaryDirectory() as d:
@@ -528,7 +531,16 @@ class SummaryTest(unittest.TestCase):
             self.assertIsNone(error(d, timeout))  # a first reply that never ended
             self.assertIsNone(error(d, crashed, f"command\nstdout: {overflow}\nstderr: "))
             self.assertIsNone(error(d, "RuntimeError", "closing the sandbox failed"))
-            self.assertEqual(error(d, log=gave_up), "ModelServerError")
+            for models_own in ("AgentStuckInLoopError: Agent got stuck in a loop",
+                               "RuntimeError: Agent reached maximum iteration. Current iteration: 30",
+                               "LLMContextWindowExceedError: Conversation history longer than the window"):
+                self.assertIsNone(error(d, log=stop(models_own)))
+            self.assertEqual(error(d, log=gave_up), "STATUS$ERROR_LLM_INTERNAL_SERVER_ERROR")
+            bad_gateway = stop("RuntimeError: There was an unexpected error while running the agent: BadGatewayError")
+            self.assertEqual(error(d, log=bad_gateway), "RuntimeError")
+            self.assertEqual(error(d, log=stop("NotFoundError: no such model")), "NotFoundError")
+            limited = "Setting agent state from AgentState.RUNNING to AgentState.RATE_LIMITED"
+            self.assertEqual(error(d, timeout, tokens=9, log=limited), "RateLimited")
             self.assertEqual(error(d, timeout, log=retrying), timeout)
             self.assertEqual(error(d, timeout, agent="opencode"), timeout)
             self.assertEqual(error(d, crashed, "ConnectError"), crashed)

@@ -16,7 +16,7 @@ OOM-killed, the build replay failed, the cluster API dropped out) is an evaluati
 not a wrong answer: it is listed under evaluation_errors and the run exits non-zero. Harbor
 also has the verifier grade what a failed agent left behind. A trial that did not pass is an
 evaluation error too if the agent exited with an error other than a context overflow, if
-OpenHands gave up on the model server, or if it timed out without a reply because the server
+OpenHands stopped on anything but a loop, its step limit or a context overflow, or if it timed out without a reply because the server
 failed (infrastructure_failure). A rerun into the same work dir runs the evaluation errors
 again; their folders are moved to <work-dir>/rerun/<benchmark>/<time>/.
 
@@ -671,16 +671,16 @@ AGENT_EXIT_ERRORS = (
     "NonZeroAgentExitCodeError", "ApiError", "ApiRateLimitError", "ApiUsageLimitError", "ApiInternalServerError",
     "ApiOverloadedError", "ApiConnectionClosedError", "ApiResponseStalledError", "ApiProviderResourceNotFoundError",
     "ApiConnectionError", "AgentAuthenticationError", "ModelNotFoundError", "UnsupportedModelParametersError",
-    "NetworkConnectionError",
+    "NetworkConnectionError", "UnknownApiError",
 )
-# What OpenHands logs when it gives up on the model server; it then exits 0, so Harbor sees no error.
-OPENHANDS_GAVE_UP = re.compile(
-    r"loop\.py:\d+ - STATUS\$ERROR_LLM_(SERVICE_UNAVAILABLE|INTERNAL_SERVER_ERROR|AUTHENTICATION|OUT_OF_CREDITS)"
+# OpenHands exits 0 after stopping on an error, so Harbor sees none. These stops are the model's; any other
+# (the model server, the sandbox's runtime, or one not met yet) is not counted.
+OPENHANDS_STOP = re.compile(r"openhands:ERROR(?:\x1b\[0m)?: loop\.py:\d+ - (.*)")
+OPENHANDS_MODEL_STOPS = (
+    "AgentStuckInLoopError:", "RuntimeError: Agent reached maximum iteration", "LLMContextWindowExceedError:"
 )
 # A failed request that OpenHands is retrying. Not a request timeout: a reply that never ends gives one.
-OPENHANDS_SERVER_ERROR = re.compile(
-    r"retry_mixin\.py:\d+ - litellm\.(InternalServerError|APIConnectionError|ServiceUnavailableError|APIError)"
-)
+OPENHANDS_SERVER_ERROR = re.compile(r"retry_mixin\.py:\d+ - litellm\.(?!Timeout)\w+")
 
 
 def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[str]:
@@ -691,8 +691,11 @@ def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[s
         return None
     log_file = trial_dir / "agent" / "openhands.txt"
     log = log_file.read_text(errors="replace") if log_file.exists() else ""
-    if OPENHANDS_GAVE_UP.search(log):
-        return "ModelServerError"
+    if stops := OPENHANDS_STOP.findall(log):
+        return None if stops[-1].startswith(OPENHANDS_MODEL_STOPS) else stops[-1].split(":")[0].strip()
+    # Rate limited, OpenHands waits until its time is up.
+    if re.findall(r"to AgentState\.(\w+)", log)[-1:] == ["RATE_LIMITED"]:
+        return "RateLimited"
     error = trial.get("exception_info") or {}
     kind = error.get("exception_type")
     if kind == "AgentTimeoutError":
