@@ -493,9 +493,9 @@ class SummaryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as job:
             trials = {
                 "a__1": {"task_name": "a", "trial_name": "a__1", "verifier_result": {"rewards": {"reward": 1.0}}},
-                # An agent timeout still gets a verifier reward: a normal, scored trial.
+                # The model ran out of time: a normal, scored trial.
                 "b__1": {"task_name": "b", "trial_name": "b__1", "verifier_result": {"rewards": {"reward": 0.0}},
-                         "exception_info": {"exception_type": "AgentTimeoutError"}},
+                         "exception_info": {"exception_type": "AgentTimeoutError"}, "agent_result": {"n_output_tokens": 9}},
                 "c__1": {"task_name": "c", "trial_name": "c__1",
                          "exception_info": {"exception_type": "RuntimeError", "exception_message": "pod OOMKilled"}},
             }
@@ -506,6 +506,61 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual((summary["mean_reward"], summary["n_trials"], summary["n_scored"]), (0.5, 3, 2))
         self.assertEqual(summary["evaluation_errors"], [{"task": "c", "trial": "c__1", "error": "RuntimeError: pod OOMKilled"}])
         self.assertEqual(summary["errors_by_type"], {"RuntimeError": 1})
+
+    def test_which_unsolved_trials_count(self):
+        def error(trial_dir, kind=None, message="", reward=0.0, tokens=None, agent="openhands", log=""):
+            Path(trial_dir, "agent").mkdir(exist_ok=True)
+            Path(trial_dir, "agent", "openhands.txt").write_text(log)
+            trial = {"verifier_result": {"rewards": {"reward": reward}}, "agent_result": {"n_output_tokens": tokens},
+                     "agent_info": {"name": agent},
+                     "exception_info": {"exception_type": kind, "exception_message": message} if kind else None}
+            return run.evaluation_error(trial, False, Path(trial_dir))
+
+        crashed, timeout = "NonZeroAgentExitCodeError", "AgentTimeoutError"
+        def stop(reason):
+            return f"\x1b[92m12:43:59 - openhands:ERROR\x1b[0m: loop.py:32 - {reason}\n"
+
+        gave_up = stop("STATUS$ERROR_LLM_INTERNAL_SERVER_ERROR")
+        retrying = "ERROR: retry_mixin.py:105 - litellm.InternalServerError: Connection error.. Attempt #1"
+        overflow = "This model's maximum context length is 32768 tokens"
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(error(d))
+            self.assertIsNone(error(d, crashed, reward=1.0))
+            self.assertIsNone(error(d, log=gave_up, reward=1.0))
+            self.assertIsNone(error(d, timeout, tokens=9, log=retrying))
+            self.assertIsNone(error(d, timeout))  # a first reply that never ended
+            self.assertIsNone(error(d, crashed, f"command\nstdout: {overflow}\nstderr: "))
+            self.assertIsNone(error(d, "RuntimeError", "closing the sandbox failed"))
+            for models_own in ("AgentStuckInLoopError: Agent got stuck in a loop",
+                               "RuntimeError: Agent reached maximum iteration. Current iteration: 30",
+                               "LLMContextWindowExceedError: Conversation history longer than the window"):
+                self.assertIsNone(error(d, log=stop(models_own)))
+            never_ends = stop("Timeout: litellm.Timeout: APITimeoutError - Request timed out.")
+            self.assertIsNone(error(d, log=never_ends))
+            self.assertEqual(error(d, log=retrying + "\n" + never_ends), "Timeout")
+            self.assertEqual(error(d, log=gave_up), "STATUS$ERROR_LLM_INTERNAL_SERVER_ERROR")
+            bad_gateway = stop("RuntimeError: There was an unexpected error while running the agent: BadGatewayError")
+            self.assertEqual(error(d, log=bad_gateway), "RuntimeError")
+            self.assertEqual(error(d, log=stop("NotFoundError: no such model")), "NotFoundError")
+            limited = "Setting agent state from AgentState.RUNNING to AgentState.RATE_LIMITED"
+            self.assertEqual(error(d, timeout, tokens=9, log=limited), "RateLimited")
+            self.assertEqual(error(d, timeout, log=retrying), timeout)
+            self.assertEqual(error(d, timeout, agent="opencode"), timeout)
+            self.assertEqual(error(d, crashed, "ConnectError"), crashed)
+            # The words in the task, not in what the agent printed.
+            self.assertEqual(error(d, crashed, f"fix '{overflow}'\nstdout: killed\nstderr: "), crashed)
+
+    def test_unscored_trials_are_set_aside_for_a_rerun(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp, "job")
+            for name, trial in {"a__1": {"verifier_result": {"rewards": {"reward": 0.0}}},
+                                "b__1": {"exception_info": {"exception_type": "RuntimeError"}}}.items():
+                (job / name).mkdir(parents=True)
+                (job / name / "result.json").write_text(json.dumps(trial))
+            moved = run.set_aside_errors(job, False, Path(tmp, "aside"))
+            self.assertEqual(moved, [Path(tmp, "aside", "b__1")])
+            self.assertEqual([p.name for p in job.iterdir()], ["a__1"])
+            self.assertTrue((moved[0] / "result.json").exists())
 
     def test_named_metrics_without_reward(self):
         with tempfile.TemporaryDirectory() as job:
@@ -672,6 +727,35 @@ class MainTest(unittest.TestCase):
         self.assertNotIn("interrupted", summary["swe_bench"])
         self.assertTrue(summary["terminal_bench_2"]["interrupted"])
         self.assertEqual(summary["terminal_bench_2"]["mean_reward"], 1.0)
+
+
+class RerunTest(unittest.TestCase):
+    """A run into the same work dir redoes the unscored trials, if Harbor takes the job."""
+
+    def run_again(self, new_trial):
+        with tempfile.TemporaryDirectory() as d:
+            job = Path(d, "jobs", "swe_bench")
+            (job / "a__1").mkdir(parents=True)
+            (job / "a__1" / "result.json").write_text(json.dumps({"exception_info": {"exception_type": "RuntimeError"}}))
+
+            def harbor(*args):
+                if new_trial:
+                    (job / "a__2").mkdir()
+                    (job / "a__2" / "result.json").write_text(json.dumps({"verifier_result": {"rewards": {"reward": 1}}}))
+                return 0 if new_trial else 1
+
+            with mock.patch.object(run, "harbor_command", return_value=["harbor"]), mock.patch.object(
+                run, "harbor_env", return_value={}
+            ), mock.patch.object(run.subprocess, "Popen"), mock.patch.object(run, "wait_for_harbor", harbor):
+                run.main(["--benchmark", "swe_bench", "--gold", "--out-dir", d, "--sandbox", "docker"])
+            summary = json.loads(Path(d, "summary.json").read_text())["benchmarks"]["swe_bench"]
+            return sorted(p.name for p in job.iterdir()), len(summary["evaluation_errors"])
+
+    def test_rerun(self):
+        self.assertEqual(self.run_again(new_trial=True), (["a__2"], 0))
+
+    def test_refused_job_keeps_the_unscored_trials(self):
+        self.assertEqual(self.run_again(new_trial=False), (["a__1"], 1))
 
 
 class StopTest(unittest.TestCase):
