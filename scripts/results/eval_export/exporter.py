@@ -129,6 +129,36 @@ KNOWN_METRICS: dict[str, dict[str, Any]] = {
 }
 
 
+# The harness's shares of replies that went wrong.
+FAILURE_DIAGNOSTICS = (
+    "generation_request_failed", "generation_parse_failed", "generation_truncated", "generation_think_truncated",
+    "generation_prompt_too_long", "generation_map_failed",
+)
+# A path on the cluster or a laptop, and a host only reachable from inside: neither belongs in a published record.
+LOCAL_PATH = re.compile(r"(?<![\w.:/-])/(?:capstor|iopsstor|users|vast|scratch|home|Users|private|tmp|var)/[^\s\"',;}\])]*")
+INTERNAL_HOST = re.compile(
+    r"(?:https?://)?(?<![\w.-])(?:nid\d+|localhost|127\.0\.0\.1|0\.0\.0\.0|[\w-]+(?:\.[\w-]+)*\.svc\.cscs\.ch)(?![\w-])"
+    r"(?::\d+)?(?:/[^\s\"',;}\])]*)?"
+)
+
+
+def _publishable(value: Any) -> Any:
+    """`value` with local paths cut to their last part and internal hosts replaced."""
+    if isinstance(value, dict):
+        return {key: _publishable(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_publishable(item) for item in value]
+    if not isinstance(value, str):
+        return value
+
+    def short(match: re.Match) -> str:
+        path = match.group().rstrip("/")
+        # A user's own directory is named after them.
+        return "<local>" if re.search(r"/(users|Users|home|cscs)/[^/]+$", path) else f"<local>/{path.rsplit('/', 1)[1]}"
+
+    return INTERNAL_HOST.sub("<internal>", LOCAL_PATH.sub(short, value))
+
+
 class ExportError(RuntimeError):
     """An input or export invariant was violated."""
 
@@ -805,8 +835,8 @@ def _metric_config(
         "evaluation_description": (
             metric if filter_name == "none" else f"{metric} (filter: {filter_name})"
         ),
-        # The harness's generation_* diagnostics are shares of replies that went wrong; it states no direction.
-        "lower_is_better": not bool(higher) or metric.startswith("generation_"),
+        # The harness states no direction for its diagnostics.
+        "lower_is_better": not bool(higher) or metric in FAILURE_DIAGNOSTICS,
     }
     # A repeat mean keeps the identity of the metric it averages.
     metric = metric.removesuffix("_mean_repeats")
@@ -1671,6 +1701,7 @@ def export_results(
                 "total_rows": len(instance_rows),
             }
 
+        record = _publishable(record)
         validation_errors = _validate_record(record, str(record_path))
         if validation_errors:
             raise ExportError("\n".join(validation_errors))

@@ -140,7 +140,9 @@ def _tau2(row_dir: Path, task: str):
         evaluation, _, _ = create_model_evaluation_from_tau2_run("", path, trials)
     if problems:
         raise ExportError(f"incomplete: {len(problems)} problems, first: {problems[0]}")
-    values = {metric.name: metric.score for metric in evaluation.tasks[0].metrics}
+    # Not the scores that leave out the model's own failures.
+    values = {metric.name: metric.score for metric in evaluation.tasks[0].metrics
+              if not metric.name.endswith("_excluding_agent_failures")}
     counts = {name: values.pop(name) for name in list(values) if name.startswith("n_")}
     return path, "tau2", info.get("git_commit"), values, counts.get("n_tasks"), counts
 
@@ -245,6 +247,7 @@ def _write_record(output_dir: Path, name: str, record: dict, source: Path) -> No
     source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
     record_uuid = exporter._stable_uuid(source_sha, name, model_id)
     path = output_dir / "eee" / "data" / name / model_id / f"{record_uuid}.json"
+    record = exporter._publishable(record)
     errors = exporter._validate_record(record, str(path))
     if errors:
         raise ExportError("\n".join(errors))

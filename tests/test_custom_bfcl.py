@@ -83,6 +83,30 @@ class RequestTest(unittest.TestCase):
         )
 
 
+class RerunTest(unittest.TestCase):
+    def test_entries_that_failed_for_another_reason_than_the_model_are_generated_again(self):
+        def line(entry, result):
+            return json.dumps({"id": entry, "result": result}) + "\n"
+
+        failed = line("b", "Error during inference: Request timed out.")
+        kept = line("a", ["f(1)"]) + line("c", "Error during inference: maximum context length is 32768")
+        with tempfile.TemporaryDirectory() as d:
+            registry = Path(d, "m")
+            (registry / "memory").mkdir(parents=True)
+            simple = registry / "BFCL_v4_simple_python_result.json"
+            simple.write_text(kept + failed)
+            setup = registry / "memory/BFCL_v4_memory_kv_prereq_result.json"
+            setup.write_text(failed)
+            questions = registry / "memory/BFCL_v4_memory_kv_result.json"
+            questions.write_text(line("q", ["f(2)"]))
+            self.assertEqual(bfcl.drop_failed_entries(Path(d), "m"), 2)
+            self.assertEqual(simple.read_text(), kept)
+            self.assertEqual(Path(f"{simple}.errored").read_text(), failed)
+            self.assertEqual(setup.read_text(), "")
+            self.assertFalse(questions.exists())
+            self.assertEqual(bfcl.drop_failed_entries(Path(d), "m"), 0)
+
+
 class SummaryTest(unittest.TestCase):
     CATEGORIES = {
         "non_live": ["simple_python", "simple_java", "simple_javascript", "multiple", "parallel", "parallel_multiple", "irrelevance"],
