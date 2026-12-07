@@ -268,7 +268,7 @@ evals-post-train/
 │   ├── harbor/            # run_harbor_eval.sh/.sbatch, run.py (benchmarks), k8s/docker/opensandbox environments, task_patches.py
 │   ├── evalscope/         # run_evalscope_eval.sh/.sbatch, run.py, SWE-bench scorer
 │   ├── custom/            # run_bfcl.sh and run_tau2_bench.sh (+ .sbatch): BFCL v3/v4 and tau2-bench as upstream ships them, docs/custom-bfcl.md and docs/custom-tau2.md
-│   ├── megatron_convert/  # convert_megatron_checkpoint.sbatch: a Megatron checkpoint to an HF one
+│   ├── megatron_convert/  # a Megatron checkpoint to an HF one: convert_megatron_checkpoint.sbatch (Apertus 1.5), convert_apertus2_checkpoint.sbatch (Apertus 2, KDA included)
 │   ├── aaii/              # Artificial Analysis protocol: Inspect tasks (*.py) and standalone runners (run_*.sh)
 │   ├── common/            # suites/ (suite files: `plan`, `flags`, `run`; schema, flags, runners and cli modules), sampling.py and thinking.py (the shared sampling and thinking policy), k8s_sandbox.py (task containers as pods: Harbor, EvalScope), opensandbox_sandbox.py (as Kata microVMs: EvalScope; Harbor's cleanup), dockerfile_replay.py (Dockerfiles replayed where images can't be built: Harbor, Inspect), wandb.sh (the W&B upload rule), lock_requirements.sh and locked_venv.sh (dependency locks)
 │   └── results/           # W&B upload, tables, exports
