@@ -132,7 +132,8 @@ KNOWN_METRICS: dict[str, dict[str, Any]] = {
 # The harness's shares of replies that went wrong.
 FAILURE_DIAGNOSTICS = (
     "generation_request_failed", "generation_parse_failed", "generation_truncated", "generation_think_truncated",
-    "generation_prompt_too_long", "generation_map_failed",
+    "generation_prompt_too_long", "generation_map_failed", "generation_unknown_output", "generation_unexpected_call",
+    "generation_call_counter_reused", "generation_prompt_mismatch", "generation_reasoning_unmatched",
 )
 # A path on the cluster or a laptop, and a host only reachable from inside: neither belongs in a published record.
 LOCAL_PATH = re.compile(r"(?<![\w.:/-])/(?:capstor|iopsstor|users|vast|scratch|home|Users|private|tmp|var)/[^\s\"',;}\])]*")

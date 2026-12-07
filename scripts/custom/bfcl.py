@@ -225,35 +225,44 @@ INFERENCE_ERROR_MARKERS = ("Error during inference", "Error occurred during infe
 
 
 def error_cause(line: str) -> str | None:
-    """"context_overflow" or "other" for a result line of an entry whose generation raised, else None."""
+    """Why the generation of a result line's entry raised, or None: "context_overflow" and "invalid_tool_call"
+    are the model's (a conversation too long, or the server refusing the arguments the model wrote when they are
+    replayed to it), "other" is not."""
     try:
         text = json.dumps(json.loads(line).get("result", ""))[:1000]
     except (json.JSONDecodeError, AttributeError):
         return None
     if not any(marker in text for marker in INFERENCE_ERROR_MARKERS):
         return None
-    return "context_overflow" if "context length" in text or "context_length" in text else "other"
+    if "context length" in text or "context_length" in text:
+        return "context_overflow"
+    return "invalid_tool_call" if "400 - Invalid tool call" in text else "other"
 
 
-def drop_failed_entries(result_dir: Path, registry: str) -> int:
-    """Takes the entries with an "other" error out of the results, so that bfcl-eval, which skips the entries
-    it has, generates them again. The lines taken out are kept next to the file, in <name>.errored."""
+def drop_failed_entries(result_dir: Path, registry: str, categories: list[str]) -> int:
+    """Takes the entries with an "other" error out of the results of the categories about to run, so that
+    bfcl-eval, which skips the entries it has, generates them again. What is taken out is kept as *.errored.
+
+    A memory category's setup entries build on each other, and its questions on all of them: one failed setup
+    entry takes out the whole category."""
     dropped = 0
     for path in sorted(result_dir.glob(f"{registry}/**/*_result.json")):
-        if not path.exists():  # a memory category already taken out
+        category = re.sub(r"^BFCL_v\d+_|(_prereq)?_result\.json$", "", path.name)
+        if category not in categories or not path.exists():  # exists: not already taken out with its setup
             continue
         lines = path.read_text().splitlines()
         failed = [line for line in lines if error_cause(line) == "other"]
         if not failed:
             continue
         dropped += len(failed)
+        if path.name.endswith("_prereq_result.json"):
+            for whole in (path, path.with_name(path.name.replace("_prereq_result", "_result"))):
+                if whole.exists():
+                    whole.replace(f"{whole}.errored")
+            continue
         with open(f"{path}.errored", "a") as f:
             f.writelines(line + "\n" for line in failed)
         path.write_text("".join(line + "\n" for line in lines if error_cause(line) != "other"))
-        # A memory category's questions were answered from what its setup entries stored: ask them again too.
-        questions = path.with_name(path.name.replace("_prereq_result", "_result"))
-        if questions != path and questions.exists():
-            questions.rename(f"{questions}.errored_setup")
     return dropped
 
 
@@ -265,7 +274,7 @@ def inference_errors(result_dir: Path, registry: str) -> dict[str, Any]:
     (the conversation outgrew the served window) is a limit of the model under test; any other error (a timeout,
     a server error) is not necessarily the model's, so those are reported apart: rerun the run if there are any."""
     entries = errors = 0
-    by_cause = {"context_overflow": 0, "other": 0}
+    by_cause = {"context_overflow": 0, "invalid_tool_call": 0, "other": 0}
     for path in sorted(result_dir.glob(f"{registry}/**/*_result.json")):
         for line in path.read_text().splitlines():
             try:
@@ -330,6 +339,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from bfcl_eval._llm_response_generation import main as generate
     from bfcl_eval.eval_checker.eval_runner import main as evaluate
+    from bfcl_eval.utils import parse_test_category_argument
 
     temperature, request_kwargs = split_llm_args(json.loads(args.llm_args))
     # A thinking model's long answers outlast the SDK's 600 s; about 3 samples per run were lost to it.
@@ -339,7 +349,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.num_tasks:
         first_entries(categories, args.num_tasks, workdir)
 
-    if dropped := drop_failed_entries(workdir / "result", registry):
+    if dropped := drop_failed_entries(workdir / "result", registry, parse_test_category_argument(categories)):
         print(f"Generating {dropped} entries that failed in an earlier run again")
     generate(generation_args(registry, categories, temperature, args.num_threads, args.num_tasks))
     evaluate([registry], categories, None, None, partial_eval=bool(args.num_tasks))
@@ -351,9 +361,10 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(summary, indent=2))
     errors = summary["inference_errors"]
     print(f"inference errors counted as wrong answers: {errors['n_errors']} of {errors['n_entries']} entries "
-          f"(context overflow {errors['by_cause']['context_overflow']}, other {errors['by_cause']['other']})")
+          f"(context overflow {errors['by_cause']['context_overflow']}, "
+          f"rejected tool call {errors['by_cause']['invalid_tool_call']}, other {errors['by_cause']['other']})")
     if errors["by_cause"]["other"]:
-        print("WARNING: errors other than a context overflow (a timeout, a server error) are not necessarily the "
+        print("WARNING: errors that are not the model's (a timeout, a server error) are not necessarily the "
               "model's fault; consider rerunning.", file=sys.stderr)
     return 0
 
