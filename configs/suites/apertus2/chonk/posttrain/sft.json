@@ -67,6 +67,8 @@
      "repeats": {"n": 4, "via": "flag"}, "metric": {"label": "mean@4", "key": null}},
     {"label": "MedQA", "group": "Medical", "task": "medqa_4options_cot", "framework": "lm_eval",
      "repeats": {"n": 4, "via": "flag"}, "metric": {"label": "mean@4", "key": "exact_match_mean_repeats,regex-extractor"}},
+    {"label": "PubMedQA", "group": "Medical", "task": "pubmedqa", "framework": "inspect",
+     "repeats": {"n": 4, "via": "flag"}, "metric": {"label": "mean@4", "key": null}},
     {"label": "Bouquet en-de", "group": "MT Bouquet", "task": "bouquet_eng_Latn-deu_Latn", "framework": "lm_eval",
      "repeats": {"n": 1, "via": "task"}, "metric": {"label": "chrF", "key": null},
      "flags": ["--harness-branch", "e6a142b06b8f64d4ab074d85a2c31453acbc029a"]},
