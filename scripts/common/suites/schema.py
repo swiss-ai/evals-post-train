@@ -176,7 +176,23 @@ def validate(suite):
             row_flags = flags[bench["framework"]]
             if any(f in THINKING_FLAGS for f in row_flags) and profiles[profile].get("temperature") == 0:
                 raise ValueError(f"setup {name}: thinking runs are not deterministic, but {bench['task']} samples with {profile!r}")
+    _helpers(suite)
     return suite
+
+
+def _helpers(suite):
+    """The optional models the rows call besides the one under test: served like a setup, evaluated by nothing."""
+    helpers = suite.get("helpers", {})
+    if not isinstance(helpers, dict):
+        raise ValueError("helpers: must be an object")
+    for name, helper in helpers.items():
+        if name in suite["setups"]:
+            raise ValueError(f"helper {name}: a setup has the same name")
+        if not isinstance(helper, dict) or not {"served_name", "launch"} <= set(helper) <= {"served_name", "launch", "description"}:
+            raise ValueError(f"helper {name}: must be an object with served_name, launch and optionally description")
+        if not isinstance(helper["served_name"], str) or not helper["served_name"]:
+            raise ValueError(f"helper {name}: served_name must be a non-empty string")
+        _launch(f"helper {name}", helper["launch"])
 
 
 def load(name_or_path):
@@ -245,11 +261,11 @@ def install_command(files):
 
 
 def launch_for(suite, setup_name):
-    """How a setup's model is served, for scripts/direct_serving/job.py: its launch block, the
+    """How the model of a setup (or of a helper) is served, for scripts/direct_serving/job.py: its launch block, the
     EDF as an absolute path and the setup's `serving` arguments appended to the framework
     arguments (a string), and `pre_launch_cmds`: what its `install` files need on every serving node
     (empty without any). ValueError when the setup has no launch block."""
-    chosen = setup(suite, setup_name)
+    chosen = suite.get("helpers", {}).get(setup_name) or setup(suite, setup_name)
     if "launch" not in chosen:
         raise ValueError(f"setup {setup_name!r} has no launch block")
     launch = chosen["launch"]

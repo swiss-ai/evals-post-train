@@ -66,8 +66,8 @@ def _run(what, argv, **kwargs):
 
 def _serving_job(suite, args, name):
     """One setup's serving job: (what it does, its command)."""
-    served = args.served_name or name
-    parallel = args.parallel or setup(suite, name).get("launch", {}).get("parallel", 1)
+    served = args.served_name or suite.get("helpers", {}).get(name, {}).get("served_name", name)
+    parallel = args.parallel or (suite.get("helpers", {}).get(name) or setup(suite, name)).get("launch", {}).get("parallel", 1)
     evals, serial, _ = ([], [], []) if args.serve_only else _rows(suite, args, name, served)
     what = "only serving" if args.serve_only else f"{len(evals)} evals up to {parallel} at a time, then {len(serial)} one at a time"
     return what, job_argv(args.suite, name, served, evals, parallel, args.partition, args.qos, args.time,
@@ -76,8 +76,12 @@ def _serving_job(suite, args, name):
 
 def _serve(args):
     suite = load(args.suite)
+    helpers = suite.get("helpers", {})
     for name in args.setup:
-        setup(suite, name)
+        if name not in helpers:
+            setup(suite, name)
+        elif not args.serve_only:
+            raise ValueError(f"--setup {name} is a helper model, which has no rows: serve it with --serve-only")
     if len(set(args.setup)) != len(args.setup):
         raise ValueError("--setup: each setup once")
     if args.served_name and (len(args.setup) > 1 or args.serve_only):
@@ -94,10 +98,13 @@ def _serve(args):
             continue
         try:
             done = _run(f"the serving job of {name}", argv, stdout=subprocess.PIPE if args.serve_only else None)
+            if name in helpers:
+                print(f"submitted {name} as job {done.stdout.strip()}: pass the URL in its logs/<job id>/endpoint_url "
+                      f"as --{name}-url, and scancel it when the runs are done")
         except ValueError as error:
             there = f"; submitted and still there: {' '.join(submitted)}" if submitted else ""
             raise ValueError(f"{error}, nor were the later ones{there}") from None
-        if args.serve_only:
+        if args.serve_only and name not in helpers:
             submitted.append(f"--server {name}={done.stdout.strip()}")
     if submitted:
         print("The servers run until their time limit or scancel; with --cancel-servers the eval job cancels each one "
@@ -107,11 +114,12 @@ def _serve(args):
 
 def _evaluate_line(suite, args, servers):
     """The `evaluate` command for the servers just submitted, with this Python and the same partition and QOS."""
+    models = [name for name in args.setup if name not in suite.get("helpers", {})]
     words = [sys.executable, "-m", "scripts.common.suites", "evaluate", args.suite, *shlex.split(" ".join(servers))]
     for flag, value in (("--partition", args.partition), ("--qos", args.qos), ("--artifacts-dir", args.artifacts_dir)):
         if value:
             words += [flag, value]
-    helper = any(HELPER_URL in flag for name in args.setup for bench in suite["benchmarks"]
+    helper = any(HELPER_URL in flag for name in models for bench in suite["benchmarks"]
                  for flag in flags_for(suite, name, bench["task"]))
     judge = any(JUDGE_URL in value for bench in suite["benchmarks"] for value in bench.get("env", {}).values())
     # Unset, $HELPER_URL and $JUDGE_URL are empty, which `evaluate` refuses.
@@ -174,7 +182,7 @@ def main(argv=None):
     run_p.add_argument("--submit", action="store_true", help="run the commands (default: print them)")
     serve_p = sub.add_parser("serve", help="one direct-serving job per setup: serve its model and run its rows against it, or only serve it")
     serve_p.add_argument("suite")
-    serve_p.add_argument("--setup", action="append", required=True, help="repeatable: one job each")
+    serve_p.add_argument("--setup", action="append", required=True, help="a setup or (with --serve-only) a helper, repeatable: one job each")
     serve_p.add_argument("--serve-only", action="store_true", help="run no rows: serve for an `evaluate` job")
     serve_p.add_argument("--served-name", help="the name the model is served under (default: the setup's name)")
     _job_options(serve_p, time="the job's time limit (default: the setup's launch block)")
@@ -204,6 +212,10 @@ def main(argv=None):
                 if s.get("launch"):
                     launch = s["launch"]
                     print(f"  launch: {launch['nodes']} node(s), {launch['time']}, {launch['model_path']}")
+            for name, helper in suite.get("helpers", {}).items():
+                launch = helper["launch"]
+                print(f"helper {name}: {helper['served_name']}\n  {helper.get('description', '')}\n"
+                      f"  launch: {launch['nodes']} node(s), {launch['time']}, {launch['model_path']}")
         elif args.command == "plan":
             suite = load(args.suite)
             print(_table([[r["label"], r["group"], r["task"], shlex.join(r["flags"]), r["sampling"], r["metric"],

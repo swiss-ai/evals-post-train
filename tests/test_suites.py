@@ -751,6 +751,28 @@ class SuiteTests(unittest.TestCase):
         self.assertTrue(all(f"--model {THINK} " in row for row in rows["22"]))
         self.assertEqual(self._main("evaluate", SUITE, "--server", "chonk-lc-16k-v0.2-sft=abc")[0], 1)
 
+    def test_serve_only_launches_the_suites_helper_models(self):
+        code, out, err = self._main("serve", SUITE, "--setup", "judge", "--setup", "helper", "--serve-only")
+        self.assertEqual(code, 0, err)
+        jobs = [shlex.split(line) for line in out.splitlines()]
+        self.assertEqual([job[job.index("--served-model-name") + 1] for job in jobs],
+                         ["google/gemma-4-31B-it", "openai/gpt-oss-120b"])
+        self.assertEqual(suites.launch_for(suites.load(SUITE), "judge")["time"], "12:00:00")
+        code, _, err = self._main("serve", SUITE, "--setup", "judge")  # no rows to run
+        self.assertEqual(code, 1)
+        self.assertIn("--serve-only", err)
+
+    def test_helper_servers_are_not_evaluated(self):
+        done = [subprocess.CompletedProcess([], 0, stdout="41\n"), subprocess.CompletedProcess([], 0, stdout="42\n")]
+        with mock.patch("subprocess.run", side_effect=done):
+            code, out, err = self._main("serve", SUITE, "--setup", "chonk-lc-16k-v0.2-sft", "--setup", "judge",
+                                        "--serve-only", "--submit")
+        self.assertEqual(code, 0, err)
+        self.assertIn("submitted judge as job 42", out)
+        line = out.splitlines()[-1]
+        self.assertIn("--server chonk-lc-16k-v0.2-sft=41", line)
+        self.assertNotIn("judge=42", line)
+
     def test_serve_refuses_what_cannot_run(self):
         self.assertEqual(self._serve("--task", "nonsense")[0], 1)  # no row left
         self.assertEqual(self._serve("--framework", "nonsense")[0], 1)

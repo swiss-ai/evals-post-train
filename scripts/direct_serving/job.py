@@ -292,7 +292,7 @@ def _parser() -> argparse.ArgumentParser:
         description="Serve a model in a Slurm job, and run evals against it in the same job or only serve it.",
     )
     parser.add_argument("--suite", help="A suite (e.g. apertus2/chonk/posttrain/sft): with --setup, how its model is served.")
-    parser.add_argument("--setup", help="The suite's setup to serve. What the command line names wins over it.")
+    parser.add_argument("--setup", help="The suite's setup (or helper) to serve. What the command line names wins over it.")
     parser.add_argument("--model", help="Checkpoint directory or model path the server loads.")
     parser.add_argument("--served-model-name", help="Name the server answers to (default: the setup's name, else the model's basename).")
     parser.add_argument("--nodes", type=int, help="Nodes of one replica (default: the setup's, else 1).")
@@ -366,7 +366,7 @@ def _apply_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> N
         args.replicas = args.replicas or launch.get("replicas")
         args.time = args.time or launch["time"]
         args.parallel = args.parallel or launch.get("parallel")
-        args.served_model_name = args.served_model_name or args.setup
+        args.served_model_name = args.served_model_name or suite.get("helpers", {}).get(args.setup, {}).get("served_name", args.setup)
         args.framework_args = " ".join(filter(None, [launch["framework_args"], args.framework_args]))
         exports = "; ".join(f"export {name}={shlex.quote(value)}" for name, value in launch.get("env", {}).items())
         args.pre_launch_cmds = "; ".join(filter(None, [exports, launch["pre_launch_cmds"], args.pre_launch_cmds]))
