@@ -10,7 +10,7 @@ from scripts.common import artifacts
 from scripts.common.suites.flags import flags_for, sampling_for
 from scripts.common.suites.runners import HELPER_URL, JUDGE_URL, commands
 from scripts.common.suites.serve import check_frameworks, eval_commands, evaluate_argv, job_argv
-from scripts.common.suites.schema import REPO_ROOT, launch_for, load, setup, suite_names
+from scripts.common.suites.schema import REPO_ROOT, launch_for, load, served_name, setup, suite_names
 
 
 def plan(suite, setup_name):
@@ -66,8 +66,8 @@ def _run(what, argv, **kwargs):
 
 def _serving_job(suite, args, name):
     """One setup's serving job: (what it does, its command)."""
-    served = args.served_name or suite.get("helpers", {}).get(name, {}).get("served_name", name)
-    parallel = args.parallel or (suite.get("helpers", {}).get(name) or setup(suite, name)).get("launch", {}).get("parallel", 1)
+    served = args.served_name or served_name(suite, name)
+    parallel = None if args.serve_only else args.parallel or setup(suite, name).get("launch", {}).get("parallel", 1)
     evals, serial, _ = ([], [], []) if args.serve_only else _rows(suite, args, name, served)
     what = "only serving" if args.serve_only else f"{len(evals)} evals up to {parallel} at a time, then {len(serial)} one at a time"
     return what, job_argv(args.suite, name, served, evals, parallel, args.partition, args.qos, args.time,

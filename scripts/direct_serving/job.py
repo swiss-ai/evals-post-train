@@ -366,7 +366,7 @@ def _apply_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> N
         args.replicas = args.replicas or launch.get("replicas")
         args.time = args.time or launch["time"]
         args.parallel = args.parallel or launch.get("parallel")
-        args.served_model_name = args.served_model_name or suite.get("helpers", {}).get(args.setup, {}).get("served_name", args.setup)
+        args.served_model_name = args.served_model_name or suites.served_name(suite, args.setup)
         args.framework_args = " ".join(filter(None, [launch["framework_args"], args.framework_args]))
         exports = "; ".join(f"export {name}={shlex.quote(value)}" for name, value in launch.get("env", {}).items())
         args.pre_launch_cmds = "; ".join(filter(None, [exports, launch["pre_launch_cmds"], args.pre_launch_cmds]))

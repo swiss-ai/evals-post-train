@@ -10,6 +10,7 @@ from scripts.common import sampling, thinking
 SUITES_DIR = Path(__file__).resolve().parents[3] / "configs" / "suites"
 FRAMEWORKS = ("lm_eval", "inspect", "evalscope", "harbor", "tau2", "bfcl")
 VIA = ("flag", "task")
+HELPERS = ("helper", "judge")  # the models rows call besides the one under test, filled in by --<name>-url
 LAUNCH_KEYS = ("model_path", "environment", "nodes", "time", "framework_args")
 LAUNCH_OPTIONAL = ("env", "install", "parallel", "replicas")
 # What scripts/direct_serving/job.py sets itself on the serving command.
@@ -186,6 +187,8 @@ def _helpers(suite):
     if not isinstance(helpers, dict):
         raise ValueError("helpers: must be an object")
     for name, helper in helpers.items():
+        if name not in HELPERS:
+            raise ValueError(f"helper {name}: must be one of {', '.join(HELPERS)}")
         if name in suite["setups"]:
             raise ValueError(f"helper {name}: a setup has the same name")
         if not isinstance(helper, dict) or not {"served_name", "launch"} <= set(helper) <= {"served_name", "launch", "description"}:
@@ -241,6 +244,11 @@ def setup(suite, name):
     if name not in suite["setups"]:
         raise ValueError(f"unknown setup {name!r} ({', '.join(suite['setups'])})")
     return suite["setups"][name]
+
+
+def served_name(suite, name):
+    """The name a setup's or a helper's server answers to: a helper states its own, a model takes its setup's."""
+    return suite.get("helpers", {}).get(name, {}).get("served_name", name)
 
 
 def install_command(files):

@@ -762,6 +762,12 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("--serve-only", err)
 
+    def test_a_helper_is_one_a_url_flag_names(self):
+        suite = suites.load(SUITE)
+        suite["helpers"]["grader"] = suite["helpers"]["judge"]
+        with self.assertRaisesRegex(ValueError, "grader"):
+            suites.validate(suite)
+
     def test_helper_servers_are_not_evaluated(self):
         done = [subprocess.CompletedProcess([], 0, stdout="41\n"), subprocess.CompletedProcess([], 0, stdout="42\n")]
         with mock.patch("subprocess.run", side_effect=done):

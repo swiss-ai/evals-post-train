@@ -53,11 +53,11 @@ from scripts.common.suites.cli import main, plan
 from scripts.common.suites.flags import fetch_tokenizer, flags_for, sampling_for, tokenizer_dir
 from scripts.common.suites.runners import RUNNERS, Runner, commands
 from scripts.common.suites.schema import (
-    FRAMEWORKS, REPO_ROOT, SUITES_DIR, benchmark, install_command, launch_for, load, setup, suite_names, validate,
+    FRAMEWORKS, REPO_ROOT, SUITES_DIR, benchmark, install_command, launch_for, load, served_name, setup, suite_names, validate,
 )
 
 __all__ = [
     "FRAMEWORKS", "REPO_ROOT", "RUNNERS", "Runner", "SUITES_DIR", "benchmark", "commands", "fetch_tokenizer",
-    "flags_for", "install_command", "launch_for", "load", "main", "plan", "sampling_for", "setup", "suite_names", "tokenizer_dir",
+    "flags_for", "install_command", "launch_for", "load", "main", "plan", "sampling_for", "served_name", "setup", "suite_names", "tokenizer_dir",
     "validate",
 ]
