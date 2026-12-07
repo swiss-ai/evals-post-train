@@ -367,9 +367,11 @@ bash scripts/lm_eval_harness/launch_evaluations.sh single --task aime25 --model 
 It goes to the harness as `chat_template_args={"reasoning_effort":"<level>"}` (rendered by the harness on `/v1/completions`, by the server on `/v1/chat/completions`, where each request also carries `reasoning_effort`: gpt-oss' renderer in vLLM reads only that), forces the chat template on, is part of the run
 configuration (results of another level are never resumed into this one), and adds
 `-effort-<level>` to an auto-derived run name. A template that doesn't read `reasoning_effort`
-ignores it silently, so check the rendered prompt in the job log. It does not turn reasoning on or
-set the think tokens by itself, and `--thinking` can't auto-detect gpt-oss's: its template declares
-no `inner_token`/`outer_token`, so without the explicit tokens above the whole `analysis` channel stays in the
+ignores it silently, so check the rendered prompt in the job log. On `/v1/completions` it does not
+turn reasoning on; on `/v1/chat/completions` vLLM turns an opt-in template's thinking on from the
+request field unless the run sets `enable_thinking` itself. It never sets the think tokens, and
+`--thinking` can't auto-detect gpt-oss's: its template declares no `inner_token`/`outer_token`, so
+without the explicit tokens above the whole `analysis` channel stays in the
 scored response and the thinking metrics stay off (the job log warns `no reasoning close token is
 known`). With them, only the `final` channel is scored.
 
