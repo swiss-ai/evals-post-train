@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from scripts.common import suites
+from scripts.common.suites.settings import save_settings
 from scripts.custom.bfcl import CATEGORIES
 from scripts.results.eval_export.exporter import validate_export
 from scripts.results.eval_export.suite_export import export_suite
@@ -39,6 +40,14 @@ def tau2_results(n_tasks: int, n_done: int) -> dict:
     }
 
 
+def trial(reward: float, error: str = "", message: str = "", tokens: int | None = 10) -> dict:
+    return {
+        "verifier_result": {"rewards": {"reward": reward}},
+        "exception_info": {"exception_type": error, "exception_message": message} if error else None,
+        "agent_result": {"n_output_tokens": tokens},
+    }
+
+
 class SuiteExportTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -52,13 +61,20 @@ class SuiteExportTest(unittest.TestCase):
         self.assertEqual(self.out.parent, self.run_dir / "eee_export")
         return exported, left_out
 
+    def harbor_run(self, trials=None, **result):
+        row = self.run_dir / "results/harbor/swe_bench_openhands"
+        trials = trials or [trial(0.0)] * 6
+        write(row / "summary.json", harbor_summary(n_trials=len(trials), **result))
+        for index, one in enumerate(trials):
+            write(row / f"jobs/swe_bench_openhands/t{index}/result.json", one)
+
     def record(self, row):
         (path,) = (self.out / row / "eee").rglob("*.json")
         self.assertEqual(validate_export(self.out / row), [])
         return json.loads(path.read_text())
 
     def test_harbor_row_carries_scores_and_suite_settings(self):
-        write(self.run_dir / "results/harbor/swe_bench_openhands/summary.json", harbor_summary())
+        self.harbor_run()
         exported, left_out = self.export(SWE)
         self.assertEqual(exported, ["swe_bench_openhands"])
         self.assertEqual(sorted(left_out), ["deep_swe_openhands", "multi_swe_bench_openhands"])
@@ -79,7 +95,7 @@ class SuiteExportTest(unittest.TestCase):
         suites.commands(suite, {setup: "run"}, fetch=True, artifacts_dir=str(root))
         (saved,) = (self.run_dir / "suite_settings/swe_bench_openhands").glob("*.json")
         write(saved, {**json.loads(saved.read_text()), "suite_launcher_flags": "--as-launched"})
-        write(self.run_dir / "results/harbor/swe_bench_openhands/summary.json", harbor_summary())
+        self.harbor_run()
         # A launch after the result was written, which never produced one of its own.
         write(saved.with_name("9999999999.0.json"), {"suite_launcher_flags": "--later"})
         self.export(SWE)
@@ -112,15 +128,37 @@ class SuiteExportTest(unittest.TestCase):
         self.assertEqual(self.record("airline")["evaluation_results"][0]["score_details"]["uncertainty"], {"num_samples": 50})
         self.assertIn("47 of 50", left_out["retail"])
 
+    def test_a_crash_that_is_not_the_models_leaves_the_harbor_row_out(self):
+        models = [trial(1.0, "NonZeroAgentExitCodeError"), trial(0.0, "AgentTimeoutError"),
+                  trial(0.0, "NonZeroAgentExitCodeError", "400: maximum context length is 262144")]
+        self.harbor_run(models)
+        self.assertEqual(self.export(SWE)[0], ["swe_bench_openhands"])
+        self.harbor_run(models + [trial(0.0, "NonZeroAgentExitCodeError", "ConnectError", tokens=None),
+                                  trial(0.0, "AgentTimeoutError", tokens=0)])
+        exported, left_out = self.export(SWE)
+        self.assertEqual(exported, [])
+        self.assertIn("2 trials scored after a crash", left_out["swe_bench_openhands"])
+
     def test_incomplete_harbor_row_is_left_out(self):
-        write(self.run_dir / "results/harbor/swe_bench_openhands/summary.json",
-              harbor_summary(evaluation_errors=[{"task": "t"}]))
+        self.harbor_run(evaluation_errors=[{"task": "t"}])
         exported, left_out = self.export(SWE)
         self.assertEqual(exported, [])
         self.assertIn("1 unscored", left_out["swe_bench_openhands"])
         self.assertFalse(self.out.exists())
 
+    def save_launch_settings(self, task):
+        suite = suites.load(SFT)
+        save_settings(self.run_dir, suite, "chonk-lc-131k-v0.3-iter_0017903", suites.benchmark(suite, task))
+
+    def test_judge_rows_need_a_launch_without_judge_failures(self):
+        write(self.run_dir / "results/lm_eval/a/results_2026-12-01T00-00-00.json",
+              {"results": {"multijail": {"safe,none": 0.5}}, "config": {}})
+        exported, left_out = self.export(SFT)
+        self.assertEqual(exported, [])
+        self.assertIn("JUDGE_MAX_FAILED_FRACTION=0", left_out["multijail"])
+
     def test_mapped_bounds_do_not_apply_to_length_metrics(self):
+        self.save_launch_settings("multijail")
         write(self.run_dir / "results/lm_eval/a/results_2026-12-01T00-00-00.json",
               {"results": {"multijail": {"safe,none": 0.5, "response_length_words,none": 398.0}}, "config": {}})
         exported, _ = self.export(SFT)
