@@ -844,13 +844,11 @@ def _metric_config(
         ).strip("_")
         value["metric_id"] = f"{metric_namespace}.{metric_suffix}"
         value["metric_name"] = metric
-    metric_defaults = task_mapping["eee"].get("metric_defaults")
-    if isinstance(metric_defaults, dict):
-        value.update(metric_defaults)
-        value["score_type"] = "continuous"
     overrides = task_mapping["eee"].get("metric_overrides", {})
     override = overrides.get(f"{metric},{filter_name}") or overrides.get(metric)
     if override:
+        # The mapping's defaults describe the metrics it names, not the harness's others (lengths, diagnostics).
+        value.update(task_mapping["eee"].get("metric_defaults", {}))
         template_values = {
             "benchmark": str(task_mapping["eee"]["benchmark"]),
             "split": str(task_mapping["eee"].get("split") or "overall"),
@@ -1348,6 +1346,7 @@ def export_results(
     exclude_tasks: Iterable[str] = (),
     aggregate_only_tasks: Iterable[str] = (),
     retrieved_timestamp: str | None = None,
+    source_details: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Export one completed lm-eval run and return its manifest."""
     if max_samples_per_task is not None:
@@ -1608,6 +1607,8 @@ def export_results(
             },
             "evaluation_results": record_results,
         }
+        if source_details:
+            record["source_metadata"]["additional_details"] = dict(source_details)
         if source_organization_url:
             record["source_metadata"]["source_organization_url"] = (
                 source_organization_url
@@ -1926,6 +1927,19 @@ def _parser() -> argparse.ArgumentParser:
         help="Override record-creation epoch (mainly for reproducible rebuilds)",
     )
 
+    suite = subparsers.add_parser(
+        "suite", help="export every row of a suite run, with its suite settings"
+    )
+    suite.add_argument("suite", help="e.g. apertus2/chonk/posttrain/sft")
+    suite.add_argument("--setup", required=True)
+    suite.add_argument(
+        "--run-dir", type=Path, required=True,
+        help="the model's run folder: <artifacts dir>/<served name>",
+    )
+    suite.add_argument("--output-dir", type=Path, required=True)
+    suite.add_argument("--model-id", required=True, help="owner/model")
+    suite.add_argument("--model-name")
+
     validate = subparsers.add_parser(
         "validate", help="validate an existing export directory"
     )
@@ -1990,6 +2004,23 @@ def main(argv: list[str] | None = None) -> None:
             for warning in manifest["warnings"]:
                 print(f"Warning: {warning}")
             print("No files were published.")
+        elif args.command == "suite":
+            from scripts.results.eval_export.suite_export import export_suite
+
+            exported, left_out = export_suite(
+                args.suite,
+                args.setup,
+                args.run_dir,
+                args.output_dir,
+                args.model_id,
+                args.model_name,
+            )
+            print(f"Exported {len(exported)} suite row(s) to {args.output_dir}")
+            for task, reason in left_out.items():
+                print(f"Left out {task}: {reason}")
+            print("No files were published.")
+            if not exported:
+                raise SystemExit(1)
         elif args.command == "validate":
             errors = validate_export(args.output_dir)
             if errors:
