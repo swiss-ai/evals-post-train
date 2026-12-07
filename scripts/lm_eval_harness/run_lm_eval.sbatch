@@ -339,10 +339,6 @@ COMMON_EVAL_ARGS=(
 	--cache_requests true # was disabled until recently, but we can enable it because the upstream file length problem was patched
 )
 
-if [[ -n "$GEN_KWARGS" ]]; then
-    COMMON_EVAL_ARGS+=(--gen_kwargs "$GEN_KWARGS")
-fi
-
 if [[ -n "$MAX_BATCH_SIZE" ]]; then
     COMMON_EVAL_ARGS+=(--max_batch_size "$MAX_BATCH_SIZE")
 fi
@@ -472,6 +468,12 @@ make_cmd() {
     fi
     export API_LM_EVAL_MODEL API_BASE_URL
     local eval_args="${COMMON_EVAL_ARGS[*]} --tasks $1 --output_path $2"
+    local gen_kwargs=$GEN_KWARGS
+    # A chat request carries the effort twice, as the other runners send it (docs/thinking.md): gpt-oss' Harmony
+    # renderer reads the request's reasoning_effort, not the template argument.
+    [[ $API_LM_EVAL_MODEL != local-chat-completions || -z $REASONING_EFFORT ]] \
+        || gen_kwargs="${gen_kwargs:+$gen_kwargs,}reasoning_effort=$REASONING_EFFORT"
+    [[ -z $gen_kwargs ]] || eval_args="$eval_args --gen_kwargs $gen_kwargs"
     local pass_out
     pass_out=$(python3 -m scripts.lm_eval_harness.bos_pass --chat-template "$template") \
         || die "Could not resolve the BOS settings of this command (see above)."

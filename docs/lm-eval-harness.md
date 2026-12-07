@@ -364,7 +364,7 @@ bash scripts/lm_eval_harness/launch_evaluations.sh single --task aime25 --model 
   --think-start-token '<|channel|>analysis<|message|>' --think-end-token '<|channel|>final<|message|>'
 ```
 
-It goes to the harness as `chat_template_args={"reasoning_effort":"<level>"}` (rendered client-side), forces the chat template on, is part of the run
+It goes to the harness as `chat_template_args={"reasoning_effort":"<level>"}` (rendered by the harness on `/v1/completions`, by the server on `/v1/chat/completions`, where each request also carries `reasoning_effort`: gpt-oss' renderer in vLLM reads only that), forces the chat template on, is part of the run
 configuration (results of another level are never resumed into this one), and adds
 `-effort-<level>` to an auto-derived run name. A template that doesn't read `reasoning_effort`
 ignores it silently, so check the rendered prompt in the job log. It does not turn reasoning on or
