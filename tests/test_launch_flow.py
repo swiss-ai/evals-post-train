@@ -447,7 +447,8 @@ class LaunchFlowTests(unittest.TestCase):
         api = ["--api-base-url", "http://localhost:8000",
                "--api-model-name", "test-model"]
         cases = {
-            "default": ([], "false", "API endpoint: completions"),
+            "default": ([], "auto", "API endpoint: auto"),
+            "base model": (["--no-chat-template"], "false", "API endpoint: completions"),
             "completions": (["--api-endpoint", "completions"], "false", "API endpoint: completions"),
             "chat": (["--api-endpoint", "chat-completions"], "true", "API endpoint: chat-completions"),
             "chat with thinking": (
@@ -473,7 +474,7 @@ class LaunchFlowTests(unittest.TestCase):
         cases = {
             "unknown value": (
                 [*api, "--api-endpoint", "responses"],
-                "--api-endpoint must be 'completions' or 'chat-completions'",
+                "--api-endpoint must be 'auto', 'completions' or 'chat-completions'",
             ),
             "chat without template": (
                 [*api, "--api-endpoint", "chat-completions", "--no-chat-template"],
@@ -573,14 +574,34 @@ class LaunchFlowTests(unittest.TestCase):
         self.assertEqual(config["configuration"]["apply_chat_template"], "by-type")
         self.assertIn("Chat:   by-type", output)
 
+    def test_only_a_chat_command_also_sends_the_effort_with_the_request(self) -> None:
+        stubs = ('die() { echo "$1" >&2; exit 1; }\n'
+                 "python3() { echo \"PASS_MODEL_ARGS= PASS_PROBE= PASS_NOTES=\"; }\n"
+                 "COMMON_EVAL_ARGS=(--log_samples); CHAT_TEMPLATE_ARGS=; CHAT_TEMPLATE_ARGS_CHAT=\n"
+                 "COMMON_MODEL_ARGS=model=m; CHAT_MODEL_ARGS=model=m; API_BASE_URL=u; CHAT_BASE_URL=u\n")
+
+        def command(model: str, kind: str, effort: str, gen_kwargs: str = "max_gen_toks=9") -> str:
+            script = (stubs + _function("make_cmd")
+                      + f"API_LM_EVAL_MODEL={model} REASONING_EFFORT={effort} GEN_KWARGS={gen_kwargs}\n"
+                      + f'make_cmd t out {kind}; echo "$CMD"')
+            return subprocess.run(["bash", "-euc", script], capture_output=True, text=True, check=True).stdout
+
+        sent = "--gen_kwargs max_gen_toks=9,reasoning_effort=high"
+        self.assertIn(sent, command("local-completions", "chat", "high"))  # the chat command of an auto run
+        self.assertIn(sent, command("local-chat-completions", "template", "high"))  # --api-endpoint chat-completions
+        for model in ("local-completions", "apertus2-completions"):
+            self.assertNotIn("reasoning_effort", command(model, "template", "high"))
+        self.assertNotIn("reasoning_effort", command("local-completions", "chat", ""))
+        self.assertNotIn("--gen_kwargs", command("local-completions", "chat", "", gen_kwargs=""))
+
     def test_evaluate_runs_each_kind_as_its_own_pass(self) -> None:
         sbatch = (REPO_ROOT / "scripts/lm_eval_harness/run_lm_eval.sbatch").read_text()
         self.assertIn("true|false|by-type) ;;", sbatch)
         self.assertIn("python -m scripts.lm_eval_harness.task_output_types --tasks '$TASKS'", sbatch)
-        self.assertIn('make_cmd "$CHAT_TASKS" "$PASS_ROOT/chat" true', sbatch)
-        self.assertIn('make_cmd "$RAW_TASKS" "$PASS_ROOT/raw" false', sbatch)
+        for command in ("chat", "template", "raw"):
+            self.assertIn(f'[[ -z "${command.upper()}_TASKS" ]] || PASSES+=({command})', sbatch)
         self.assertIn(
-            "python -m scripts.results.merge_split_results --split_dirs '$PASS_ROOT/chat' '$PASS_ROOT/raw' --output_dir '$HARNESS_EVAL_DIR'",
+            "python -m scripts.results.merge_split_results --split_dirs$PASS_DIRS --output_dir '$HARNESS_EVAL_DIR'",
             sbatch,
         )
         # The chat-template flags are per pass, never in the shared arguments.

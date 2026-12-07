@@ -3,7 +3,7 @@
 run_lm_eval.sbatch used to build these strings in shell. `build()` is the same logic as a function of the run's
 settings (job_settings.resolve() gives them normalised), so it can be called and tested without a Slurm job:
 the harness model (API_LM_EVAL_MODEL), COMMON_MODEL_ARGS, CHAT_TEMPLATE_ARGS, the normalised API_BASE_URL /
-API_MODEL_NAME / API_CHAT_ENDPOINT and CONTEXT_LEN (the context length of a RULER task list, for lm-eval's
+API_MODEL_NAME / API_CHAT_ENDPOINT, CHAT_* (the chat command of an auto run) and CONTEXT_LEN (the context length of a RULER task list, for lm-eval's
 --metadata). A setting that cannot work raises ValueError.
 """
 
@@ -11,12 +11,15 @@ import re
 
 OUTPUTS = (
     "API_LM_EVAL_MODEL", "COMMON_MODEL_ARGS", "CHAT_TEMPLATE_ARGS", "API_BASE_URL", "API_MODEL_NAME",
-    "API_CHAT_ENDPOINT", "CONTEXT_LEN",
+    "API_CHAT_ENDPOINT", "CONTEXT_LEN", "CHAT_MODEL_ARGS", "CHAT_TEMPLATE_ARGS_CHAT", "CHAT_BASE_URL",
 )
 
 APERTUS2 = "apertus2-completions"
 CHAT = "local-chat-completions"
 COMPLETIONS = "local-completions"
+# What marks the reasoning of an apertus2 run's chat requests: the server's reasoning parser returns it in its own
+# field, which the harness wraps in these to hold the task's stops back, strip it and measure it.
+APERTUS2_THINK = ("<think>", "</think>")
 
 
 def thinking_args(settings):
@@ -81,8 +84,50 @@ def ruler_context(tasks):
     return found.group(1) if found else ""
 
 
+def api_chat_endpoint(requested, apply_chat_template, answer_frame):
+    """API_CHAT_ENDPOINT as a run uses it. "auto" sends nothing to chat/completions without a chat template (base
+    models: nothing can be a chat request) or with the claim frame, which is parsed from the native output that
+    chat/completions does not return."""
+    if requested == "auto" and (apply_chat_template == "false" or answer_frame == "claim"):
+        return "false"
+    return requested
+
+
 def build(settings):
-    """The run's endpoint settings -> {OUTPUTS...}. `settings` maps the INPUTS names to strings."""
+    """The run's endpoint settings -> {OUTPUTS...}. `settings` maps the INPUTS names to strings.
+
+    With API_CHAT_ENDPOINT=auto the job has two kinds of lm-eval command (task_output_types.py): API_LM_EVAL_MODEL,
+    COMMON_MODEL_ARGS, CHAT_TEMPLATE_ARGS and API_BASE_URL are those of the completions ones, CHAT_* those of the
+    chat/completions one."""
+    settings = dict(settings, API_CHAT_ENDPOINT=api_chat_endpoint(
+        settings.get("API_CHAT_ENDPOINT"), settings.get("APPLY_CHAT_TEMPLATE"), settings.get("ANSWER_FRAME")))
+    if settings.get("API_CHAT_ENDPOINT") != "auto":
+        built = build_one(settings)
+        built.update(CHAT_MODEL_ARGS="", CHAT_TEMPLATE_ARGS_CHAT="", CHAT_BASE_URL="")
+        return built
+    root = re.sub(r"(/chat)?/completions$", "", settings.get("API_BASE_URL", ""))
+    built = build_one(dict(settings, API_CHAT_ENDPOINT="false", API_BASE_URL=root))
+    chat = build_one(chat_settings(dict(settings, API_BASE_URL=root)))
+    built.update(API_CHAT_ENDPOINT="auto", CHAT_MODEL_ARGS=chat["COMMON_MODEL_ARGS"],
+                 CHAT_TEMPLATE_ARGS_CHAT=chat["CHAT_TEMPLATE_ARGS"], CHAT_BASE_URL=chat["API_BASE_URL"])
+    return built
+
+
+def chat_settings(settings):
+    """The settings of an auto run's chat/completions command. The server renders and parses an apertus2 run's
+    native format (its apertus-common plugin): the effort goes with each request, a reasoning that never closed
+    answers nothing, a multi-turn task's earlier reasoning is sent back and a prompt that fills the context is not
+    sent, as apertus2-completions does."""
+    chat = dict(settings, API_CHAT_ENDPOINT="true", APPLY_CHAT_TEMPLATE="true", COUNT_WITH_TOKENIZER="true")
+    if settings.get("CHAT_FORMAT") == "apertus2":
+        chat.update(CHAT_FORMAT="template", THINK_START_TOKEN=APERTUS2_THINK[0], THINK_END_TOKEN=APERTUS2_THINK[1],
+                    AUTODETECT_THINK_TOKENS="False",
+                    EXTRA_MODEL_ARGS=",unfinished_reasoning=empty,replay_reasoning=True,skip_overlong_prompts=True")
+    return chat
+
+
+def build_one(settings):
+    """build() for settings that name one endpoint."""
     get = lambda name, default="": settings.get(name) or default
     effort = get("REASONING_EFFORT")
     template_args = chat_template_args(effort)  # checked first, as the job always did
@@ -120,7 +165,7 @@ def build(settings):
         # chat/completions leaves the template to the server: its arguments travel with each request as
         # chat_template_kwargs, and the server's reasoning parser returns the reasoning in its own field,
         # which the harness puts back between the think tokens so it is stripped and measured.
-        args += ",tokenized_requests=False" + default_budget + think
+        args += ",tokenized_requests=False" + default_budget + think + get("EXTRA_MODEL_ARGS")
         if explicit:
             args += ",enable_thinking=" + get("ENABLE_THINKING")
     # Opt-in, for models whose tokenizer is custom code (e.g. Kimi-K2).
@@ -141,8 +186,9 @@ def build(settings):
             # the prompt with a client tokenizer; without one it clamps nothing. local-completions has one
             # already; chat-completions needs it only for counting (the server renders the template).
             args += ",max_length=%s,clamp_gen_toks=True" % limit
-            if model == CHAT:
-                args += ",tokenizer_backend=huggingface,tokenizer=" + get("TOKENIZER")
+    # chat-completions needs a tokenizer to count (clamp_gen_toks) and to autodetect the think tokens.
+    if model == CHAT and (limit or get("COUNT_WITH_TOKENIZER")):
+        args += ",tokenizer_backend=huggingface,tokenizer=" + get("TOKENIZER")
     return {
         "API_LM_EVAL_MODEL": model, "COMMON_MODEL_ARGS": args, "CHAT_TEMPLATE_ARGS": template_args,
         "API_BASE_URL": url, "API_MODEL_NAME": api_model, "API_CHAT_ENDPOINT": "true" if model == CHAT else "false",
@@ -153,6 +199,9 @@ def build(settings):
 def notes(settings, built):
     """The lines the job prints about what it built: the endpoint, a rate limit, the context limit."""
     lines = ["%s against %s (model=%s)" % (built["API_LM_EVAL_MODEL"], built["API_BASE_URL"], built["API_MODEL_NAME"])]
+    if built["CHAT_BASE_URL"]:
+        lines.insert(0, "--api-endpoint auto: %s against %s for the generative tasks, and for the others:"
+                     % (CHAT, built["CHAT_BASE_URL"]))
     if settings.get("API_REQUESTS_PER_MINUTE"):
         lines.append("rate limit: %s requests/minute" % settings["API_REQUESTS_PER_MINUTE"])
     if built["CONTEXT_LEN"]:

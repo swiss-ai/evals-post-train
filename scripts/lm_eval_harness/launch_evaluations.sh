@@ -59,9 +59,10 @@
 #   --api-request-timeout S - seconds to wait for one request before retrying it (default 3600).
 #                          A long reasoning generation that outlasts it is cut and restarted from scratch; once the
 #                          retries are used up the run fails and its results are lost
-#   --api-endpoint <e>   - 'completions' (default) or 'chat-completions'.
-#                          chat-completions lets the server render the chat template (generative
-#                          tasks only; required by tasks that send `tools` in the request).
+#   --api-endpoint <e>   - 'auto' (default): generative tasks on /v1/chat/completions (the server
+#                          renders and parses), log-likelihood tasks and tasks with an answer prefill on
+#                          /v1/completions; without a chat template every task goes to completions.
+#                          'completions' or 'chat-completions' send every task to that one.
 #   --chat-format <f>    - 'template' (default) or 'apertus2' (Apertus 2 native format, a thinking
 #                          run; needs --tokenizer, --max-length; see the docs)
 #   --prefill-mode <m>   - apertus2 answer prefills: 'after_think' (default) or 'empty_think'
@@ -447,11 +448,11 @@ echo "  API:    ${API_BASE_URL} (model=${API_MODEL_NAME:-<from --model>})"
 echo "  API RPM: ${API_REQUESTS_PER_MINUTE:-unlimited}"
 echo "  API max retries: ${API_MAX_RETRIES:-3 (default)}, concurrent requests: ${API_NUM_CONCURRENT:-8 (default)}"
 echo "  API request timeout: ${API_REQUEST_TIMEOUT:-3600 (default)} s"
-if [[ "${API_CHAT_ENDPOINT:-false}" == "true" ]]; then
-    echo "  API endpoint: chat-completions"
-else
-    echo "  API endpoint: completions"
-fi
+case "$API_CHAT_ENDPOINT" in
+    true) echo "  API endpoint: chat-completions" ;;
+    false) echo "  API endpoint: completions" ;;
+    *) echo "  API endpoint: auto (generative tasks on chat-completions, the others on completions)" ;;
+esac
 [[ "${CHAT_FORMAT:-}" == "apertus2" ]] && echo "  Chat format: apertus2 (prefill=$PREFILL_MODE)"
 [[ "${ANSWER_FRAME:-reply}" == "claim" ]] && echo "  Answer frame: claim (scored as by the Apertus 2 RL math reward)"
 echo "  Slurm:  partition=${SBATCH_PARTITION:-normal} qos=${SBATCH_QOS:-<default>}${SBATCH_RESERVATION:+ reservation=$SBATCH_RESERVATION}"

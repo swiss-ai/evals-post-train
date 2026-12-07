@@ -28,8 +28,9 @@ servers differ in which one they read. The on/off switch is a template kwarg onl
 
 ## Apertus 2 on `/v1/chat/completions` (temporary)
 
-lm-eval renders Apertus 2 itself (`--chat-format apertus2`). The other frameworks send ordinary chat
-requests, so for them the **server** has to render the Apertus 2 format and split the reasoning from
+Every framework sends chat requests (lm-eval for its generative tasks, under `--chat-format apertus2`
+with the default `--api-endpoint auto`; [its other tasks](lm-eval-harness.md#apertus-2-native-format) it
+renders itself), so the **server** has to render the Apertus 2 format and split the reasoning from
 the reply. That is the vLLM plugin of `apertus-common` (PRs #5, #7 and #9, merged), the same commit
 `requirements/apertus2.txt` pins for lm-eval. Drop this section if the server image ships the plugin.
 
