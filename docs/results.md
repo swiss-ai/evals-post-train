@@ -99,6 +99,38 @@ The binary metrics used for correctness classification are defined in `BINARY_ME
 
 ## Every Eval Ever and Hugging Face exports
 
+### A suite run
+
+```bash
+python scripts/results/export_eval_results.py suite apertus2/chonk/posttrain/sft \
+  --setup chonk-lc-131k-v0.3-iter_0017903 \
+  --run-dir <artifacts dir>/<served name> \
+  --model-id swiss-ai/<model>
+```
+
+The records go to a new `eee_export/<time>/` in the run folder, so under the suite's `artifacts_dir`. Each [suite](suites.md) row with a complete result in the [run folder](artifacts.md) becomes an export of its own in
+`eee_export/<time>/<task>/` (lm-eval, Inspect, Harbor, BFCL and tau2 rows; reading Inspect logs needs `inspect_ai`).
+The row's suite settings are in `source_metadata.additional_details` (`suite_*`: setup, launcher flags, repeats,
+sampling profile, judge settings, serving). Rows without a complete result are listed and left out: no result, a
+`--limit` run, an unfinished one, one with unscored trials, tasks or samples, or one with failed requests (BFCL:
+a context overflow or a refused tool call is the model's failure and counts). Harbor grades what a crashed agent left behind: a
+trial that raised counts only if it passed, timed out while the model was answering, or overflowed the context window.
+LTB, MultiJail and SimpleQA are never exported: their scorers count a judge reply they cannot use against the model,
+and the results do not show it. A tau2 `--limit` run is recognised by the `<run name>.limit` file its launcher writes.
+Of several results of a row the newest is taken.
+
+In every EEE record, paths on the cluster or a laptop are cut to their last part and internal hosts are replaced.
+Look a record over before publishing it all the same.
+
+The settings are those saved by the last launch before the result was written (`suite_settings/<task>/<time>.json`,
+written by `suites run`, `serve` and `evaluate` without `--limit`); a result without them is left out, so only runs
+launched from a suite are published. Nothing runs the export
+after an evaluation; call it by hand.
+
+Runs from before the [current layout](artifacts.md) (`<framework>/<served name>/`) are not found.
+
+### One lm-eval run
+
 Completed lm-evaluation-harness runs can be converted into:
 
 - [Every Eval Ever (EEE)](https://huggingface.co/datasets/evaleval/EEE_datastore) schema `0.2.2` aggregate records
@@ -194,7 +226,8 @@ The export manifest (`manifest.yaml`, containing JSON-compatible YAML) lists:
 
 The manifest is YAML because the official EEE validator treats every `.json`
 file recursively as an aggregate `EvaluationLog`; this way the complete output
-directory can be passed directly to `every_eval_ever validate`. The local
+directory holds no other `.json`. `every_eval_ever validate` (0.3.0) takes files,
+not directories: `find <output dir> -name '*.json' -print0 | xargs -0 every_eval_ever validate`. The local
 validator still accepts legacy exports containing `manifest.json`, and
 re-exporting migrates that file to `manifest.yaml`.
 

@@ -83,6 +83,35 @@ class RequestTest(unittest.TestCase):
         )
 
 
+class RerunTest(unittest.TestCase):
+    def test_entries_that_failed_for_another_reason_than_the_model_are_generated_again(self):
+        def line(entry, result):
+            return json.dumps({"id": entry, "result": result}) + "\n"
+
+        failed = line("b", "Error during inference: Request timed out.")
+        kept = (line("a", ["f(1)"]) + line("c", "Error during inference: maximum context length is 32768")
+                + line("d", "Error during inference: Error code: 400 - Invalid tool call"))
+        with tempfile.TemporaryDirectory() as d:
+            registry = Path(d, "m")
+            (registry / "memory").mkdir(parents=True)
+            simple = registry / "BFCL_v4_simple_python_result.json"
+            simple.write_text(kept + failed)
+            setup = registry / "memory/BFCL_v4_memory_kv_prereq_result.json"
+            setup.write_text(failed)
+            questions = registry / "memory/BFCL_v4_memory_kv_result.json"
+            questions.write_text(line("q", ["f(2)"]))
+            other = registry / "BFCL_v4_multiple_result.json"  # not being run
+            other.write_text(failed)
+            categories = ["simple_python", "memory_kv"]
+            self.assertEqual(bfcl.drop_failed_entries(Path(d), "m", categories), 2)
+            self.assertEqual(other.read_text(), failed)
+            self.assertEqual(simple.read_text(), kept)
+            self.assertEqual(Path(f"{simple}.errored").read_text(), failed)
+            self.assertFalse(setup.exists())  # all of it: the entries build on each other
+            self.assertFalse(questions.exists())
+            self.assertEqual(bfcl.drop_failed_entries(Path(d), "m", categories), 0)
+
+
 class SummaryTest(unittest.TestCase):
     CATEGORIES = {
         "non_live": ["simple_python", "simple_java", "simple_javascript", "multiple", "parallel", "parallel_multiple", "irrelevance"],
@@ -202,13 +231,13 @@ class InferenceErrorsTest(unittest.TestCase):
                 "memory/BFCL_v4_memory_kv_result.json": [{"id": "e", "result": "Error occurred during inference: " + overflow}],
             })
             found = bfcl.inference_errors(root, "custom-m-FC")
-        self.assertEqual(found, {"n_entries": 5, "n_errors": 3, "by_cause": {"context_overflow": 2, "other": 1}})
+        self.assertEqual(found, {"n_entries": 5, "n_errors": 3, "by_cause": {"context_overflow": 2, "invalid_tool_call": 0, "other": 1}})
 
     def test_a_run_without_errors_or_results_reports_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._result_dir(tmp, {"BFCL_v3_simple_result.json": [{"id": "a", "result": "[f()]"}]})
             self.assertEqual(bfcl.inference_errors(root, "custom-m-FC")["n_errors"], 0)
-            self.assertEqual(bfcl.inference_errors(root, "another-model"), {"n_entries": 0, "n_errors": 0, "by_cause": {"context_overflow": 0, "other": 0}})
+            self.assertEqual(bfcl.inference_errors(root, "another-model"), {"n_entries": 0, "n_errors": 0, "by_cause": {"context_overflow": 0, "invalid_tool_call": 0, "other": 0}})
 
 
 class GenerationArgsTests(unittest.TestCase):

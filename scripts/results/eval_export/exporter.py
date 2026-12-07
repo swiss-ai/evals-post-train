@@ -129,6 +129,37 @@ KNOWN_METRICS: dict[str, dict[str, Any]] = {
 }
 
 
+# The harness's shares of replies that went wrong.
+FAILURE_DIAGNOSTICS = (
+    "generation_request_failed", "generation_parse_failed", "generation_truncated", "generation_think_truncated",
+    "generation_prompt_too_long", "generation_map_failed", "generation_unknown_output", "generation_unexpected_call",
+    "generation_call_counter_reused", "generation_prompt_mismatch", "generation_reasoning_unmatched",
+)
+# A path on the cluster or a laptop, and a host only reachable from inside: neither belongs in a published record.
+LOCAL_PATH = re.compile(r"(?<![\w.:/-])/(?:capstor|iopsstor|users|vast|scratch|home|Users|private|tmp|var)/[^\s\"',;}\])]*")
+INTERNAL_HOST = re.compile(
+    r"(?:https?://)?(?<![\w.-])(?:nid\d+|localhost|127\.0\.0\.1|0\.0\.0\.0|[\w-]+(?:\.[\w-]+)*\.svc\.cscs\.ch)(?![\w-])"
+    r"(?::\d+)?(?:/[^\s\"',;}\])]*)?"
+)
+
+
+def _publishable(value: Any) -> Any:
+    """`value` with local paths cut to their last part and internal hosts replaced."""
+    if isinstance(value, dict):
+        return {key: _publishable(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_publishable(item) for item in value]
+    if not isinstance(value, str):
+        return value
+
+    def short(match: re.Match) -> str:
+        path = match.group().rstrip("/")
+        # A user's own directory is named after them.
+        return "<local>" if re.search(r"/(users|Users|home|cscs)/[^/]+$", path) else f"<local>/{path.rsplit('/', 1)[1]}"
+
+    return INTERNAL_HOST.sub("<internal>", LOCAL_PATH.sub(short, value))
+
+
 class ExportError(RuntimeError):
     """An input or export invariant was violated."""
 
@@ -145,7 +176,7 @@ def _read_json(path: Path) -> dict[str, Any]:
     try:
         with path.open(encoding="utf-8") as handle:
             value = json.load(handle)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:  # ValueError: not JSON, or cut off inside a character
         raise ExportError(f"Could not read JSON from {path}: {exc}") from exc
     if not isinstance(value, dict):
         raise ExportError(f"Expected a JSON object in {path}")
@@ -805,7 +836,8 @@ def _metric_config(
         "evaluation_description": (
             metric if filter_name == "none" else f"{metric} (filter: {filter_name})"
         ),
-        "lower_is_better": not bool(higher),
+        # The harness states no direction for its diagnostics.
+        "lower_is_better": not bool(higher) or metric in FAILURE_DIAGNOSTICS,
     }
     # A repeat mean keeps the identity of the metric it averages.
     metric = metric.removesuffix("_mean_repeats")
@@ -844,13 +876,11 @@ def _metric_config(
         ).strip("_")
         value["metric_id"] = f"{metric_namespace}.{metric_suffix}"
         value["metric_name"] = metric
-    metric_defaults = task_mapping["eee"].get("metric_defaults")
-    if isinstance(metric_defaults, dict):
-        value.update(metric_defaults)
-        value["score_type"] = "continuous"
     overrides = task_mapping["eee"].get("metric_overrides", {})
     override = overrides.get(f"{metric},{filter_name}") or overrides.get(metric)
     if override:
+        # The mapping's defaults describe the metrics it names, not the harness's others (lengths, diagnostics).
+        value.update(task_mapping["eee"].get("metric_defaults", {}))
         template_values = {
             "benchmark": str(task_mapping["eee"]["benchmark"]),
             "split": str(task_mapping["eee"].get("split") or "overall"),
@@ -1348,6 +1378,7 @@ def export_results(
     exclude_tasks: Iterable[str] = (),
     aggregate_only_tasks: Iterable[str] = (),
     retrieved_timestamp: str | None = None,
+    source_details: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Export one completed lm-eval run and return its manifest."""
     if max_samples_per_task is not None:
@@ -1608,6 +1639,8 @@ def export_results(
             },
             "evaluation_results": record_results,
         }
+        if source_details:
+            record["source_metadata"]["additional_details"] = dict(source_details)
         if source_organization_url:
             record["source_metadata"]["source_organization_url"] = (
                 source_organization_url
@@ -1669,6 +1702,7 @@ def export_results(
                 "total_rows": len(instance_rows),
             }
 
+        record = _publishable(record)
         validation_errors = _validate_record(record, str(record_path))
         if validation_errors:
             raise ExportError("\n".join(validation_errors))
@@ -1926,6 +1960,18 @@ def _parser() -> argparse.ArgumentParser:
         help="Override record-creation epoch (mainly for reproducible rebuilds)",
     )
 
+    suite = subparsers.add_parser(
+        "suite", help="export every row of a suite run, with its suite settings"
+    )
+    suite.add_argument("suite", help="e.g. apertus2/chonk/posttrain/sft")
+    suite.add_argument("--setup", required=True)
+    suite.add_argument(
+        "--run-dir", type=Path, required=True,
+        help="the model's run folder: <artifacts dir>/<served name>",
+    )
+    suite.add_argument("--model-id", required=True, help="owner/model")
+    suite.add_argument("--model-name")
+
     validate = subparsers.add_parser(
         "validate", help="validate an existing export directory"
     )
@@ -1990,6 +2036,22 @@ def main(argv: list[str] | None = None) -> None:
             for warning in manifest["warnings"]:
                 print(f"Warning: {warning}")
             print("No files were published.")
+        elif args.command == "suite":
+            from scripts.results.eval_export.suite_export import export_suite
+
+            output_dir, exported, left_out = export_suite(
+                args.suite,
+                args.setup,
+                args.run_dir,
+                args.model_id,
+                args.model_name,
+            )
+            print(f"Exported {len(exported)} suite row(s) to {output_dir}")
+            for task, reason in left_out.items():
+                print(f"Left out {task}: {reason}")
+            print("No files were published.")
+            if not exported:
+                raise SystemExit(1)
         elif args.command == "validate":
             errors = validate_export(args.output_dir)
             if errors:
