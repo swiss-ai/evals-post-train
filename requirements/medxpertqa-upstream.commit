@@ -1,0 +1,3 @@
+# The TsinghuaC3I/MedXpertQA commit scripts/inspect_ai/tasks/medxpertqa.py takes the authors' prompts,
+# answer parsing and questions from. A bump is a deliberate change of this file: it changes the benchmark.
+5f1db162d0d2b03d62da2d4fe086076a36105e18
