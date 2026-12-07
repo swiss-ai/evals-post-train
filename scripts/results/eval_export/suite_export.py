@@ -13,7 +13,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import re
 import time
 from pathlib import Path
 from typing import Any
@@ -21,6 +20,7 @@ from typing import Any
 from scripts.common import suites
 from scripts.custom.bfcl import CATEGORIES
 from scripts.common.suites.settings import row_settings, settings_before
+from scripts.harbor.run import infrastructure_crash
 from scripts.results.eval_export import exporter
 from scripts.results.eval_export.exporter import ExportError
 
@@ -29,9 +29,6 @@ LOWER_IS_BETTER = ("incorrect", "not_attempted")
 # lm-eval's shares of samples that failed for another reason than the model: requests, miniF2F's Lean checks.
 FAILURES = ("generation_request_failed", "sample_server_error")
 JUDGE_LIMIT = "JUDGE_MAX_FAILED_FRACTION"
-# What a server answers when an agent's conversation outgrew the model's window.
-CONTEXT_OVERFLOW = re.compile("maximum context length|ContextWindowExceeded|context_length_exceeded|"
-                              "reduce the length of the input")
 
 
 def suite_details(suite: dict, setup_name: str, bench: dict, run_dir: Path, result: Path) -> dict[str, str]:
@@ -90,26 +87,12 @@ def _other_tasks(path: Path, task: str) -> set[str]:
     return set(raw["results"]) - subtasks - {task}
 
 
-def _models_failure(trial: dict) -> bool:
-    """Whether a Harbor trial that raised, and that the verifier still scored, counts. Harbor grades what a crashed
-    agent left behind, so an infrastructure failure looks like a failed attempt. It counts if it passed anyway, ran
-    out of time while the model was answering, or overflowed the context window."""
-    error = trial["exception_info"]
-    if trial["verifier_result"]["rewards"].get("reward"):
-        return True
-    if error.get("exception_type") == "AgentTimeoutError":
-        return bool((trial.get("agent_result") or {}).get("n_output_tokens"))
-    # The end of the message: its start is the agent's command, which quotes the task.
-    return bool(CONTEXT_OVERFLOW.search((error.get("exception_message") or "")[-4000:]))
-
-
 def _check_trials(job_dir: Path, n_trials: int) -> None:
     trials = [exporter._read_json(path) for path in job_dir.glob("*/result.json")]
     if len(trials) < n_trials:
         raise ExportError(f"{len(trials)} of {n_trials} trial records in {job_dir}, so they cannot all be checked")
-    crashed = [trial["exception_info"].get("exception_type") for trial in trials
-               if trial.get("exception_info") and (trial.get("verifier_result") or {}).get("rewards")
-               and not _models_failure(trial)]
+    # Also for a summary written before the runner left these out of the score.
+    crashed = [trial["exception_info"].get("exception_type") for trial in trials if infrastructure_crash(trial)]
     if crashed:
         raise ExportError(f"incomplete: {len(crashed)} trials scored after a crash that is not the model's "
                           f"({', '.join(sorted(set(crashed)))})")
