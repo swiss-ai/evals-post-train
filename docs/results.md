@@ -113,7 +113,7 @@ The records go to a new `eee_export/<time>/` in the run folder, so under the sui
 The row's suite settings are in `source_metadata.additional_details` (`suite_*`: setup, launcher flags, repeats,
 sampling profile, judge settings, serving). Rows without a complete result are listed and left out: no result, a
 `--limit` run, an unfinished one, one with unscored trials, tasks or samples, or one with failed requests (BFCL:
-a context overflow is the model's failure and counts). Which Harbor trials are unscored is
+a context overflow or a refused tool call is the model's failure and counts). Which Harbor trials are unscored is
 [the runner's rule](harbor.md).
 LTB, MultiJail and SimpleQA are never exported: their scorers count a judge reply they cannot use against the model,
 and the results do not show it. A tau2 `--limit` run is recognised by the `<run name>.limit` file its launcher writes.

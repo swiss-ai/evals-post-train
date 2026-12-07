@@ -108,10 +108,11 @@ def _bfcl(row_dir: Path, task: str):
     missing = set(CATEGORIES.get(summary.get("version"), ())) - set(summary.get("categories", {}))
     if missing:
         raise ExportError(f"incomplete: {len(missing)} categories not run")
-    # A context overflow is the model's failure; a timeout or server error is not (scripts/custom/bfcl.py).
+    # A context overflow or a refused tool call is the model's failure; a timeout or server error is not
+    # (scripts/custom/bfcl.py).
     failed = (summary.get("inference_errors") or {}).get("by_cause", {}).get("other")
     if failed:
-        raise ExportError(f"incomplete: {failed} entries failed for another reason than a context overflow")
+        raise ExportError(f"incomplete: {failed} entries failed for a reason that is not the model's")
     evaluation, _ = create_model_evaluation_from_bfcl_run("", row_dir)
     values = {metric.name: metric.score for metric in evaluation.tasks[0].metrics}
     counts = {name: values.pop(name) for name in list(values) if name.startswith("n_")}
