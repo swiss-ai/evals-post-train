@@ -598,10 +598,11 @@ class LaunchFlowTests(unittest.TestCase):
         start = SBATCH.index('SORT_PREFILLS=""')
         script = SBATCH[start: SBATCH.index("\n    fi\n", start) + len("\n    fi\n")]
         api = {"MODEL": "m", "API_BASE_URL": "http://host:8000", "TOKENIZER": "/ckpt", "MAX_LENGTH": "65536"}
-        detect = "--detect-close-token '/ckpt'"
-        for env, flag in (({"THINK_END_TOKEN": "</think>"}, "--prefills-on-chat"), ({}, ""),
-                          ({"AUTODETECT_THINK_TOKENS": "true"}, detect),
-                          ({"THINK_END_TOKEN": "</think>", "AUTODETECT_THINK_TOKENS": "true"}, "--prefills-on-chat"),
+        def flags(close: str) -> str:
+            return f"--prefill-tokenizer '/ckpt' --close-token '{close}'"
+
+        for env, flag in (({"THINK_END_TOKEN": "<|x|>"}, flags("<|x|>")), ({}, ""),
+                          ({"AUTODETECT_THINK_TOKENS": "true"}, flags("")),
                           ({"CHAT_FORMAT": "apertus2"}, "")):  # apertus2 runs can set neither
             with self.subTest(env=env):
                 built = job_settings.build({**api, **env})[0]

@@ -34,14 +34,14 @@ bash scripts/lm_eval_harness/launch_evaluations.sh <mode> --api-base-url <url> -
 |---|---|---|
 | generative (`generate_until`, multi-turn) | `/v1/chat/completions` | the server: its template, reasoning parser and tool parser |
 | log-likelihood (`multiple_choice`, `loglikelihood`, `loglikelihood_rolling`) | `/v1/completions` | the harness (template applied unless `--chat-template-by-type`) |
-| generative with an answer prefill (`gen_prefix`: BBH CoT, DROP, HumanEval, ...), run with a known reasoning close token (`--think-end-token`, or found by `--autodetect-think-tokens`, which `--thinking` turns on) | `/v1/chat/completions`, in two requests: the second continues the prefill after the reasoning | the server |
-| the same without a known close token (auto-detection reads only Apertus-style templates), and every `--chat-format apertus2` run | `/v1/completions` | the harness, which can put the prefill after the model's reasoning |
+| generative with an answer prefill (`gen_prefix`: BBH CoT, DROP, HumanEval, ...), if the close token is known (`--think-end-token`, or auto-detected) and the model's chat template keeps an earlier message's reasoning | `/v1/chat/completions`, in two requests: the second continues the prefill after the reasoning | the server |
+| any other task with an answer prefill: no reasoning, a template that drops it (Apertus 1.5, DeepSeek-R1 distills), `--chat-format apertus2` | `/v1/completions` | the harness, which can put the prefill after the model's reasoning |
 | a Python task whose yaml says `requires_completions: true` (`squadv2`: its class makes log-likelihood requests) | `/v1/completions` | the harness |
-| a group or tag with members of different kinds, or a name the task index doesn't know | `/v1/completions` | the harness |
+| a group or tag with members of different kinds (generative and prefill members count as one kind when prefills go to chat), or a name the task index doesn't know | `/v1/completions` | the harness |
 
 `task_output_types.py` sorts the tasks in the evaluation container; each kind present is one lm-eval command, merged into one result, and the run config records `api_chat_endpoint=auto`. With `--no-chat-template` (base models) and with `--answer-frame claim` every task goes to completions, as with `--api-endpoint completions`. `--api-endpoint chat-completions` sends every task to chat. The server needs a chat template (Apertus 2: the [`apertus-common` plugin](thinking.md#apertus-2-on-v1chatcompletions-temporary)); for an endpoint without one pass `--api-endpoint completions`. Runs from before `auto` was the default sent everything to completions: their generative numbers are not the same measurement, and relaunching them under the same name reruns them.
 
-Prefill tasks on chat need a server that keeps an earlier assistant message's reasoning when it renders it. The harness checks that once, after the first requests, and stops the run if the template drops it (e.g. the DeepSeek-R1 distills): pass `--api-endpoint completions` for such a model.
+Whether the template keeps the reasoning is read from the tokenizer. The harness asks the server too, once all first requests are done, and stops the run if it drops it (a server with another template): pass `--api-endpoint completions` then.
 
 > A multiple-choice task through the chat template is scored by how likely the model is to *start its reply* with each answer, not as a raw continuation of the prompt. That is comparable across the tasks of one run and across post-trained models, not with raw-continuation numbers (base models, `--no-chat-template` or `--chat-template-by-type` runs). `--chat-template-by-type` keeps multiple choice on the raw-continuation number for a post-trained model.
 

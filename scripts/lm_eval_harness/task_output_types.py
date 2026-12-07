@@ -4,16 +4,17 @@ run_lm_eval.sbatch needs this for API_CHAT_ENDPOINT=auto (launch_evaluations.sh 
 default) and for APPLY_CHAT_TEMPLATE=by-type (--chat-template-by-type). Up to three commands:
 
   chat      /v1/chat/completions, the server's template: generative tasks (auto only), including those with an
-            answer prefill (gen_prefix) if the run's reasoning close token is known
+            answer prefill (gen_prefix) if the model's template keeps the reasoning before it
   template  /v1/completions, the chat template rendered client-side: under auto the tasks chat cannot run,
             otherwise every task the template applies to
   raw       /v1/completions without the template: by-type's log-likelihood tasks (multiple_choice,
             loglikelihood, loglikelihood_rolling), which score each choice as a raw continuation
 
-chat/completions cannot score log-likelihood. An answer prefill goes after the model's reasoning, which the harness
-can only do on chat when it knows the close token (THINK_END_TOKEN, or auto-detected from the chat template): without it, a server that splits off the
-reasoning could return the answer as reasoning, and it would score as empty. Apertus 2 runs never set the token
-(their server refuses a prefill) nor detect it, so their prefill tasks stay on completions.
+chat/completions cannot score log-likelihood. An answer prefill goes after the model's reasoning, which on chat
+means handing that reasoning back to the server: prefill tasks go there only if the run's close token is known
+(THINK_END_TOKEN, or auto-detected) and the tokenizer's chat template writes an assistant message's reasoning and
+that token before the prefix. Otherwise (a template that drops it, as Apertus 1.5's; no reasoning; Apertus 2 runs,
+which set no token and whose server refuses a prefill) they stay on completions.
 
 Reads each task's yaml (following ``include:``) through the harness's own task index, so it must run where
 lm_eval is importable (the evaluation container). A group or tag whose members differ stays whole, on
@@ -140,13 +141,28 @@ class Classifier:
         return [task for task in tasks if SCORES in self.kinds(task)]
 
 
-def detects_close_token(tokenizer: str) -> bool:
-    """Whether the harness's auto-detection finds a reasoning close in this tokenizer's chat template."""
+def replays_reasoning(tokenizer: str, close_token: str | None) -> bool:
+    """Whether the tokenizer's chat template, continuing an assistant message, writes its reasoning and the close
+    token (given, else auto-detected as the harness does) before the message's text, as the second request of a
+    prefill task on chat/completions needs."""
     from lm_eval.models.utils import detect_think_end_token
     from transformers import AutoTokenizer
 
-    template = AutoTokenizer.from_pretrained(tokenizer, trust_remote_code=True).chat_template
-    return detect_think_end_token(template) is not None
+    loaded = AutoTokenizer.from_pretrained(tokenizer, trust_remote_code=True)
+    close_token = close_token or detect_think_end_token(loaded.chat_template)
+    if not close_token:
+        return False
+    reasoning, prefix = "lm_eval_reasoning_probe", "lm_eval_prefix_probe"
+    # vLLM hands a message's reasoning to the template under both names.
+    messages = [{"role": "user", "content": "Question?"},
+                {"role": "assistant", "content": prefix, "reasoning": reasoning, "reasoning_content": reasoning}]
+    try:
+        rendered = loaded.apply_chat_template(messages, tokenize=False, continue_final_message=True)
+    except Exception as error:  # a template can raise anything
+        print(f"The chat template cannot continue an assistant message ({error}).")
+        return False
+    before = rendered.split(prefix)[0]
+    return reasoning in before and close_token in before.split(reasoning)[-1]
 
 
 def main() -> None:
@@ -161,10 +177,9 @@ def main() -> None:
     )
     parser.add_argument("--endpoint", choices=("auto", "false"), default="false", help="API_CHAT_ENDPOINT")
     parser.add_argument("--template", choices=("true", "by-type"), default="true", help="APPLY_CHAT_TEMPLATE")
-    parser.add_argument("--prefills-on-chat", action="store_true",
-                        help="auto: answer-prefill tasks go to chat/completions too")
-    parser.add_argument("--detect-close-token", metavar="TOKENIZER",
-                        help="as --prefills-on-chat, if auto-detection finds a reasoning close in its chat template")
+    parser.add_argument("--prefill-tokenizer", metavar="TOKENIZER",
+                        help="auto: answer-prefill tasks go to chat/completions too, if its template keeps the reasoning")
+    parser.add_argument("--close-token", help="the run's reasoning close token; unset, it is auto-detected")
     args = parser.parse_args()
 
     from lm_eval.tasks import TaskManager
@@ -180,8 +195,7 @@ def main() -> None:
             )
         print(f"All {len(tasks)} tasks are generative.")
         return
-    prefills_on_chat = args.prefills_on_chat or bool(args.detect_close_token
-                                                     and detects_close_token(args.detect_close_token))
+    prefills_on_chat = bool(args.prefill_tokenizer) and replays_reasoning(args.prefill_tokenizer, args.close_token)
     commands = classifier.split(tasks, args.endpoint, args.template, prefills_on_chat)
     args.output.write_text(
         "".join(f"{name.upper()}_TASKS={shlex.quote(','.join(found))}\n" for name, found in commands.items())
