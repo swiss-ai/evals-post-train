@@ -1,0 +1,59 @@
+{
+  "name": "multimodal-smoke",
+  "title": "Multimodal smoke test",
+  "description": "The first 8 examples of MMStar, MMMU val and ChartQA against a served endpoint: checks the pipeline. The scores mean nothing.",
+  "benchmarks": [
+    {
+      "label": "MMStar",
+      "task": "mmstar",
+      "framework": "lmms_eval",
+      "repeats": {
+        "n": 1,
+        "via": "task"
+      },
+      "metric": {
+        "label": "average",
+        "key": "average,none"
+      },
+      "flags": [
+        "--limit",
+        "8"
+      ]
+    },
+    {
+      "label": "MMMU (val)",
+      "task": "mmmu_val",
+      "framework": "lmms_eval",
+      "repeats": {
+        "n": 1,
+        "via": "task"
+      },
+      "metric": {
+        "label": "mmmu_acc",
+        "key": "mmmu_acc,none"
+      },
+      "flags": [
+        "--limit",
+        "8"
+      ]
+    },
+    {
+      "label": "ChartQA",
+      "task": "chartqa",
+      "framework": "lmms_eval",
+      "repeats": {
+        "n": 1,
+        "via": "task"
+      },
+      "metric": {
+        "label": "relaxed_overall",
+        "key": "relaxed_overall,none"
+      },
+      "flags": [
+        "--limit",
+        "8"
+      ]
+    }
+  ],
+  "setups": "models_serving.json"
+}

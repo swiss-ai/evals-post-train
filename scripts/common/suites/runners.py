@@ -11,14 +11,14 @@ HELPER_URL = "{helper_url}"
 class Runner:
     """How a suite row becomes one command of a framework's runner.
 
-    Every runner takes --model, --api-base-url and --limit, and all but tau2 take --wandb-project/--no-wandb.
+    Every runner takes --model, --api-base-url and --limit, and all but tau2 and lmms_eval take --wandb-project/--no-wandb.
     What differs is data, kept here and nowhere else:
       script, sbatch  the runner, and whether the row is `sbatch script` (qos and partition as --qos=x before
                       the script) or `bash script <subcommand>` (a login-node launcher that submits its own
                       jobs: qos and partition as --qos x at the end);
       task_flag       how the benchmark is named there, and task_value what it is called;
       out_flag        where the row's results go (lm_eval's sit under the W&B project: none);
-      wandb           whether it uploads to W&B (tau2 prints its summary instead);
+      wandb           whether it uploads to W&B (tau2 and lmms_eval print their summary instead);
       parallel        whether a serving job may run this row beside others (`suites serve`): lm_eval and inspect do;
                       the agentic and sandboxed ones run one after another, after those;
       sampling_profile, api_model_name   the flags only some runners take."""
@@ -48,6 +48,7 @@ RUNNERS = {
     "bfcl": Runner("scripts/custom/run_bfcl.sbatch", "--version", task_value=lambda task: task.removeprefix("bfcl_"),
                    sampling_profile=True),
     "tau2": Runner("scripts/custom/run_tau2_bench.sbatch", "--domain", wandb=False, sampling_profile=True),
+    "lmms_eval": Runner("scripts/lmms_eval/run_lmms_eval.sbatch", "--task", wandb=False, sampling_profile=True),
 }
 
 
