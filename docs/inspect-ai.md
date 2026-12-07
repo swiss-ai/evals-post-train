@@ -28,6 +28,11 @@ pip install -r requirements/inspect-runtime.lock
 # A plain benchmark against a served model (CSCS serving, vllm serve, ...)
 scripts/inspect_ai/run_inspect_eval.sh --task gsm8k --model Qwen/Qwen3-8B --api-base-url http://nid001234:8000
 
+# PubMedQA (inspect_evals/pubmedqa, no judge needed): the 500 test questions, yes/no/maybe from
+# an abstract. The Chonk SFT suite runs it with 4 epochs:
+scripts/inspect_ai/run_inspect_eval.sh --task pubmedqa \
+    --model Qwen/Qwen3-8B --api-base-url http://nid001234:8000 -- --epochs 4
+
 # GPQA Diamond (inspect_evals/gpqa_diamond, no judge needed). Runs 4 epochs per sample by
 # default (majority vote); pass `-- --epochs 1` after the task flags to disable that:
 scripts/inspect_ai/run_inspect_eval.sh --task gpqa_diamond \
