@@ -346,6 +346,8 @@ ARGS=(run --domain "$DOMAIN"
 [[ -n "$RETRIEVAL_CONFIG" || "$DOMAIN" != banking_knowledge ]] || RETRIEVAL_CONFIG=bm25
 [[ -z "$RETRIEVAL_CONFIG" ]] || ARGS+=(--retrieval-config "$RETRIEVAL_CONFIG")
 [[ -z "$NUM_TASKS" ]] || ARGS+=(--num-tasks "$NUM_TASKS")
+# results.json cannot tell a --limit run from a full one: the marker keeps it out of the EEE export.
+[[ -z "$NUM_TASKS" ]] || { mkdir -p "$VIEW/simulations" && echo "$NUM_TASKS" > "$VIEW/simulations/$SAVE_TO.limit"; }
 (( ${#EXTRA_ARGS[@]} == 0 )) || ARGS+=("${EXTRA_ARGS[@]}")
 
 echo "+ tau2 run --domain $DOMAIN --agent-llm $AGENT_LLM --user-llm $USER_LLM" \

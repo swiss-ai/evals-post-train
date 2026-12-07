@@ -3,6 +3,7 @@
 import json
 import shlex
 import subprocess
+import time
 from pathlib import Path
 
 from scripts.common.suites.flags import flags_for, sampling_for
@@ -39,12 +40,19 @@ def row_settings(suite, setup_name, bench):
             for key, value in values.items() if value not in (None, "")}
 
 
-def settings_file(run_dir, task):
-    return Path(run_dir) / "suite_settings" / f"{task.replace('/', '-')}.json"
+def settings_dir(run_dir, task):
+    return Path(run_dir) / "suite_settings" / task.replace("/", "-")
+
+
+def settings_before(run_dir, task, written):
+    """The settings file of the row's last launch before `written` (when a result was written), or None: a launch
+    after it, queued, failed or cancelled, says nothing about that result."""
+    earlier = [path for path in settings_dir(run_dir, task).glob("*.json") if float(path.stem) <= written]
+    return max(earlier, key=lambda path: float(path.stem), default=None)
 
 
 def save_settings(run_dir, suite, setup_name, bench):
-    """Write the row's settings into the run folder; a later launch of the row replaces them."""
-    path = settings_file(run_dir, bench["task"])
+    """Write the row's settings into the run folder, as <launch time>.json."""
+    path = settings_dir(run_dir, bench["task"]) / f"{time.time():.6f}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(row_settings(suite, setup_name, bench), indent=2) + "\n")

@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from scripts.common import suites
+from scripts.custom.bfcl import CATEGORIES
 from scripts.results.eval_export.exporter import validate_export
 from scripts.results.eval_export.suite_export import export_suite
 
@@ -22,6 +23,19 @@ def harbor_summary(**result) -> dict:
         "benchmarks": {"swe_bench_openhands": {
             "metrics": {"reward": 0.25}, "pass_at_k": {"3": 0.4}, "n_trials": 6, "n_scored": 6,
             "evaluation_errors": [], **result}},
+    }
+
+
+def bfcl_summary(version="v3", **extra) -> dict:
+    categories = {name: {"accuracy": 0.7, "total": 10} for name in CATEGORIES[version]}
+    return {"version": version, "overall": 0.7, "groups": {}, "categories": categories, **extra}
+
+
+def tau2_results(n_tasks: int, n_done: int) -> dict:
+    return {
+        "info": {"num_trials": 1, "environment_info": {"domain_name": "airline"}},
+        "tasks": [{"id": str(i)} for i in range(n_tasks)],
+        "simulations": [{"task_id": str(i), "reward_info": {"reward": 1.0}} for i in range(n_done)],
     }
 
 
@@ -63,9 +77,11 @@ class SuiteExportTest(unittest.TestCase):
         suites.commands(suite, {setup: "run"}, fetch=True, limit=2, artifacts_dir=str(root))
         self.assertFalse((self.run_dir / "suite_settings").exists())
         suites.commands(suite, {setup: "run"}, fetch=True, artifacts_dir=str(root))
-        saved = self.run_dir / "suite_settings/swe_bench_openhands.json"
+        (saved,) = (self.run_dir / "suite_settings/swe_bench_openhands").glob("*.json")
         write(saved, {**json.loads(saved.read_text()), "suite_launcher_flags": "--as-launched"})
         write(self.run_dir / "results/harbor/swe_bench_openhands/summary.json", harbor_summary())
+        # A launch after the result was written, which never produced one of its own.
+        write(saved.with_name("9999999999.0.json"), {"suite_launcher_flags": "--later"})
         self.export(SWE)
         details = self.record("swe_bench_openhands")["source_metadata"]["additional_details"]
         self.assertEqual(details["suite_launcher_flags"], "--as-launched")
@@ -75,12 +91,26 @@ class SuiteExportTest(unittest.TestCase):
         write(self.run_dir / "results/lm_eval/a/results_2026-12-01T00-00-00.json",
               {"results": {"ifbench_think": {"acc,none": 0.5, "generation_request_failed,none": 0.01}}, "config": {}})
         write(self.run_dir / "results/bfcl/bfcl_v3/summary.json",
-              {"version": "v3", "overall": 0.7, "groups": {}, "categories": {},
-               "inference_errors": {"n_errors": 2, "by_cause": {"context_overflow": 1, "other": 1}}})
+              bfcl_summary(inference_errors={"n_errors": 2, "by_cause": {"context_overflow": 1, "other": 1}}))
+        write(self.run_dir / "results/lm_eval/b/results_2026-12-01T00-00-00.json",
+              {"results": {"minif2f_lean4_test": {"acc,none": 0.1, "sample_server_error,none": 0.9}}, "config": {}})
+        (self.run_dir / "results/lm_eval/b/results_cut_off.json").write_text('{"resu')
         exported, left_out = self.export(SFT)
         self.assertEqual(exported, [])
         self.assertIn("failed requests", left_out["ifbench_think"])
         self.assertIn("1 entries failed", left_out["bfcl_v3"])
+        self.assertIn("failed requests", left_out["minif2f_lean4_test"])
+
+    def test_tau2_takes_the_full_run_and_refuses_a_cut_off_one(self):
+        simulations = self.run_dir / "results/tau2/airline/tau2-data/simulations"
+        write(simulations / "full/results.json", tau2_results(50, 50))
+        write(simulations / "smoke/results.json", tau2_results(2, 2))
+        (simulations / "smoke.limit").write_text("2")
+        write(self.run_dir / "results/tau2/retail/tau2-data/simulations/killed/results.json", tau2_results(50, 3))
+        exported, left_out = self.export(SFT)
+        self.assertEqual(exported, ["airline"])
+        self.assertEqual(self.record("airline")["evaluation_results"][0]["score_details"]["uncertainty"], {"num_samples": 50})
+        self.assertIn("47 of 50", left_out["retail"])
 
     def test_incomplete_harbor_row_is_left_out(self):
         write(self.run_dir / "results/harbor/swe_bench_openhands/summary.json",
@@ -99,9 +129,8 @@ class SuiteExportTest(unittest.TestCase):
         self.assertEqual([c.get("max_score") for c in configs], [1.0, None])
 
     def test_bfcl_and_lm_eval_rows_skip_limit_runs(self):
-        bfcl = {"version": "v3", "overall": 0.7, "groups": {}, "categories": {"simple": {"accuracy": 0.7, "total": 10}}}
-        write(self.run_dir / "results/bfcl/bfcl_v3/summary.json", bfcl)
-        write(self.run_dir / "results/bfcl/bfcl_v4/summary.json", {**bfcl, "version": "v4", "num_tasks": 2})
+        write(self.run_dir / "results/bfcl/bfcl_v3/summary.json", bfcl_summary())
+        write(self.run_dir / "results/bfcl/bfcl_v4/summary.json", bfcl_summary("v4", num_tasks=2))
         results = self.run_dir / "results/lm_eval/apertus/p/run"
         write(results / "results_2026-12-01T00-00-00.json",
               {"results": {"ifbench_think": {"acc,none": 0.5}, "not_in_this_row": {"acc,none": 0.1}}, "config": {"limit": None}})

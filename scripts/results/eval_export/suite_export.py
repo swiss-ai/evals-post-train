@@ -18,18 +18,21 @@ from pathlib import Path
 from typing import Any
 
 from scripts.common import suites
-from scripts.common.suites.settings import row_settings, settings_file
+from scripts.custom.bfcl import CATEGORIES
+from scripts.common.suites.settings import row_settings, settings_before
 from scripts.results.eval_export import exporter
 from scripts.results.eval_export.exporter import ExportError
 
 # Metric names (their last part) where less is better; every other metric of these rows is a success rate.
 LOWER_IS_BETTER = ("incorrect", "not_attempted")
+# lm-eval's shares of samples that failed for another reason than the model: requests, miniF2F's Lean checks.
+FAILURES = ("generation_request_failed", "sample_server_error")
 
 
-def suite_details(suite: dict, setup_name: str, bench: dict, run_dir: Path) -> dict[str, str]:
-    """The row's suite settings: those its launch saved in the run folder, else those of this checkout."""
-    saved = settings_file(run_dir, bench["task"])
-    if not saved.is_file():
+def suite_details(suite: dict, setup_name: str, bench: dict, run_dir: Path, result: Path) -> dict[str, str]:
+    """The suite settings of a result: those its launch saved in the run folder, else those of this checkout."""
+    saved = settings_before(run_dir, bench["task"], result.stat().st_mtime)
+    if saved is None:
         return {**row_settings(suite, setup_name, bench), "suite_settings_from": "export checkout"}
     details = exporter._read_json(saved)
     if (details.get("suite"), details.get("suite_setup")) != (suite["name"], setup_name):
@@ -48,12 +51,15 @@ def _lm_eval_results(run_dir: Path, task: str) -> Path:
     """The newest results file of the task from a run without --limit."""
     full = []
     for path in (run_dir / "results" / "lm_eval").rglob("results_*.json"):
-        raw = exporter._read_json(path)
+        try:
+            raw = exporter._read_json(path)
+        except ExportError:  # cut off by a killed job or a full disk: no result, and maybe another row's
+            continue
         if task in raw.get("results", {}) and raw.get("config", {}).get("limit") is None:
             full.append(path)
     newest = _newest(full, "lm-eval results file of a run without --limit")
     failed = [name for name, metrics in exporter._read_json(newest)["results"].items()
-              if any(key.startswith("generation_request_failed,") and value for key, value in metrics.items())]
+              if any(key.startswith(FAILURES) and value for key, value in metrics.items())]
     if failed:
         raise ExportError(f"incomplete: failed requests in {', '.join(sorted(failed))}")
     return newest
@@ -97,6 +103,9 @@ def _bfcl(row_dir: Path, task: str):
     summary = exporter._read_json(path)
     if summary.get("num_tasks"):
         raise ExportError("a --limit run")
+    missing = set(CATEGORIES.get(summary.get("version"), ())) - set(summary.get("categories", {}))
+    if missing:
+        raise ExportError(f"incomplete: {len(missing)} categories not run")
     # A context overflow is the model's failure; a timeout or server error is not (scripts/custom/bfcl.py).
     failed = (summary.get("inference_errors") or {}).get("by_cause", {}).get("other")
     if failed:
@@ -108,14 +117,20 @@ def _bfcl(row_dir: Path, task: str):
 
 
 def _tau2(row_dir: Path, task: str):
+    from scripts.custom.tau2_summary import summarize_results
     from scripts.results.tau2_wandb_utils import create_model_evaluation_from_tau2_run
 
-    path = _newest(row_dir.rglob("results.json"), "results.json")
-    info = exporter._read_json(path).get("info", {})
-    try:
-        evaluation, _, problems = create_model_evaluation_from_tau2_run("", path, info.get("num_trials") or 1)
-    except ValueError as error:
-        raise ExportError(str(error)) from error
+    full = (found for found in row_dir.rglob("results.json")
+            if not found.parent.with_name(f"{found.parent.name}.limit").exists())
+    path = _newest(full, "results.json of a run without --limit")
+    data = exporter._read_json(path)
+    info = data.get("info", {})
+    trials = info.get("num_trials") or 1
+    if not data.get("tasks"):
+        raise ExportError(f"{path} lists no tasks, so it cannot be checked for completeness")
+    _, problems = summarize_results(data, trials, len(data["tasks"]) * trials)
+    if not problems:
+        evaluation, _, _ = create_model_evaluation_from_tau2_run("", path, trials)
     if problems:
         raise ExportError(f"incomplete: {len(problems)} problems, first: {problems[0]}")
     values = {metric.name: metric.score for metric in evaluation.tasks[0].metrics}
@@ -130,7 +145,10 @@ def _inspect(row_dir: Path, task: str):
         raise ExportError("reading .eval logs needs inspect_ai: run the export where it is installed") from error
 
     path = _newest(row_dir.rglob("*.eval"), ".eval log")
-    log = read_eval_log(str(path), header_only=True)
+    try:
+        log = read_eval_log(str(path), header_only=True)
+    except Exception as error:  # a cut-off log fails in many ways; it must not end the other rows' export
+        raise ExportError(f"cannot read {path.name}: {error}") from error
     if log.status != "success":
         raise ExportError(f"{path.name} ended with status {log.status}")
     if log.eval.config.limit is not None:
@@ -256,15 +274,16 @@ def export_suite(
         task, framework = bench["task"], bench["framework"]
         row = Path(task).stem
         try:
-            details = suite_details(suite, setup_name, bench, run_dir)
             if framework == "lm_eval":
                 results = _lm_eval_results(run_dir, task)
+                details = suite_details(suite, setup_name, bench, run_dir, results)
                 exporter.export_results(
                     results, output_dir / row, exclude_tasks=_other_tasks(results, task), model_id_override=model_id,
                     model_name_override=model_name, retrieved_timestamp=retrieved, source_details=details,
                 )
             elif framework in READERS:
                 found = READERS[framework](run_dir / "results" / framework / task, task)
+                details = suite_details(suite, setup_name, bench, run_dir, found[0])
                 name, record = _record(bench, found, details, model_id, model_name, retrieved)
                 _write_record(output_dir / row, name, record, found[0])
             else:
