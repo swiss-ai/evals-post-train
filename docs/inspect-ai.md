@@ -180,31 +180,46 @@ python -m scripts.results.update_wandb_inspect --entity <entity> --project <proj
 
 #### BrowseComp-Plus
 
-`scripts/inspect_ai/tasks/browsecomp_plus.py` runs [BrowseComp-Plus](https://github.com/texttron/BrowseComp-Plus) as its authors run their main table: the 830 BrowseComp questions over a fixed corpus of 100,195 documents, with one `search` tool that returns the top 5 documents for a query, each cut to its first 512 tokens. The episode ends at the first reply without a tool call, after 100 model calls, or when the conversation fills the model's context. The authors' agents differ from each other at the edges of an episode. This task applies one rule to all models:
-
-- An episode that fills the context is wrong, so serve each model with its full context window (`--max-model-len`). The authors' OpenAI agents (o3, GPT-5, gpt-oss) let the server cut the conversation and go on: OpenAI's API drops turns from the middle, vLLM drops tokens from the start, the question first.
-- A reply without text is wrong, also when its reasoning reached `max_tokens` (10,000 for each model call). The authors' gpt-oss agent draws such a reply again.
+`scripts/inspect_ai/tasks/browsecomp_plus.py` runs [BrowseComp-Plus](https://github.com/texttron/BrowseComp-Plus): the 830 BrowseComp questions over a fixed corpus of 100,195 documents. It uses the BM25 retriever, search tool, prompt, judge and metrics of the authors' main table. The `search` tool returns the top 5 documents for a query, each cut to its first 512 tokens. An episode ends at the first reply without a tool call, or after 100 model calls. Its episode rules (below) differ from the authors' agents, so its scores do not compare one to one with their leaderboard.
 
 The task needs two more servers:
 
-- the retriever: Qwen3-Embedding-8B in float16, the model and precision of the authors' index, given with `--task-arg retriever_url=...`;
+- the retriever: BM25 over the authors' index (`scripts/inspect_ai/browsecomp_plus_bm25.py`), given with `--task-arg retriever_url=...`. It runs on CPUs, with Java 21 and the package versions of the authors' lock file. Keep `openai==1.97.0`: Pyserini 1.2.0 does not start with newer versions.
 - the judge: Qwen3-32B, the authors' judge, as the `grader` role. The task sets the judge's prompt and sampling.
 
 ```bash
-vllm serve Qwen/Qwen3-Embedding-8B --revision 1d8ad4ca9b3dd8059ad90a75d4983776a23d44af --runner pooling --dtype float16 --port 8001
+conda create -y -p bm25-env -c conda-forge python=3.12 openjdk=21
+bm25-env/bin/pip install pyserini==1.2.0 pyjnius==1.6.1 openai==1.97.0
+JAVA_HOME=$PWD/bm25-env/lib/jvm bm25-env/bin/python scripts/inspect_ai/browsecomp_plus_bm25.py --port 8001
 vllm serve Qwen/Qwen3-32B --served-model-name qwen3-32b --port 8002
-JUDGE_BASE_URL=http://<node>:8002/v1 JUDGE_API_KEY=local scripts/inspect_ai/run_inspect_eval.sh \
+INSPECT_HTTP_POOL_KEEPALIVE_CONNECTIONS=0 JUDGE_BASE_URL=http://<node>:8002/v1 JUDGE_API_KEY=local \
+  scripts/inspect_ai/run_inspect_eval.sh \
   --task scripts/inspect_ai/tasks/browsecomp_plus.py --model <model> --api-base-url <url> \
-  --task-arg retriever_url=http://<node>:8001/v1 --model-role grader=openai-api/judge/qwen3-32b
+  --task-arg retriever_url=http://<node>:8001 --model-role grader=openai-api/judge/qwen3-32b \
+  -- -M strict_tools=false -M client_timeout=86400 -M max_retries=0
 ```
 
-On Beverin (MI300A, `containers/env_vllm_rocm_0.30.0.toml`), start the retriever with `TORCH_BLAS_PREFER_HIPBLASLT=0`. Its float16 matrix products then use rocBLAS: with hipBLASLt, PyTorch's default on ROCm, one embedding request takes more than a minute.
+The run needs four settings of this command:
 
-The metrics are those of the authors' `scripts_evaluation/evaluate_run.py`: `accuracy`, `recall` (the share of a question's evidence documents that its searches returned), `search_calls` and `calibration_error`. Accuracy, recall and calibration error are fractions; the authors give them in percent. The first run downloads about 6 GB into the Hugging Face cache: the questions, the corpus and the index.
+- `-M strict_tools=false`: otherwise Inspect asks the server to force tool calls through a grammar. The authors' servers did not, and some servers refuse it.
+- `-M client_timeout=86400`: Inspect's default timeout of 600 seconds is shorter than a long reply.
+- `-M max_retries=0`: otherwise the OpenAI client sends a failed call again, and the model draws a new reply.
+- `INSPECT_HTTP_POOL_KEEPALIVE_CONNECTIONS=0`: each call opens a new connection. Otherwise a call can go out on a connection that vLLM just closed, and with retries off this error stops the run.
 
-An episode is long: dozens of model calls, with a conversation that grows to the model's context. Two settings keep a run fast:
+The task applies the same episode rules to all models:
 
-- `--max-connections`: at most as many episodes as the server's KV cache holds together (its size is in the server's log). Otherwise the cache drops the conversations that wait for a search, and each next call reads its whole conversation again.
+- A model call has no token limit of its own.
+- Serve each model with its full context window (`--max-model-len`); the task reads it from the server. When the next reply would have less than a quarter of the context, the task removes the oldest search rounds from the prompt. It stops when the prompt takes at most half of the context. The question and the newest round always stay, and the log keeps every round.
+- A question without a final reply is wrong and is not judged. This happens after 100 calls, or when a healthy server answers a call with HTTP 500 (vLLM does so for a reply it cannot parse). A 500 from a server whose `/health` does not answer 200 stops the run.
+- An empty reply, or one longer than the judge's context (40,960 tokens for Qwen3-32B), is wrong and is not judged.
+- Earlier turns go back to the server as the model wrote them, without the newline that Inspect puts before each. This holds for every OpenAI-compatible model in the process.
+
+The metrics are those of the authors' `scripts_evaluation/evaluate_run.py`: `accuracy`, `recall` (the share of a question's evidence documents that its searches returned), `search_calls` and `calibration_error`. Accuracy, recall and calibration error are fractions; the authors give them in percent. `calibration_error` is 0 below 200 judged answers. The first run downloads about 4.5 GB into the Hugging Face cache: the questions and the corpus. The retriever downloads its index, 2.2 GB.
+
+Episodes are long, so three settings keep a run fast:
+
+- The model's server: give it the GPUs' memory for its KV cache (`--gpu-memory-utilization`), because a larger cache holds more episodes. A server with several data-parallel engines needs `scripts/direct_serving/router.py` in front ([Several replicas](direct-serving.md#several-replicas)): it sends each episode back to the engine that holds its conversation.
+- `-- --max-connections <n>`: at most as many episodes as the server's KV cache holds together (its size is in the server's log). Otherwise the cache drops the conversations that wait for a search, and each next call reads its whole conversation again.
 - `-- --no-log-realtime` where the home directory is on a network file system, as on Clariden: Inspect writes the live events of each episode to a SQLite file in `$HOME`, and these writes stop all episodes.
 
 ---
