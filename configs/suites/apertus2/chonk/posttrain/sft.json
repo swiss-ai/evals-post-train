@@ -65,6 +65,8 @@
              "JUDGE_API_BASE": "https://api.inference.cscs.ch/v1", "JUDGE_MAX_WORKERS": "1", "JUDGE_PARSE_ATTEMPTS": "8"}},
     {"label": "MMLU-Pro", "group": "Knowledge", "task": "mmlu_pro", "framework": "lm_eval",
      "repeats": {"n": 4, "via": "flag"}, "metric": {"label": "mean@4", "key": null}},
+    {"label": "MedMCQA", "group": "Medical", "task": "medmcqa_cot", "framework": "lm_eval",
+     "repeats": {"n": 4, "via": "flag"}, "metric": {"label": "mean@4", "key": "exact_match_mean_repeats,regex-extractor"}},
     {"label": "MedQA", "group": "Medical", "task": "medqa_4options_cot", "framework": "lm_eval",
      "repeats": {"n": 4, "via": "flag"}, "metric": {"label": "mean@4", "key": "exact_match_mean_repeats,regex-extractor"}},
     {"label": "PubMedQA", "group": "Medical", "task": "pubmedqa", "framework": "inspect",
