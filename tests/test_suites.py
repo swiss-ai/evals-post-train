@@ -87,7 +87,7 @@ class SuiteTests(unittest.TestCase):
         for model, setup in picked.items():
             *serving, flag, defaults = setup["serving"]
             self.assertEqual(flag, "--override-generation-config", model)
-            self.assertEqual(json.loads(defaults), {"temperature": 0.7, "top_p": 0.8, "top_k": 20}, model)
+            self.assertEqual(json.loads(defaults), {"temperature": 1.0, "top_p": 0.95, "top_k": 20}, model)
             self.assertEqual({**setup, "serving": serving}, full[model], model)
 
     def test_every_launched_model_is_served_on_20_one_node_replicas(self):

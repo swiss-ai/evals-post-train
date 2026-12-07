@@ -26,7 +26,8 @@ setup and the name its model is served under, repeatable. Without --submit it on
 A setup's reasoning_effort (optional) becomes --reasoning-effort <level> on every lm_eval and inspect row
 run under it.
 
-Profiles are the ones of configs/sampling_defaults.json; a suite names one and holds no temperature.
+Profiles are the ones of configs/sampling_defaults.json; a suite names one and holds no temperature
+(except swe_expert, whose rows set temperature and top_p on the agent, which wins over the profile).
 
 `repeats.via` says who repeats: "flag" (lm_eval gets --repeats n, inspect gets -- --epochs n) or
 "task" (the task already repeats n times, nothing is passed). lm_eval's --max-length is a flag of the setup (flags.lm_eval);
