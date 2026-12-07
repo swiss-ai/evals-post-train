@@ -7,7 +7,7 @@ from pathlib import Path
 from scripts.common import suites
 from scripts.common.suites.settings import save_settings
 from scripts.custom.bfcl import CATEGORIES
-from scripts.results.eval_export.exporter import validate_export
+from scripts.results.eval_export.exporter import _publishable, validate_export
 from scripts.results.eval_export.suite_export import export_suite
 
 SFT = "apertus2/chonk/posttrain/sft"
@@ -124,6 +124,17 @@ class SuiteExportTest(unittest.TestCase):
         self.assertIn("1 entries failed", left_out["bfcl_v3"])
         self.assertIn("failed requests", left_out["minif2f_lean4_test"])
 
+    def test_records_hold_no_local_paths_or_internal_hosts(self):
+        text = ("tokenizer=/iopsstor/scratch/cscs/someone/tok/Apertus,base_url=http://nid006608:8080/v1 "
+                "--dir /users/someone --api http://127.0.0.1:8000/v1 --judge https://api.inference.cscs.ch/v1 "
+                "swiss-ai/Chonk https://huggingface.co/datasets/home/x")
+        self.assertEqual(_publishable({"a": [text, 1]}), {"a": [
+            "tokenizer=<local>/Apertus,base_url=<internal> --dir <local> --api <internal> "
+            "--judge https://api.inference.cscs.ch/v1 swiss-ai/Chonk https://huggingface.co/datasets/home/x", 1]})
+        self.harbor_run()
+        self.export(SWE)
+        self.assertNotIn("/capstor/", json.dumps(self.record("swe_bench_openhands")))
+
     def test_tau2_takes_the_full_run_and_refuses_a_cut_off_one(self):
         simulations = self.run_dir / "results/tau2/airline/tau2-data/simulations"
         write(simulations / "full/results.json", tau2_results(50, 50))
@@ -134,6 +145,8 @@ class SuiteExportTest(unittest.TestCase):
         self.assertEqual(exported, ["airline"])
         self.assertEqual(self.record("airline")["evaluation_results"][0]["score_details"]["uncertainty"], {"num_samples": 50})
         self.assertIn("47 of 50", left_out["retail"])
+        names = [r["metric_config"]["metric_name"] for r in self.record("airline")["evaluation_results"]]
+        self.assertFalse([name for name in names if "excluding" in name])
 
     def test_a_crash_that_is_not_the_models_leaves_the_harbor_row_out(self):
         models = [trial(1.0, "NonZeroAgentExitCodeError"), trial(0.0, "AgentTimeoutError"),

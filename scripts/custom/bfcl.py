@@ -224,6 +224,39 @@ def v4_without_web_search(categories: dict[str, dict[str, Any]]) -> dict[str, fl
 INFERENCE_ERROR_MARKERS = ("Error during inference", "Error occurred during inference")
 
 
+def error_cause(line: str) -> str | None:
+    """"context_overflow" or "other" for a result line of an entry whose generation raised, else None."""
+    try:
+        text = json.dumps(json.loads(line).get("result", ""))[:1000]
+    except (json.JSONDecodeError, AttributeError):
+        return None
+    if not any(marker in text for marker in INFERENCE_ERROR_MARKERS):
+        return None
+    return "context_overflow" if "context length" in text or "context_length" in text else "other"
+
+
+def drop_failed_entries(result_dir: Path, registry: str) -> int:
+    """Takes the entries with an "other" error out of the results, so that bfcl-eval, which skips the entries
+    it has, generates them again. The lines taken out are kept next to the file, in <name>.errored."""
+    dropped = 0
+    for path in sorted(result_dir.glob(f"{registry}/**/*_result.json")):
+        if not path.exists():  # a memory category already taken out
+            continue
+        lines = path.read_text().splitlines()
+        failed = [line for line in lines if error_cause(line) == "other"]
+        if not failed:
+            continue
+        dropped += len(failed)
+        with open(f"{path}.errored", "a") as f:
+            f.writelines(line + "\n" for line in failed)
+        path.write_text("".join(line + "\n" for line in lines if error_cause(line) != "other"))
+        # A memory category's questions were answered from what its setup entries stored: ask them again too.
+        questions = path.with_name(path.name.replace("_prereq_result", "_result"))
+        if questions != path and questions.exists():
+            questions.rename(f"{questions}.errored_setup")
+    return dropped
+
+
 def inference_errors(result_dir: Path, registry: str) -> dict[str, Any]:
     """How many generated entries ended in an inference error, by cause.
 
@@ -236,14 +269,13 @@ def inference_errors(result_dir: Path, registry: str) -> dict[str, Any]:
     for path in sorted(result_dir.glob(f"{registry}/**/*_result.json")):
         for line in path.read_text().splitlines():
             try:
-                result = json.loads(line).get("result", "")
+                json.loads(line).get("result")
             except (json.JSONDecodeError, AttributeError):
                 continue
             entries += 1
-            text = json.dumps(result)[:1000]
-            if any(marker in text for marker in INFERENCE_ERROR_MARKERS):
+            if cause := error_cause(line):
                 errors += 1
-                by_cause["context_overflow" if "context length" in text or "context_length" in text else "other"] += 1
+                by_cause[cause] += 1
     return {"n_entries": entries, "n_errors": errors, "by_cause": by_cause}
 
 
@@ -307,6 +339,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.num_tasks:
         first_entries(categories, args.num_tasks, workdir)
 
+    if dropped := drop_failed_entries(workdir / "result", registry):
+        print(f"Generating {dropped} entries that failed in an earlier run again")
     generate(generation_args(registry, categories, temperature, args.num_threads, args.num_tasks))
     evaluate([registry], categories, None, None, partial_eval=bool(args.num_tasks))
 
