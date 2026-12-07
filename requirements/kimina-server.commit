@@ -1,4 +1,4 @@
 # The Kimina Lean Server that scripts/kimina/run_kimina.sbatch clones, one "<owner>/<repo> <full commit>"
-# line. The commit of swiss-ai/kimina-lean-server#1 (on branch clariden-performance), which accepts Lean
+# line. The merge of swiss-ai/kimina-lean-server#1 on branch clariden-performance: it accepts Lean
 # reply lines over 64 KiB. Its Python packages are requirements/kimina-runtime.txt.
-swiss-ai/kimina-lean-server f75cd6bbe3f4a1dc4b21425a1d390edfc92597b1
+swiss-ai/kimina-lean-server e6bdd51d68adf23a3f938e57b1ae3f527c26918e
