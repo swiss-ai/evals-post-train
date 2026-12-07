@@ -34,8 +34,8 @@ bash scripts/lm_eval_harness/launch_evaluations.sh <mode> --api-base-url <url> -
 |---|---|---|
 | generative (`generate_until`, multi-turn) | `/v1/chat/completions` | the server: its template, reasoning parser and tool parser |
 | log-likelihood (`multiple_choice`, `loglikelihood`, `loglikelihood_rolling`) | `/v1/completions` | the harness (template applied unless `--chat-template-by-type`) |
-| generative with an answer prefill (`gen_prefix`: BBH CoT, DROP, HumanEval, ...), run with `--think-end-token` | `/v1/chat/completions`, in two requests: the second continues the prefill after the reasoning | the server |
-| the same without `--think-end-token` (also with only `--autodetect-think-tokens`, and every `--chat-format apertus2` run) | `/v1/completions` | the harness, which can put the prefill after the model's reasoning |
+| generative with an answer prefill (`gen_prefix`: BBH CoT, DROP, HumanEval, ...), run with a known reasoning close token (`--think-end-token`, or found by `--autodetect-think-tokens`, which `--thinking` turns on) | `/v1/chat/completions`, in two requests: the second continues the prefill after the reasoning | the server |
+| the same without a known close token (auto-detection reads only Apertus-style templates), and every `--chat-format apertus2` run | `/v1/completions` | the harness, which can put the prefill after the model's reasoning |
 | a Python task whose yaml says `requires_completions: true` (`squadv2`: its class makes log-likelihood requests) | `/v1/completions` | the harness |
 | a group or tag with members of different kinds, or a name the task index doesn't know | `/v1/completions` | the harness |
 

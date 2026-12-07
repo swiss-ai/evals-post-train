@@ -594,16 +594,22 @@ class LaunchFlowTests(unittest.TestCase):
         self.assertNotIn("reasoning_effort", command("local-completions", "chat", ""))
         self.assertNotIn("--gen_kwargs", command("local-completions", "chat", "", gen_kwargs=""))
 
-    def test_prefills_go_to_chat_only_when_the_run_names_its_close_token(self) -> None:
+    def test_prefills_may_go_to_chat_only_with_a_close_token_or_autodetection(self) -> None:
         start = SBATCH.index('SORT_PREFILLS=""')
-        script = SBATCH[start: SBATCH.index("\n", SBATCH.index("SORT_PREFILLS=--prefills-on-chat", start))]
+        script = SBATCH[start: SBATCH.index("\n    fi\n", start) + len("\n    fi\n")]
         api = {"MODEL": "m", "API_BASE_URL": "http://host:8000", "TOKENIZER": "/ckpt", "MAX_LENGTH": "65536"}
+        detect = "--detect-close-token '/ckpt'"
         for env, flag in (({"THINK_END_TOKEN": "</think>"}, "--prefills-on-chat"), ({}, ""),
-                          ({"CHAT_FORMAT": "apertus2"}, "")):  # apertus2 runs cannot set the token
+                          ({"AUTODETECT_THINK_TOKENS": "true"}, detect),
+                          ({"THINK_END_TOKEN": "</think>", "AUTODETECT_THINK_TOKENS": "true"}, "--prefills-on-chat"),
+                          ({"CHAT_FORMAT": "apertus2"}, "")):  # apertus2 runs can set neither
             with self.subTest(env=env):
-                token = job_settings.build({**api, **env})[0]["THINK_END_TOKEN"]
-                done = subprocess.run(["bash", "-euc", script + '\necho "$SORT_PREFILLS"'], capture_output=True,
-                                      text=True, check=True, env={"PATH": "/usr/bin:/bin", "THINK_END_TOKEN": token})
+                built = job_settings.build({**api, **env})[0]
+                names = ("THINK_END_TOKEN", "AUTODETECT_THINK_TOKENS", "TOKENIZER")
+                done = subprocess.run(["bash", "-euc", script + 'echo "$SORT_PREFILLS"'], capture_output=True,
+                                      text=True, check=True,
+                                      env={"PATH": "/usr/bin:/bin", "SORT_ENDPOINT": "auto",
+                                           **{name: built[name] for name in names}})
                 self.assertEqual(done.stdout.strip(), flag)
 
     def test_evaluate_runs_each_kind_as_its_own_pass(self) -> None:

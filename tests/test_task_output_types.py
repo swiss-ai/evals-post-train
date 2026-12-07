@@ -2,10 +2,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 from types import SimpleNamespace
 
-from scripts.lm_eval_harness.task_output_types import GENERATES, PREFILLS, SCORES, Classifier
+from scripts.lm_eval_harness.task_output_types import (GENERATES, PREFILLS, SCORES, Classifier,
+                                                       detects_close_token)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -113,6 +115,18 @@ class RequireGenerativeTests(unittest.TestCase):
                 [sys.executable, "-m", "scripts.lm_eval_harness.task_output_types", *arguments],
                 cwd=REPO_ROOT, env={"PYTHONPATH": tmp}, capture_output=True, text=True,
             )
+
+    def test_detection_reads_the_close_token_of_the_chat_template(self) -> None:
+        for template, found in (("{% set outer_token = '</think>' %}", True), ("{{ messages }}", False)):
+            modules = {
+                "transformers": SimpleNamespace(AutoTokenizer=SimpleNamespace(
+                    from_pretrained=lambda *a, **k: SimpleNamespace(chat_template=template))),
+                "lm_eval": SimpleNamespace(), "lm_eval.models": SimpleNamespace(),
+                "lm_eval.models.utils": SimpleNamespace(
+                    detect_think_end_token=lambda text: "</think>" if "outer_token" in text else None),
+            }
+            with unittest.mock.patch.dict(sys.modules, modules):
+                self.assertEqual(detects_close_token("/ckpt"), found)
 
     def test_stops_on_a_loglikelihood_task(self) -> None:
         refused = self._run("--tasks", "gsm8k,hellaswag", "--require-generative")

@@ -529,7 +529,11 @@ else
     [[ "$API_CHAT_ENDPOINT" == auto ]] && SORT_ENDPOINT=auto
     # The harness can put an answer prefill after the reasoning on chat only if it knows the close token.
     SORT_PREFILLS=""
-    [[ -z "${THINK_END_TOKEN:-}" ]] || SORT_PREFILLS=--prefills-on-chat
+    if [[ -n "${THINK_END_TOKEN:-}" ]]; then
+        SORT_PREFILLS=--prefills-on-chat
+    elif [[ "${AUTODETECT_THINK_TOKENS:-}" == True && "$SORT_ENDPOINT" == auto ]]; then
+        SORT_PREFILLS="--detect-close-token '$TOKENIZER'"
+    fi
     KINDS_FILE="$HARNESS_EVAL_DIR/.task-kinds.sh"
     srun -n 1 --mpi=pmix -ul --environment=$BASE_CONTAINER_ENV bash -lc "
     set -euo pipefail

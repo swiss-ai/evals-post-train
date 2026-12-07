@@ -61,7 +61,7 @@
 #                          retries are used up the run fails and its results are lost
 #   --api-endpoint <e>   - 'auto' (default): generative tasks on /v1/chat/completions (the server
 #                          renders and parses), log-likelihood tasks on /v1/completions, and so tasks with an
-#                          answer prefill unless --think-end-token is given; without a chat template every
+#                          answer prefill unless the close token is known (--think-end-token, or auto-detected); without a chat template every
 #                          task goes to completions.
 #                          'completions' or 'chat-completions' send every task to that one.
 #   --chat-format <f>    - 'template' (default) or 'apertus2' (Apertus 2 native format, a thinking

@@ -4,16 +4,16 @@ run_lm_eval.sbatch needs this for API_CHAT_ENDPOINT=auto (launch_evaluations.sh 
 default) and for APPLY_CHAT_TEMPLATE=by-type (--chat-template-by-type). Up to three commands:
 
   chat      /v1/chat/completions, the server's template: generative tasks (auto only), including those with an
-            answer prefill (gen_prefix) if the run names its reasoning close token
+            answer prefill (gen_prefix) if the run's reasoning close token is known
   template  /v1/completions, the chat template rendered client-side: under auto the tasks chat cannot run,
             otherwise every task the template applies to
   raw       /v1/completions without the template: by-type's log-likelihood tasks (multiple_choice,
             loglikelihood, loglikelihood_rolling), which score each choice as a raw continuation
 
 chat/completions cannot score log-likelihood. An answer prefill goes after the model's reasoning, which the harness
-can only do on chat when it knows the close token (THINK_END_TOKEN): without it, a server that splits off the
+can only do on chat when it knows the close token (THINK_END_TOKEN, or auto-detected from the chat template): without it, a server that splits off the
 reasoning could return the answer as reasoning, and it would score as empty. Apertus 2 runs never set the token
-(their server refuses a prefill), so their prefill tasks stay on completions.
+(their server refuses a prefill) nor detect it, so their prefill tasks stay on completions.
 
 Reads each task's yaml (following ``include:``) through the harness's own task index, so it must run where
 lm_eval is importable (the evaluation container). A group or tag whose members differ stays whole, on
@@ -140,6 +140,15 @@ class Classifier:
         return [task for task in tasks if SCORES in self.kinds(task)]
 
 
+def detects_close_token(tokenizer: str) -> bool:
+    """Whether the harness's auto-detection finds a reasoning close in this tokenizer's chat template."""
+    from lm_eval.models.utils import detect_think_end_token
+    from transformers import AutoTokenizer
+
+    template = AutoTokenizer.from_pretrained(tokenizer, trust_remote_code=True).chat_template
+    return detect_think_end_token(template) is not None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--tasks", required=True, help="comma-separated lm-eval task names")
@@ -154,6 +163,8 @@ def main() -> None:
     parser.add_argument("--template", choices=("true", "by-type"), default="true", help="APPLY_CHAT_TEMPLATE")
     parser.add_argument("--prefills-on-chat", action="store_true",
                         help="auto: answer-prefill tasks go to chat/completions too")
+    parser.add_argument("--detect-close-token", metavar="TOKENIZER",
+                        help="as --prefills-on-chat, if auto-detection finds a reasoning close in its chat template")
     args = parser.parse_args()
 
     from lm_eval.tasks import TaskManager
@@ -169,7 +180,9 @@ def main() -> None:
             )
         print(f"All {len(tasks)} tasks are generative.")
         return
-    commands = classifier.split(tasks, args.endpoint, args.template, args.prefills_on_chat)
+    prefills_on_chat = args.prefills_on_chat or bool(args.detect_close_token
+                                                     and detects_close_token(args.detect_close_token))
+    commands = classifier.split(tasks, args.endpoint, args.template, prefills_on_chat)
     args.output.write_text(
         "".join(f"{name.upper()}_TASKS={shlex.quote(','.join(found))}\n" for name, found in commands.items())
     )
