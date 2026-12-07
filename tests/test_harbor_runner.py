@@ -507,18 +507,33 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(summary["evaluation_errors"], [{"task": "c", "trial": "c__1", "error": "RuntimeError: pod OOMKilled"}])
         self.assertEqual(summary["errors_by_type"], {"RuntimeError": 1})
 
-    def test_crash_that_is_not_the_models(self):
-        def trial(reward, error, message="", tokens=None):
-            return {"verifier_result": {"rewards": {"reward": reward}}, "agent_result": {"n_output_tokens": tokens},
-                    "exception_info": {"exception_type": error, "exception_message": message}}
+    def test_which_unsolved_trials_count(self):
+        def error(trial_dir, kind=None, message="", reward=0.0, tokens=None, agent="openhands", log=""):
+            Path(trial_dir, "agent").mkdir(exist_ok=True)
+            Path(trial_dir, "agent", "openhands.txt").write_text(log)
+            trial = {"verifier_result": {"rewards": {"reward": reward}}, "agent_result": {"n_output_tokens": tokens},
+                     "agent_info": {"name": agent},
+                     "exception_info": {"exception_type": kind, "exception_message": message} if kind else None}
+            return run.evaluation_error(trial, False, Path(trial_dir))
 
-        crashed = "NonZeroAgentExitCodeError"
-        for models in (trial(1.0, crashed), trial(0.0, "AgentTimeoutError", tokens=9),
-                       trial(0.0, crashed, "This model's maximum context length is 32768 tokens"),
-                       trial(0.0, "ContextLengthExceededError")):
-            self.assertIsNone(run.evaluation_error(models, False))
-        for not_models in (trial(0.0, crashed, "ConnectError"), trial(0.0, "AgentTimeoutError", tokens=0)):
-            self.assertIsNotNone(run.evaluation_error(not_models, False))
+        crashed, timeout = "NonZeroAgentExitCodeError", "AgentTimeoutError"
+        gave_up = "ERROR: loop.py:32 - STATUS$ERROR_LLM_INTERNAL_SERVER_ERROR"
+        retrying = "ERROR: retry_mixin.py:105 - litellm.InternalServerError: Connection error.. Attempt #1"
+        overflow = "This model's maximum context length is 32768 tokens"
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(error(d))
+            self.assertIsNone(error(d, crashed, reward=1.0))
+            self.assertIsNone(error(d, log=gave_up, reward=1.0))
+            self.assertIsNone(error(d, timeout, tokens=9, log=retrying))
+            self.assertIsNone(error(d, timeout))  # a first reply that never ended
+            self.assertIsNone(error(d, crashed, f"command\nstdout: {overflow}\nstderr: "))
+            self.assertIsNone(error(d, "RuntimeError", "closing the sandbox failed"))
+            self.assertEqual(error(d, log=gave_up), "ModelServerError")
+            self.assertEqual(error(d, timeout, log=retrying), timeout)
+            self.assertEqual(error(d, timeout, agent="opencode"), timeout)
+            self.assertEqual(error(d, crashed, "ConnectError"), crashed)
+            # The words in the task, not in what the agent printed.
+            self.assertEqual(error(d, crashed, f"fix '{overflow}'\nstdout: killed\nstderr: "), crashed)
 
     def test_unscored_trials_are_set_aside_for_a_rerun(self):
         with tempfile.TemporaryDirectory() as tmp:

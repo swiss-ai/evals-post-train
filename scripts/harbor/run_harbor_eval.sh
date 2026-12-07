@@ -113,7 +113,7 @@
 #   OPENSANDBOX_API_KEY  --sandbox opensandbox: key for the OpenSandbox server.
 #   OPENSANDBOX_DOMAIN   --sandbox opensandbox: the server (default: Breithorn's Kata endpoint).
 #
-# The run exits non-zero when any trial could not be scored (no verifier reward, or a crash that is
+# The run exits non-zero when any trial could not be scored (no verifier reward, or a failure that is
 # not the model's; listed under evaluation_errors in summary.json): its benchmark's score is
 # incomplete. Run it again with the same --out-dir to redo those trials.
 #

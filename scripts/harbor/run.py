@@ -14,9 +14,10 @@ next run into the same work dir (scripts/harbor/run_sandboxes.py).
 A trial that ends without a verifier reward (the sandbox failed to start, a pod was
 OOM-killed, the build replay failed, the cluster API dropped out) is an evaluation error,
 not a wrong answer: it is listed under evaluation_errors and the run exits non-zero. Harbor
-also has the verifier grade what a crashed agent left behind. Such a reward counts if the trial
-passed, timed out while the model was answering, or overflowed the context window; otherwise
-the trial is an evaluation error too. A rerun into the same work dir runs the evaluation errors
+also has the verifier grade what a failed agent left behind. A trial that did not pass is an
+evaluation error too if the agent exited with an error other than a context overflow, if
+OpenHands gave up on the model server, or if it timed out without a reply because the server
+failed (infrastructure_failure). A rerun into the same work dir runs the evaluation errors
 again; their folders are moved to <work-dir>/rerun/<benchmark>/<time>/.
 
 --gold runs Harbor's oracle agent (each task's reference solution) instead of a model: a
@@ -665,26 +666,54 @@ def pass_at_k_of(job_dir: Path, ks: List[int]) -> Dict[str, float]:
 CONTEXT_OVERFLOW = re.compile(
     "maximum context length|ContextWindowExceeded|ContextLengthExceeded|context_length_exceeded|reduce the length of the input"
 )
+# Harbor's exceptions for an agent that exited with an error (NonZeroAgentExitCodeError and its subclasses).
+AGENT_EXIT_ERRORS = (
+    "NonZeroAgentExitCodeError", "ApiError", "ApiRateLimitError", "ApiUsageLimitError", "ApiInternalServerError",
+    "ApiOverloadedError", "ApiConnectionClosedError", "ApiResponseStalledError", "ApiProviderResourceNotFoundError",
+    "ApiConnectionError", "AgentAuthenticationError", "ModelNotFoundError", "UnsupportedModelParametersError",
+    "NetworkConnectionError",
+)
+# What OpenHands logs when it gives up on the model server; it then exits 0, so Harbor sees no error.
+OPENHANDS_GAVE_UP = re.compile(
+    r"loop\.py:\d+ - STATUS\$ERROR_LLM_(SERVICE_UNAVAILABLE|INTERNAL_SERVER_ERROR|AUTHENTICATION|OUT_OF_CREDITS)"
+)
+# A failed request that OpenHands is retrying. Not a request timeout: a reply that never ends gives one.
+OPENHANDS_SERVER_ERROR = re.compile(
+    r"retry_mixin\.py:\d+ - litellm\.(InternalServerError|APIConnectionError|ServiceUnavailableError|APIError)"
+)
 
 
-def infrastructure_crash(trial: Dict[str, Any]) -> bool:
-    """Whether the trial has a reward that is not the model's: the agent crashed, and not because the
-    model ran out of time while answering or overflowed the context window. A pass always counts."""
-    error = trial.get("exception_info")
+def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[str]:
+    """Why the reward of a trial is not the model's, or None. Harbor grades whatever a failed agent left
+    behind. A pass always counts, and so do a timeout and a context overflow."""
     rewards = (trial.get("verifier_result") or {}).get("rewards")
-    if not error or not rewards or rewards.get("reward"):
-        return False
-    if error.get("exception_type") == "AgentTimeoutError":
-        return not (trial.get("agent_result") or {}).get("n_output_tokens")
-    # The end of the message: its start is the agent's command, which quotes the task.
-    return not CONTEXT_OVERFLOW.search(f"{error.get('exception_type')} {(error.get('exception_message') or '')[-4000:]}")
+    if not rewards or rewards.get("reward"):
+        return None
+    log_file = trial_dir / "agent" / "openhands.txt"
+    log = log_file.read_text(errors="replace") if log_file.exists() else ""
+    if OPENHANDS_GAVE_UP.search(log):
+        return "ModelServerError"
+    error = trial.get("exception_info") or {}
+    kind = error.get("exception_type")
+    if kind == "AgentTimeoutError":
+        if (trial.get("agent_result") or {}).get("n_output_tokens"):
+            return None
+        # No finished reply: a model that never stops, unless the server was failing. OpenCode's log
+        # does not tell the two apart, so there it is not counted.
+        opencode = (trial.get("agent_info") or {}).get("name") == "opencode"
+        return kind if opencode or OPENHANDS_SERVER_ERROR.search(log) else None
+    if kind not in AGENT_EXIT_ERRORS:  # none, or raised after the agent was done (e.g. closing the sandbox)
+        return None
+    # After the command, which quotes the task.
+    output = (error.get("exception_message") or "").rsplit("\nstdout: ", 1)[-1]
+    return None if CONTEXT_OVERFLOW.search(f"{kind} {output}") else kind
 
 
-def evaluation_error(trial: Dict[str, Any], missing_reward_is_zero: bool) -> Optional[str]:
+def evaluation_error(trial: Dict[str, Any], missing_reward_is_zero: bool, trial_dir: Path) -> Optional[str]:
     """The error type of a trial that could not be scored, or None."""
-    error_type = (trial.get("exception_info") or {}).get("exception_type", "no reward")
     if (trial.get("verifier_result") or {}).get("rewards"):
-        return error_type if infrastructure_crash(trial) else None
+        return infrastructure_failure(trial, trial_dir)
+    error_type = (trial.get("exception_info") or {}).get("exception_type", "no reward")
     if missing_reward_is_zero and error_type == "RewardFileNotFoundError":
         return None
     return error_type
@@ -695,7 +724,7 @@ def set_aside_errors(job_dir: Path, missing_reward_is_zero: bool, aside: Path) -
     with a result when it resumes a job, runs them again."""
     moved = []
     for path in sorted(job_dir.glob("*/result.json")):
-        if evaluation_error(json.loads(path.read_text()), missing_reward_is_zero):
+        if evaluation_error(json.loads(path.read_text()), missing_reward_is_zero, path.parent):
             aside.mkdir(parents=True, exist_ok=True)
             moved.append(Path(shutil.move(path.parent, aside / path.parent.name)))
     return moved
@@ -721,7 +750,7 @@ def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False, ks: Optio
     for path in sorted(glob.glob(str(job_dir / "*" / "result.json"))):
         with open(path) as f:
             trial = json.load(f)
-        error_type = evaluation_error(trial, missing_reward_is_zero)
+        error_type = evaluation_error(trial, missing_reward_is_zero, Path(path).parent)
         if error_type is None:
             verifier_rewards = (trial.get("verifier_result") or {}).get("rewards")
             if verifier_rewards:

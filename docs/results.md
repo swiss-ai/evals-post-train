@@ -113,15 +113,15 @@ The records go to a new `eee_export/<time>/` in the run folder, so under the sui
 The row's suite settings are in `source_metadata.additional_details` (`suite_*`: setup, launcher flags, repeats,
 sampling profile, judge settings, serving). Rows without a complete result are listed and left out: no result, a
 `--limit` run, an unfinished one, one with unscored trials, tasks or samples, or one with failed requests (BFCL:
-a context overflow is the model's failure and counts). A Harbor trial that crashed counts as scored only as
-[the runner](harbor.md) says.
-HarmBench, MultiJail and Aya red-teaming are exported only
-from a launch with `JUDGE_MAX_FAILED_FRACTION=0` (the SFT suite sets it: one verdict the judge cannot give fails the run). A tau2 `--limit` run is recognised by the
-`<run name>.limit` file its launcher writes; one from before that file is not: check `num_samples`. Of several results of a row the newest is taken.
+a context overflow is the model's failure and counts). Which Harbor trials are unscored is
+[the runner's rule](harbor.md).
+LTB, MultiJail and SimpleQA are never exported: their scorers count a judge reply they cannot use against the model,
+and the results do not show it. A tau2 `--limit` run is recognised by the `<run name>.limit` file its launcher writes.
+Of several results of a row the newest is taken.
 
 The settings are those saved by the last launch before the result was written (`suite_settings/<task>/<time>.json`,
-written by `suites run`, `serve` and `evaluate` without `--limit`). A run without them takes the suite file of the checkout that exports, so
-export with the commit that ran; `suite_settings_from` and `suite_commit` say which it was. Nothing runs the export
+written by `suites run`, `serve` and `evaluate` without `--limit`); a result without them is left out, so only runs
+launched from a suite are published. Nothing runs the export
 after an evaluation; call it by hand.
 
 Runs from before the [current layout](artifacts.md) (`<framework>/<served name>/`) are not found.

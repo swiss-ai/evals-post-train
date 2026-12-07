@@ -145,7 +145,7 @@ def _read_json(path: Path) -> dict[str, Any]:
     try:
         with path.open(encoding="utf-8") as handle:
             value = json.load(handle)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:  # ValueError: not JSON, or cut off inside a character
         raise ExportError(f"Could not read JSON from {path}: {exc}") from exc
     if not isinstance(value, dict):
         raise ExportError(f"Expected a JSON object in {path}")
@@ -805,7 +805,8 @@ def _metric_config(
         "evaluation_description": (
             metric if filter_name == "none" else f"{metric} (filter: {filter_name})"
         ),
-        "lower_is_better": not bool(higher),
+        # The harness's generation_* diagnostics are shares of replies that went wrong; it states no direction.
+        "lower_is_better": not bool(higher) or metric.startswith("generation_"),
     }
     # A repeat mean keeps the identity of the metric it averages.
     metric = metric.removesuffix("_mean_repeats")
