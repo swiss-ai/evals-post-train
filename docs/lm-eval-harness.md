@@ -35,7 +35,7 @@ bash scripts/lm_eval_harness/launch_evaluations.sh <mode> --api-base-url <url> -
 | generative (`generate_until`, multi-turn) | `/v1/chat/completions` | the server: its template, reasoning parser and tool parser |
 | log-likelihood (`multiple_choice`, `loglikelihood`, `loglikelihood_rolling`) | `/v1/completions` | the harness (template applied unless `--chat-template-by-type`) |
 | generative with an answer prefill (`gen_prefix`: BBH CoT, DROP, HumanEval, ...), if the close token is known (`--think-end-token`, or auto-detected) and the model's chat template keeps an earlier message's reasoning | `/v1/chat/completions`, in two requests: the second continues the prefill after the reasoning | the server |
-| any other task with an answer prefill: no reasoning, a template that drops it (Apertus 1.5, DeepSeek-R1 distills), `--chat-format apertus2` | `/v1/completions` | the harness, which can put the prefill after the model's reasoning |
+| any other task with an answer prefill: no reasoning, a template that drops it (Apertus 1.5, DeepSeek-R1 distills), `--chat-format apertus2` | `/v1/completions` | the harness, which writes the prompt itself and can put the prefill after the reasoning (not for DeepSeek-R1 distills: there it warns and sends the prefill first) |
 | a Python task whose yaml says `requires_completions: true` (`squadv2`: its class makes log-likelihood requests) | `/v1/completions` | the harness |
 | a group or tag with members of different kinds (generative and prefill members count as one kind when prefills go to chat), or a name the task index doesn't know | `/v1/completions` | the harness |
 
