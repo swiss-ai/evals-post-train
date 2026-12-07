@@ -249,7 +249,6 @@ if [[ -n "$USER_API_BASE_URL" ]]; then
     USER_BASE=$USER_API_BASE_URL
     [[ "$USER_BASE" == */v1 || "$USER_BASE" == */v1/ ]] || USER_BASE="${USER_BASE%/}/v1"
     export_endpoint_key USER_API_KEY "$USER_BASE" || exit 1
-    export USER_API_KEY="${USER_API_KEY:-local}"
     USER_LLM_ARGS=$(python3 -c '
 import json, sys
 args = json.loads(sys.argv[1])
@@ -364,7 +363,6 @@ if [[ -n "$API_BASE_URL" ]]; then
         JUDGE_BASE=$JUDGE_API_BASE_URL
         [[ "$JUDGE_BASE" == */v1 || "$JUDGE_BASE" == */v1/ ]] || JUDGE_BASE="${JUDGE_BASE%/}/v1"
         export_endpoint_key JUDGE_API_KEY "$JUDGE_BASE" || exit 1
-        export JUDGE_API_KEY="${JUDGE_API_KEY:-local}"
         JUDGE_KEY_VAR=JUDGE_API_KEY
     fi
     if [[ "$JUDGE_LLM" == openai/* && "$JUDGE_LLM" != "$AGENT_LLM" ]]; then

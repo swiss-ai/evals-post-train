@@ -169,10 +169,10 @@ class EndpointTests(unittest.TestCase):
     def test_a_flag_wins_over_the_ambient_variable(self):
         out = launch_args.resolve({**BASE, "API_REQUESTS_PER_MINUTE_FLAG": "30", "API_REQUESTS_PER_MINUTE": "5",
                                    "API_REQUEST_TIMEOUT_FLAG": "7200", "API_REQUEST_TIMEOUT": "3600",
-                                   "JUDGE_MODEL_PREFIX": "", "USER": "me"})
+                                   "USER": "me"})
         self.assertEqual(out.exports["API_REQUESTS_PER_MINUTE"], "30")
         self.assertEqual(out.exports["API_REQUEST_TIMEOUT"], "7200")
-        self.assertEqual(out.exports["JUDGE_MODEL_PREFIX"], "me")
+        self.assertNotIn("JUDGE_MODEL_PREFIX", out.exports)  # the harness adds $USER, on CSCS gateways only
 
 
 class RepeatsAndSamplingTests(unittest.TestCase):

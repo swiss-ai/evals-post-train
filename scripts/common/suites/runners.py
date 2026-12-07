@@ -7,6 +7,7 @@ from scripts.common.suites.flags import flags_for, sampling_for
 from scripts.common.suites.settings import save_settings
 
 HELPER_URL = "{helper_url}"
+JUDGE_URL = "{judge_url}"
 
 
 class Runner:
@@ -53,7 +54,7 @@ RUNNERS = {
 
 
 def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, no_wandb=False,
-             qos=None, partition=None, fetch=False, helper_url=None, artifacts_dir=None):
+             qos=None, partition=None, fetch=False, helper_url=None, artifacts_dir=None, judge_url=None):
     """One launch per (model, benchmark), models in the order given, benchmarks in table order.
 
     `models` maps a setup name to the name the model is served under. Every launch is its own Slurm job (lm_eval:
@@ -65,7 +66,8 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
     named after the suite under the default one. Results go to its results/<framework>/<task> (lm_eval:
     results/lm_eval/<entity>/<project>/<run>), the sbatch runners' Slurm files to its logs/<job id>/.
     A flag may carry `{helper_url}`: the endpoint of a helper model launched alongside (tau2's simulated user
-    and judge), which the caller names with helper_url.
+    and judge), which the caller names with helper_url. A row's env may carry `{judge_url}`: the endpoint of the
+    judge model its scorer calls, likewise served by a job of its own, which the caller names with judge_url.
     fetch=True is for commands about to be submitted: it downloads a pinned tokenizer and, without a limit (those
     results are never exported), saves each row's suite settings in its run folder.
     Returns [{"setup", "label", "framework", "run_dir", "argv"}]."""
@@ -86,6 +88,11 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
                 if not helper_url:
                     raise ValueError(f"{bench['label']} needs the endpoint of its helper model (user and judge): pass --helper-url")
                 flags = [f.replace(HELPER_URL, helper_url) for f in flags]
+            env = bench.get("env", {})
+            if any(JUDGE_URL in v for v in env.values()):
+                if not judge_url:
+                    raise ValueError(f"{bench['label']} needs the endpoint of its judge model: pass --judge-url")
+                env = {k: v.replace(JUDGE_URL, judge_url) for k, v in env.items()}
             rest = ["--model", served]
             if api_base_url:
                 rest += ["--api-base-url", api_base_url]
@@ -102,9 +109,9 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
                 rest += [runner.out_flag, f"{run_dir}/results/{framework}/{bench['task']}"]
             sbatch_flags = [f"--output={run_dir}/{artifacts.SLURM_OUTPUT}", f"--error={run_dir}/{artifacts.SLURM_ERROR}"]
             argv = runner.argv(scheduling, bench["task"], [*rest, *flags], sbatch_flags)
-            if bench.get("env"):
+            if env:
                 # The row's judge settings (not secrets): `env` sets them for the launcher, whose Slurm jobs inherit them.
-                argv = ["env", *(f"{k}={v}" for k, v in bench["env"].items()), *argv]
+                argv = ["env", *(f"{k}={v}" for k, v in env.items()), *argv]
             if fetch and not limit:
                 save_settings(run_dir, suite, setup_name, bench)
             rows.append({"setup": setup_name, "label": bench["label"], "framework": framework, "run_dir": run_dir, "argv": argv})

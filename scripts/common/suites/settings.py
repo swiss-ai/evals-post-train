@@ -30,7 +30,7 @@ def row_settings(suite, setup_name, bench):
         # `{helper_url}` stays a placeholder: the endpoint of a launch is not part of the suite.
         "suite_launcher_flags": shlex.join(flags_for(suite, setup_name, bench["task"])),
         "suite_task_args": bench.get("task_args"),
-        "suite_judge_env": bench.get("env"),
+        "suite_judge_env": bench.get("env"),  # `{judge_url}` stays a placeholder, as `{helper_url}`
         "suite_tokenizer": chosen.get("tokenizer"),
         "suite_serving_args": chosen.get("serving"),
         # How the suite serves this setup; a run against a deployed endpoint did not use it.
