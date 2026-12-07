@@ -4,14 +4,13 @@ A run folder (scripts/common/artifacts.py) holds a model's results under results
 through exporter.export_results; the other frameworks' results become one record per row here. A row without a
 complete result is left out and reported, never exported as a score. Local only, like the exporter.
 
-The suite settings are the ones the launch saved (scripts/common/suites/settings.py); for a run without them they are
-read from the checkout that exports.
+The suite settings are the ones the launch saved (scripts/common/suites/settings.py): a result without them is
+left out.
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import re
 import time
@@ -20,7 +19,7 @@ from typing import Any
 
 from scripts.common import suites
 from scripts.custom.bfcl import CATEGORIES
-from scripts.common.suites.settings import row_settings, settings_before
+from scripts.common.suites.settings import settings_before
 from scripts.results.eval_export import exporter
 from scripts.results.eval_export.exporter import ExportError
 
@@ -28,31 +27,23 @@ from scripts.results.eval_export.exporter import ExportError
 LOWER_IS_BETTER = ("incorrect", "not_attempted")
 # lm-eval's shares of samples that failed for another reason than the model: requests, miniF2F's Lean checks.
 FAILURES = ("generation_request_failed", "sample_server_error")
-JUDGE_LIMIT = "JUDGE_MAX_FAILED_FRACTION"
+# Rows whose scorer counts a judge reply it cannot use against the model, without a trace in the results: not
+# publishable until the scorer reports it.
+UNCHECKED_JUDGE = ("ltb_v1", "multijail", "simpleqa_verified_gateway")
 # What a server answers when an agent's conversation outgrew the model's window.
 CONTEXT_OVERFLOW = re.compile("maximum context length|ContextWindowExceeded|context_length_exceeded|"
                               "reduce the length of the input")
 
 
 def suite_details(suite: dict, setup_name: str, bench: dict, run_dir: Path, result: Path) -> dict[str, str]:
-    """The suite settings of a result: those its launch saved in the run folder, else those of this checkout."""
+    """The suite settings the launch of a result saved in the run folder."""
     saved = settings_before(run_dir, bench["task"], result.stat().st_mtime)
     if saved is None:
-        return {**row_settings(suite, setup_name, bench), "suite_settings_from": "export checkout"}
+        raise ExportError("no suite settings saved by its launch")
     details = exporter._read_json(saved)
     if (details.get("suite"), details.get("suite_setup")) != (suite["name"], setup_name):
         raise ExportError(f"the run was launched as suite {details.get('suite')}, setup {details.get('suite_setup')}")
-    return {**details, "suite_settings_from": "launch"}
-
-
-def _check_judge_limit(bench: dict, details: dict) -> None:
-    """A judge-scored row drops verdicts its judge never gave, up to a limit the results do not record: where the suite
-    sets the limit to zero, only a run that was launched with it is complete."""
-    if bench.get("env", {}).get(JUDGE_LIMIT) != "0":
-        return
-    launched = json.loads(details.get("suite_judge_env", "{}"))
-    if details["suite_settings_from"] != "launch" or launched.get(JUDGE_LIMIT) != "0":
-        raise ExportError(f"not launched with {JUDGE_LIMIT}=0, so judge verdicts may be missing")
+    return details
 
 
 def _newest(paths, what: str) -> Path:
@@ -154,7 +145,12 @@ def _bfcl(row_dir: Path, task: str):
     evaluation, _ = create_model_evaluation_from_bfcl_run("", row_dir)
     values = {metric.name: metric.score for metric in evaluation.tasks[0].metrics}
     counts = {name: values.pop(name) for name in list(values) if name.startswith("n_")}
-    return path, "bfcl-eval", None, values, counts.get("n_samples"), counts
+    for name, score in (summary.get("v4_without_web_search") or {}).items():
+        if name in summary["categories"]:
+            values[f"without_web_search/{name}"] = score
+    # Only a category's number of entries is known; the groups and the overall average several.
+    samples = {name: category["total"] for name, category in summary["categories"].items()}
+    return path, "bfcl-eval", None, values, samples, counts
 
 
 def _tau2(row_dir: Path, task: str):
@@ -185,15 +181,17 @@ def _inspect(row_dir: Path, task: str):
     except ImportError as error:
         raise ExportError("reading .eval logs needs inspect_ai: run the export where it is installed") from error
 
-    path = _newest(row_dir.rglob("*.eval"), ".eval log")
-    try:
-        log = read_eval_log(str(path), header_only=True)
-    except Exception as error:  # a cut-off log fails in many ways; it must not end the other rows' export
-        raise ExportError(f"cannot read {path.name}: {error}") from error
+    for path in sorted(row_dir.rglob("*.eval"), key=lambda found: found.stat().st_mtime, reverse=True):
+        try:
+            log = read_eval_log(str(path), header_only=True)
+        except Exception as error:  # a cut-off log fails in many ways; it must not end the other rows' export
+            raise ExportError(f"cannot read {path.name}: {error}") from error
+        if log.eval.config.limit is None:
+            break
+    else:
+        raise ExportError("no .eval log of a run without --limit")
     if log.status != "success":
         raise ExportError(f"{path.name} ended with status {log.status}")
-    if log.eval.config.limit is not None:
-        raise ExportError("a --limit run")
     if log.results.completed_samples < log.results.total_samples:
         raise ExportError(f"incomplete: {log.results.completed_samples} of {log.results.total_samples} samples scored")
     scores = log.results.scores
@@ -238,8 +236,9 @@ def _record(bench: dict, found, details: dict, model_id: str, model_name: str, r
             },
             "score_details": {"score": float(score)},
         }
-        if samples:
-            result["score_details"]["uncertainty"] = {"num_samples": int(samples)}
+        n = samples.get(metric) if isinstance(samples, dict) else samples
+        if n:
+            result["score_details"]["uncertainty"] = {"num_samples": int(n)}
         results.append(result)
     if not results:
         raise ExportError(f"no numeric score in {path}")
@@ -315,10 +314,11 @@ def export_suite(
         task, framework = bench["task"], bench["framework"]
         row = Path(task).stem
         try:
+            if row in UNCHECKED_JUDGE:
+                raise ExportError("its judge's failures count against the model and cannot be detected")
             if framework == "lm_eval":
                 results = _lm_eval_results(run_dir, task)
                 details = suite_details(suite, setup_name, bench, run_dir, results)
-                _check_judge_limit(bench, details)
                 exporter.export_results(
                     results, output_dir / row, exclude_tasks=_other_tasks(results, task), model_id_override=model_id,
                     model_name_override=model_name, retrieved_timestamp=retrieved, source_details=details,
