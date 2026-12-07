@@ -24,6 +24,7 @@ document tasks whose reference solution does not, e.g. flaky tests).
 from __future__ import annotations
 
 import argparse
+import ast
 import asyncio
 import glob
 import json
@@ -140,6 +141,9 @@ BENCHMARKS: Dict[str, Dict[str, Any]] = {
 for _name in ("swe_bench", "terminal_bench_2"):
     for _agent in ("openhands", "opencode"):
         BENCHMARKS[f"{_name}_{_agent}"] = dict(BENCHMARKS[_name])
+# The two other SWE suites run with OpenHands only, under their own names likewise.
+for _name in ("multi_swe_bench", "deep_swe"):
+    BENCHMARKS[f"{_name}_openhands"] = dict(BENCHMARKS[_name])
 
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
@@ -155,6 +159,10 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--task", action="append", default=[], help="Task name (glob) to include; repeatable.")
     p.add_argument("--max-concurrency", type=int, default=4)
     p.add_argument("--attempts", type=int, default=1, help="Attempts per task (Harbor's -k).")
+    p.add_argument(
+        "--pass-at-k",
+        help="Comma-separated k (each at most --attempts): summary.json's pass_at_k has these instead of Harbor's own choice.",
+    )
     p.add_argument("--timeout-multiplier", type=float, default=1.0)
     p.add_argument("--agent-kwarg", action="append", default=[], help="Harbor --ak key=value; repeatable.")
     p.add_argument(
@@ -202,6 +210,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Directory with the node's chisel_<version>_linux_{amd64,arm64} (scripts/harbor/fetch_chisel.sh); default $CHISEL_DIR.",
     )
     args = p.parse_args(argv)
+    if args.pass_at_k is not None:
+        ks = args.pass_at_k.split(",")
+        if not all(k.isdigit() and 1 <= int(k) <= args.attempts for k in ks):
+            p.error(f"--pass-at-k takes whole numbers from 1 to --attempts ({args.attempts}), comma-separated (got {args.pass_at_k!r})")
+        args.pass_at_k = [int(k) for k in ks]
     if args.sandbox_storage_request and args.sandbox != "opensandbox":
         p.error("--sandbox-storage-request needs --sandbox opensandbox")
     if args.model_tunnel:
@@ -405,11 +418,11 @@ def merge_config(base: dict, over: dict) -> dict:
 
 
 def openhands_kwargs(args, kwargs, explicit, values, thinking_values, chosen) -> List[str]:
-    """OpenHands' --ak entries: the same sampling profile and reasoning effort as terminus-2 gets, as the
-    kwargs OpenHands reads (temperature, top_p, reasoning_effort: its LLM_TEMPERATURE, LLM_TOP_P and
-    LLM_REASONING_EFFORT). It has no way to carry the other samplers or a chat-template switch, so
-    those are refused. Over the sampling defaults the user's own --agent-kwarg wins; the sampling flags
-    win over both; the thinking flags win over the user's own."""
+    """OpenHands' --ak entries: the same sampling profile as terminus-2 gets, as the kwargs OpenHands
+    reads (temperature, top_p: its LLM_TEMPERATURE and LLM_TOP_P). The reasoning effort travels in its
+    environment instead (agent_envs). It has no way to carry the other samplers or a chat-template
+    switch, so those are refused. Over the sampling defaults the user's own --agent-kwarg wins; the
+    sampling flags win over both."""
     from scripts.common import sampling
 
     unsupported = [n for n in sampling.SAMPLERS if n in values and n not in ("temperature", "top_p")]
@@ -424,10 +437,29 @@ def openhands_kwargs(args, kwargs, explicit, values, thinking_values, chosen) ->
         if name in values and name not in kwargs:
             kwargs[name] = str(values[name])
     if "reasoning_effort" in thinking_values:
-        kwargs["reasoning_effort"] = thinking_values["reasoning_effort"]
+        kwargs.pop("reasoning_effort", None)  # the flag wins, through agent_envs
     if chosen and (warning := sampling.greedy_warning(values)):
         print(warning, file=sys.stderr)
     return tunnel_agent_kwargs(args, [f"{key}={value}" for key, value in kwargs.items()])
+
+
+def agent_envs(args: argparse.Namespace) -> List[str]:
+    """The --ae entries: the user's own --agent-env, plus OpenHands' reasoning effort. OpenHands puts
+    its own LLM_REASONING_EFFORT on a request only for model names it knows and silently drops it for
+    any other, so the --reasoning-effort flag goes in LLM_COMPLETION_KWARGS, which every request gets;
+    allowed_openai_params keeps litellm from dropping it in turn. Merged into the user's own
+    LLM_COMPLETION_KWARGS (a Python literal, which is how OpenHands reads it)."""
+    if args.agent != "openhands" or args.reasoning_effort is None:
+        return list(args.agent_env)
+    envs = dict(kv.partition("=")[::2] for kv in args.agent_env)
+    try:
+        completion = dict(ast.literal_eval(envs.get("LLM_COMPLETION_KWARGS") or "{}"))
+    except (ValueError, TypeError, SyntaxError):
+        raise SystemExit("--agent-env LLM_COMPLETION_KWARGS must be a Python dict literal")
+    completion["reasoning_effort"] = args.reasoning_effort
+    completion["allowed_openai_params"] = sorted({*completion.get("allowed_openai_params", []), "reasoning_effort"})
+    envs["LLM_COMPLETION_KWARGS"] = repr(completion)
+    return [f"{key}={value}" for key, value in envs.items()]
 
 
 def agent_kwargs(args: argparse.Namespace) -> List[str]:
@@ -533,7 +565,7 @@ def harbor_command(args: argparse.Namespace, name: str, jobs_dir: Path) -> List[
     cmd += ["-n", str(args.max_concurrency), "-k", str(args.attempts), "--timeout-multiplier", str(args.timeout_multiplier)]
     for kv in agent_kwargs(args):
         cmd += ["--ak", kv]
-    for kv in args.agent_env:
+    for kv in agent_envs(args):
         cmd += ["--ae", kv]
     cmd += ["--env", ENVIRONMENTS[args.sandbox]]
     return cmd
@@ -605,7 +637,28 @@ def wait_for_harbor(proc: subprocess.Popen, stopped: Callable[[], bool]) -> int:
                 proc.kill()
 
 
-def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False) -> Dict[str, Any]:
+def pass_at_k_of(job_dir: Path, ks: List[int]) -> Dict[str, float]:
+    """pass@k as Harbor computes it, for any k (Harbor reports only 2, 4, 5, 8, ...): per task, the chance
+    that k of its attempts drawn without replacement include a solved one, averaged over the tasks. A trial
+    without a reward counts as unsolved. A k above some task's number of trials is left out, and so is
+    everything for a verifier whose "reward" is not 0 or 1."""
+    solved: Dict[str, List[int]] = {}
+    for path in glob.glob(str(job_dir / "*" / "result.json")):
+        with open(path) as f:
+            trial = json.load(f)
+        reward = ((trial.get("verifier_result") or {}).get("rewards") or {"reward": 0}).get("reward")
+        if reward not in (0, 1):
+            return {}
+        solved.setdefault(trial.get("task_name"), []).append(int(reward))
+    fewest = min(map(len, solved.values()), default=0)
+    return {
+        str(k): sum(1 - math.comb(len(t) - sum(t), k) / math.comb(len(t), k) for t in solved.values()) / len(solved)
+        for k in ks
+        if k <= fewest
+    }
+
+
+def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False, ks: Optional[List[int]] = None) -> Dict[str, Any]:
     """Mean reward over the trials that were scored, and the trials that were not.
 
     Most verifiers write a single "reward"; some write several named metrics instead (e.g.
@@ -614,7 +667,9 @@ def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False) -> Dict[s
 
     missing_reward_is_zero (the benchmark's own setting): a verifier that ran but wrote no reward
     file scores 0 instead of being an evaluation error; those trials are listed under
-    no_reward_file."""
+    no_reward_file.
+
+    ks (--pass-at-k) picks the k of pass_at_k; without it, Harbor's own."""
     rewards: List[float] = []
     metrics: Dict[str, List[float]] = {}
     errors: List[Dict[str, str]] = []
@@ -662,6 +717,8 @@ def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False) -> Dict[s
         with open(job_result) as f:
             evals = ((json.load(f).get("stats") or {}).get("evals") or {}).values()
         pass_at_k = {k: v for ev in evals for k, v in (ev.get("pass_at_k") or {}).items()}
+        if ks:
+            pass_at_k = pass_at_k_of(job_dir, ks)
         if pass_at_k:
             summary["pass_at_k"] = pass_at_k
     return summary
@@ -734,7 +791,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             results[name]["patched_with"] = ", ".join(one.__name__ for one in patches)
         if BENCHMARKS[name].get("agent_allowlist"):
             results[name]["agent_network"] = args.agent_network
-        results[name].update(summarize_job(jobs_dir / name, BENCHMARKS[name].get("missing_reward_is_zero", False)))
+        results[name].update(summarize_job(jobs_dir / name, BENCHMARKS[name].get("missing_reward_is_zero", False), args.pass_at_k))
         if stopped:
             results[name]["interrupted"] = True
         elif code != 0:

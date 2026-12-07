@@ -24,7 +24,7 @@ MODEL=$1
 NAME=$2
 
 # These must be passed as env vars from the launcher
-LOGS_ROOT=${LOGS_ROOT:?LOGS_ROOT is required}
+: "${ARTIFACTS_DIR:?ARTIFACTS_DIR is required}" "${MODEL_SERVE_ID:?MODEL_SERVE_ID is required}"
 WANDB_ENTITY=${WANDB_ENTITY:-apertus}
 WANDB_PROJECT=${WANDB_PROJECT:-apertus-1.5-post-training-v0.0}
 TABLE_METRICS=${TABLE_METRICS:-""}
@@ -42,7 +42,7 @@ if [ -f "$TABLE_METRICS" ]; then
     TABLE_METRICS=$(grep -v '^\s*#' "$TABLE_METRICS" | grep -v '^\s*$' | paste -sd' ' -)
 fi
 
-RUN_ROOT=$LOGS_ROOT/lm_eval/$WANDB_ENTITY/$WANDB_PROJECT/$NAME
+RUN_ROOT=$ARTIFACTS_DIR/$MODEL_SERVE_ID/results/lm_eval/$WANDB_ENTITY/$WANDB_PROJECT/$NAME
 HARNESS_DIR=$RUN_ROOT/harness
 mapfile -t SPLIT_DIRS < <(sed '/^[[:space:]]*$/d' "$EVAL_DIRS_FILE")
 (( ${#SPLIT_DIRS[@]} > 0 )) || { echo "ERROR: no evaluation directories" >&2; exit 1; }

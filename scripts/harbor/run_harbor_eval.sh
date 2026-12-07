@@ -11,6 +11,7 @@
 #   terminal_bench_2_1 Terminal-Bench 2.1, 89 tasks (Artificial Analysis's protocol: --attempts 3)
 #   terminal_bench_4   Terminal-Bench 4.0.0, 66 tasks
 #   deep_swe           DeepSWE v1.1, 113 tasks
+#   multi_swe_bench_openhands, deep_swe_openhands   The two above, under their own names for --agent openhands
 #   slop_code_bench    SlopCodeBench, 36 problems
 #   senior_swe_bench   Senior SWE-bench v2026.06, 50 public tasks (--sandbox docker or opensandbox, not
 #                       k8s: wildcard-hostname network allowlists, which a NetworkPolicy cannot
@@ -62,7 +63,8 @@
 #                               its reasoning_effort kwarg; they win over your own --agent-kwarg of the same name.
 #                               so terminus-2 knows a served model's context window.
 #   --name <name>              Run name (default: derived from --model).
-#   --out-dir <path>          Output dir (default: $LOGS_ROOT/harbor/<name>): jobs/<benchmark>/ (Harbor's
+#   --artifacts-dir <path>, --model-serve-id <id>  The run folder is <path>/<id> (scripts/common/artifacts.py).
+#   --out-dir <path>          Output dir (default: <run folder>/results/harbor/<name>): jobs/<benchmark>/ (Harbor's
 #                               trials) and summary.json.
 #   --sandbox docker|k8s|opensandbox  See above.
 #   --limit <n>                 A random subset of n tasks per benchmark (seeded, 42); a fraction < 1 is a
@@ -70,6 +72,7 @@
 #   --task <glob>               Only tasks matching this name (repeatable).
 #   --max-concurrency <n>       Trials in flight at once = containers alive at once (default: 4).
 #   --attempts <n>              Attempts per task (default: 1; more add Harbor's pass@k to summary.json).
+#   --pass-at-k <k,...>         The pass@k of summary.json and W&B, e.g. 2,3 (default: Harbor's own: 2, 4, 5, ...).
 #   --timeout-multiplier <f>    Multiplies every task's timeouts (default: 1.0).
 #   --agent-network allowlist|public  SWE-bench Verified/Pro: during the agent phase the sandbox
 #                               reaches only package indexes (allowlist, the default), not GitHub
@@ -142,13 +145,15 @@ while (( $# > 0 )); do
         --model) MODEL=$2; shift 2 ;;
         --name) NAME=$2; shift 2 ;;
         --out-dir) WORK_DIR=$2; shift 2 ;;
+        --artifacts-dir) export ARTIFACTS_DIR=$2; shift 2 ;;
+        --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
         --sandbox) SANDBOX=$2; shift 2 ;;
         --api-base-url) API_BASE_URL=$2; shift 2 ;;
         --gold) GOLD=1; shift ;;
         --wandb-entity) WANDB_ENTITY=$2; shift 2 ;;
         --wandb-project) WANDB_PROJECT=$2; shift 2 ;;
         --no-wandb) NO_WANDB=1; shift ;;
-        --benchmark|--agent|--agent-kwarg|--agent-env|--agent-network|--limit|--task|--max-concurrency|--attempts|--timeout-multiplier|\
+        --benchmark|--agent|--agent-kwarg|--agent-env|--agent-network|--limit|--task|--max-concurrency|--attempts|--pass-at-k|--timeout-multiplier|\
         --temperature|--top-p|--top-k|--min-p|--repetition-penalty|--sampling-profile|--sampling-config)
             RUN_ARGS+=("$1" "$2"); shift 2 ;;
         --enable-thinking|--no-enable-thinking|--model-tunnel) RUN_ARGS+=("$1"); shift ;;
@@ -190,9 +195,9 @@ fi
     die "--sandbox must be docker, k8s or opensandbox, got: $SANDBOX"
 
 NAME=${NAME:-$(echo "${MODEL:-gold}" | tr '/: ' '---')}
-# shellcheck source=scripts/common/log_dirs.sh
-source scripts/common/log_dirs.sh
-WORK_DIR=${WORK_DIR:-"$LOGS_ROOT/harbor/$NAME"}
+ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "${MODEL:-gold}") || exit 1
+eval "$ARTIFACTS_OUT"
+WORK_DIR=${WORK_DIR:-"$RUN_DIR/results/harbor/$NAME"}
 
 if [[ "$SANDBOX" == opensandbox && -n "${OPENSANDBOX_API_KEY:-}" ]]; then
     export OPENSANDBOX_API_KEY

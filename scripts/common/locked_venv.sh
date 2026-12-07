@@ -3,6 +3,9 @@
 #
 #   locked_venv <lock file> <minimum Python> [<no-deps pin file>]   sets LOCKED_VENV; non-zero on failure
 #
+# A Python written as 3.11.* asks for that minor version rather than at least it (a lock whose pins have
+# no wheels for newer ones).
+#
 # The optional pin file lists packages that cannot be hash-locked (a git install); they are installed
 # without dependencies after the lock, and the venv is keyed by both files.
 #
@@ -12,7 +15,7 @@
 # built it. Deleting one only costs time: the lock rebuilds the same versions.
 
 locked_venv() {
-    local lock=$1 min_python=$2 extra=${3:-} python root name key venv
+    local lock=$1 min_python=$2 extra=${3:-} python root name key venv request
     # A lock with CPU torch (+cpu wheels) needs PyTorch's index too; its hashes decide which file is accepted.
     local -a uv_index=() pip_index=()
     if grep -q '^torch==.*+cpu' "$lock"; then
@@ -20,8 +23,10 @@ locked_venv() {
         pip_index=(--extra-index-url https://download.pytorch.org/whl/cpu)
     fi
     if command -v uv >/dev/null 2>&1; then
-        python=$(uv python find ">=$min_python" 2>/dev/null) ||
-            { uv python install --quiet "$min_python" && python=$(uv python find ">=$min_python"); } ||
+        request=">=$min_python"
+        [[ "$min_python" != *".*" ]] || request="==$min_python"
+        python=$(uv python find "$request" 2>/dev/null) ||
+            { uv python install --quiet "${min_python%".*"}" && python=$(uv python find "$request"); } ||
             return 1
     else
         python=python3

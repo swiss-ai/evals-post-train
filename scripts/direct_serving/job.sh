@@ -20,7 +20,8 @@ if [[ -n "${DIRECT_SERVING_VENV:-}" ]]; then
 else
     # shellcheck source=scripts/common/locked_venv.sh
     source scripts/common/locked_venv.sh
-    locked_venv requirements/direct-serving.lock 3.11 || die "Installing requirements/direct-serving.lock failed."
+    # Its messages go to stderr: stdout is job.py's (a caller reads the job id of --submit from it).
+    locked_venv requirements/direct-serving.lock 3.11 >&2 || die "Installing requirements/direct-serving.lock failed."
     PY="$LOCKED_VENV/bin/python"
 fi
 exec "$PY" -m scripts.direct_serving.job "$@"

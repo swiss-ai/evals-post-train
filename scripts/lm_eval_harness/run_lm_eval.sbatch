@@ -22,7 +22,7 @@ usage() {
 	echo " MAX_NEW_TOKENS: Generation budget of thinking/reasoning-effort runs; replaces every task's own max_gen_toks (default when thinking: 32768; with MAX_LENGTH set, MAX_LENGTH, which the harness clamps per request to the window minus the prompt)."
 	echo " BOS: 'true' prepends the BOS token, 'false' leaves it to the tokenizer; default 'auto' = true for models whose tokenizer never adds the BOS token they need (Gemma 4, scripts/lm_eval_harness/bos_default.py)."
 	echo " TRUST_REMOTE_CODE: 'true' loads the tokenizer with trust_remote_code=True."
-	echo " LOGS_ROOT: Where the evaluation wandb&harness logs go (default: <repo>/logs, the runs go under lm_eval/)."
+	echo " ARTIFACTS_DIR, MODEL_SERVE_ID: The run folder, <ARTIFACTS_DIR>/<MODEL_SERVE_ID> (scripts/common/artifacts.py); the runs go under its results/lm_eval/."
 	echo " TASKS: Required. Tasks to run with lm eval harness: a task list file (one name per line, # comments) or comma-separated names."
 	echo " TABLE_METRICS: task/metric pairs for the W&B summary table: a file (one pair per line, # group headers) or space-separated pairs (default: TASKS)."
 	echo " WANDB_ENTITY: WandB entity name for uploading results (default: apertus)."
@@ -37,7 +37,8 @@ usage() {
     echo " JUDGE_REQUESTS_PER_MINUTE: Optional endpoint-wide request limit, applied separately to each judge model."
     echo " JUDGE_MODEL_PREFIX: Preferred host scope for judge model IDs (default: USER)."
     echo " LM_EVAL_RATE_LIMIT_STATE_DIR: Shared coordination directory for rate-limited Slurm workers (set by launcher)."
-    echo " OPENAI_API_KEY: Bearer token for the endpoint (default: the CSCS key for that URL, scripts/common/secrets.sh)."
+    echo " OPENAI_API_KEY: Bearer token for the endpoint (default: EVAL_ENDPOINT_KEY, which an eval job sets for its"
+    echo "   servers; else the CSCS key for that URL, scripts/common/secrets.sh)."
     echo " HARNESS_LIMIT: Optional argument to pass as --limit to the lm-evaluation-harness, to limit the number of samples per task (default: no limit)."
     echo " LM_EVAL_HARNESS_BRANCH: Branch/ref resolved once by the environment-preparation job (default: the commit in requirements/lm-eval-harness.txt)."
     echo " EVAL_ENV_MANIFEST: Prepared base environment and harness overlay (required; set by launcher)."
@@ -79,7 +80,6 @@ NAME=$2
 BS=${BS:-"auto:20"}
 BOS=${BOS:-auto}
 TRUST_REMOTE_CODE=${TRUST_REMOTE_CODE:-false}
-LOGS_ROOT=${LOGS_ROOT:-$PWD/logs}
 TASKS=${TASKS:-}
 TABLE_METRICS=${TABLE_METRICS:-$TASKS}
 WANDB_ENTITY=${WANDB_ENTITY:-apertus}
@@ -206,6 +206,9 @@ API_REQUEST_TIMEOUT=${API_REQUEST_TIMEOUT:-3600}
 export JUDGE_REQUESTS_PER_MINUTE=${JUDGE_REQUESTS_PER_MINUTE:-""}
 export JUDGE_MODEL_PREFIX=${JUDGE_MODEL_PREFIX:-${USER:-}}
 
+# EVAL_ENDPOINT_KEY: for servers that check no key (scripts/direct_serving/eval_job.py). Taken before
+# secrets.sh, so that no key of scripts/secrets.env goes to them.
+OPENAI_API_KEY="${OPENAI_API_KEY:-${EVAL_ENDPOINT_KEY:-}}"
 # shellcheck source=scripts/common/secrets.sh
 source scripts/common/secrets.sh
 export HF_TOKEN="${HF_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" CSCS_SERVING_API="${CSCS_SERVING_API:-}"
@@ -298,8 +301,10 @@ BOS_REQUESTED=$BOS
 # BOS_BY_CLIENT: unset/auto = on for commands with a chat template on /v1/completions
 # (--no-bos-by-client turns it off); true = --bos-by-client, refused where it cannot apply.
 
-# Prepare logs root.
-RUN_ROOT=$LOGS_ROOT/lm_eval/$WANDB_ENTITY/$WANDB_PROJECT/$NAME
+# Prepare the run's folder.
+ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "${API_MODEL_NAME:-$MODEL}") || exit 1
+eval "$ARTIFACTS_OUT"
+RUN_ROOT=$RUN_DIR/results/lm_eval/$WANDB_ENTITY/$WANDB_PROJECT/$NAME
 HARNESS_DIR=$RUN_ROOT/harness
 export WANDB_DIR=$RUN_ROOT
 mkdir -p $HARNESS_DIR

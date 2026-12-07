@@ -205,7 +205,6 @@ SAMPLING_PROFILE_FLAG=""; SAMPLING_CONFIG_FLAG=""
 REPEATS_FLAG=""; REPEAT_METRIC_FLAG=""
 TASK_FILE_OVERRIDE=""
 TABLE_METRICS_OVERRIDE=""
-LOGS_ROOT_FLAG=""
 WANDB_ENTITY_FLAG=""
 WANDB_PROJECT_FLAG=""
 SBATCH_ACCOUNT_FLAG=""
@@ -255,7 +254,9 @@ while [[ $# -gt 0 ]]; do
         --keep-judge)    KEEP_JUDGE="true";            shift ;;
         --task-file)     TASK_FILE_OVERRIDE="$2";       shift 2 ;;
         --table-metrics) TABLE_METRICS_OVERRIDE="$2";   shift 2 ;;
-        --logs-root)     LOGS_ROOT_FLAG="$2";           shift 2 ;;
+        --artifacts-dir) export ARTIFACTS_DIR="$2";     shift 2 ;;
+        --model-serve-id) export MODEL_SERVE_ID="$2";   shift 2 ;;
+        --logs-root)     echo "Error: --logs-root is gone: use --artifacts-dir (docs/lm-eval-harness.md)" >&2; exit 1 ;;
         --wandb-entity)  WANDB_ENTITY_FLAG="$2";        shift 2 ;;
         --wandb-project) WANDB_PROJECT_FLAG="$2";       shift 2 ;;
         --no-wandb)      export WANDB_MODE=disabled;    shift ;;
@@ -365,11 +366,8 @@ eval "$LAUNCH_OUT"
 [[ -n "$PARTITION_FLAG" ]] && export SBATCH_PARTITION="$PARTITION_FLAG"
 export WANDB_ENTITY=${WANDB_ENTITY:-apertus}
 export WANDB_PROJECT=${WANDB_PROJECT:-e-p-t-pool}
-# shellcheck source=scripts/common/log_dirs.sh
-source scripts/common/log_dirs.sh
 [[ -n "$WANDB_ENTITY_FLAG" ]] && export WANDB_ENTITY="$WANDB_ENTITY_FLAG"
 [[ -n "$WANDB_PROJECT_FLAG" ]] && export WANDB_PROJECT="$WANDB_PROJECT_FLAG"
-[[ -n "$LOGS_ROOT_FLAG" ]] && export LOGS_ROOT="$LOGS_ROOT_FLAG"
 [[ -n "$SBATCH_ACCOUNT_FLAG" ]] && export SBATCH_ACCOUNT="$SBATCH_ACCOUNT_FLAG"
 export EVAL_CHUNK_SIZE EVAL_MAX_PARALLEL EVAL_MAX_RETRIES EVAL_FAILURE_POLICY
 export EVAL_FORCE_TASKS="$FORCE_TASKS" EVAL_MERGE_ONLY EVAL_DRY_RUN KEEP_JUDGE
@@ -511,6 +509,10 @@ if [[ -z "${HF_TOKEN:-}" && ! -s "${HF_HOME:-$HOME/.cache/huggingface}/token" &&
          "or log in with huggingface-cli, and accept the dataset's terms." >&2
     exit 1
 fi
+# The run folder of the model (named as served: --api-model-name); every job this launch submits gets it
+# through the environment.
+ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "$API_MODEL_NAME") || exit 1
+eval "$ARTIFACTS_OUT"
 # shellcheck source=scripts/common/preflight.sh
 source scripts/common/preflight.sh
 preflight_done

@@ -1,0 +1,18 @@
+# Input to kimina-runtime.lock (scripts/common/lock_requirements.sh): the packages of the Kimina Lean
+# Server that scripts/kimina/run_kimina.sbatch runs from a checkout (requirements/kimina-server.commit):
+# the dependencies of its client package and of its "server" extra, at the versions that ran miniF2F on
+# Clariden. Without prisma and google-cloud-logging: no database and no Google logging here.
+colorama==0.4.6
+datasets==4.0.0
+fastapi==0.116.1
+httpx==0.28.1
+loguru==0.7.3
+psutil==7.0.0
+pydantic==2.11.7
+pydantic-settings==2.10.1
+python-dotenv==1.2.4
+requests==2.34.2
+rich==14.0.0
+tabulate==0.10.0
+tenacity==9.1.2
+uvicorn==0.35.0

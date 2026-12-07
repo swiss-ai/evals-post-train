@@ -140,7 +140,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     # handler_cancellation: a caller that gives up (a trial's timeout) closes the upstream
     # request too, so the engine stops generating for nobody.
-    web.run_app(application(args.backend, args.ranks), host="127.0.0.1", port=args.port,
+    web.run_app(application(args.backend, args.ranks), host="0.0.0.0", port=args.port,
                 handler_cancellation=True, access_log=None)
 
 
