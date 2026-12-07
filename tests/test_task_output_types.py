@@ -62,6 +62,14 @@ class ClassifierTests(unittest.TestCase):
         commands = self.classifier.split(["gsm8k", "arc_easy", "bbh_cot", "wikitext"], "auto", "by-type")
         self.assertEqual(commands, {"chat": ["gsm8k"], "template": ["bbh_cot"], "raw": ["arc_easy", "wikitext"]})
 
+    def test_with_a_known_close_token_auto_sends_the_prefill_tasks_to_chat_too(self) -> None:
+        tasks = ["bbh_cot", "cot_group", "arc_easy", "mixed_group", "squadv2", "not_a_task"]
+        commands = self.classifier.split(tasks, "auto", "true", prefills_on_chat=True)
+        self.assertEqual(commands["chat"], ["bbh_cot", "cot_group"])
+        self.assertEqual(commands["template"], ["arc_easy", "mixed_group", "squadv2", "not_a_task"])
+        # Only auto has a chat command.
+        self.assertEqual(self.classifier.split(["bbh_cot"], "false", "by-type", prefills_on_chat=True)["chat"], [])
+
     def test_by_type_on_completions_takes_the_template_off_the_loglikelihood_tasks(self) -> None:
         commands = self.classifier.split(["gsm8k", "arc_easy", "bbh_cot", "wikitext"], "false", "by-type")
         self.assertEqual(commands, {"chat": [], "template": ["gsm8k", "bbh_cot"], "raw": ["arc_easy", "wikitext"]})

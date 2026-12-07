@@ -594,6 +594,18 @@ class LaunchFlowTests(unittest.TestCase):
         self.assertNotIn("reasoning_effort", command("local-completions", "chat", ""))
         self.assertNotIn("--gen_kwargs", command("local-completions", "chat", "", gen_kwargs=""))
 
+    def test_prefills_go_to_chat_only_when_the_run_names_its_close_token(self) -> None:
+        start = SBATCH.index('SORT_PREFILLS=""')
+        script = SBATCH[start: SBATCH.index("\n", SBATCH.index("SORT_PREFILLS=--prefills-on-chat", start))]
+        api = {"MODEL": "m", "API_BASE_URL": "http://host:8000", "TOKENIZER": "/ckpt", "MAX_LENGTH": "65536"}
+        for env, flag in (({"THINK_END_TOKEN": "</think>"}, "--prefills-on-chat"), ({}, ""),
+                          ({"CHAT_FORMAT": "apertus2"}, "")):  # apertus2 runs cannot set the token
+            with self.subTest(env=env):
+                token = job_settings.build({**api, **env})[0]["THINK_END_TOKEN"]
+                done = subprocess.run(["bash", "-euc", script + '\necho "$SORT_PREFILLS"'], capture_output=True,
+                                      text=True, check=True, env={"PATH": "/usr/bin:/bin", "THINK_END_TOKEN": token})
+                self.assertEqual(done.stdout.strip(), flag)
+
     def test_evaluate_runs_each_kind_as_its_own_pass(self) -> None:
         sbatch = (REPO_ROOT / "scripts/lm_eval_harness/run_lm_eval.sbatch").read_text()
         self.assertIn("true|false|by-type) ;;", sbatch)

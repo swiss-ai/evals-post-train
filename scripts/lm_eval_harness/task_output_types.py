@@ -3,14 +3,17 @@
 run_lm_eval.sbatch needs this for API_CHAT_ENDPOINT=auto (launch_evaluations.sh --api-endpoint auto, the
 default) and for APPLY_CHAT_TEMPLATE=by-type (--chat-template-by-type). Up to three commands:
 
-  chat      /v1/chat/completions, the server's template: generative tasks (auto only)
+  chat      /v1/chat/completions, the server's template: generative tasks (auto only), including those with an
+            answer prefill (gen_prefix) if the run names its reasoning close token
   template  /v1/completions, the chat template rendered client-side: under auto the tasks chat cannot run,
             otherwise every task the template applies to
   raw       /v1/completions without the template: by-type's log-likelihood tasks (multiple_choice,
             loglikelihood, loglikelihood_rolling), which score each choice as a raw continuation
 
-chat/completions cannot score log-likelihood, and cannot place a task's answer prefill (gen_prefix) after the
-model's reasoning, so such tasks stay on completions.
+chat/completions cannot score log-likelihood. An answer prefill goes after the model's reasoning, which the harness
+can only do on chat when it knows the close token (THINK_END_TOKEN): without it, a server that splits off the
+reasoning could return the answer as reasoning, and it would score as empty. Apertus 2 runs never set the token
+(their server refuses a prefill), so their prefill tasks stay on completions.
 
 Reads each task's yaml (following ``include:``) through the harness's own task index, so it must run where
 lm_eval is importable (the evaluation container). A group or tag whose members differ stays whole, on
@@ -114,15 +117,18 @@ class Classifier:
         _members(self._config(entry).get("task"), members)
         return members
 
-    def split(self, tasks: list[str], endpoint: str, template: str) -> dict[str, list[str]]:
+    def split(self, tasks: list[str], endpoint: str, template: str,
+              prefills_on_chat: bool = False) -> dict[str, list[str]]:
         """The tasks of each command, "chat", "template" and "raw", in input order. ``endpoint`` is
-        API_CHAT_ENDPOINT (auto or false), ``template`` APPLY_CHAT_TEMPLATE (true or by-type)."""
+        API_CHAT_ENDPOINT (auto or false), ``template`` APPLY_CHAT_TEMPLATE (true or by-type); ``prefills_on_chat``
+        whether auto sends answer-prefill tasks to chat too."""
+        on_chat = {GENERATES, PREFILLS} if prefills_on_chat else {GENERATES}
         commands: dict[str, list[str]] = {"chat": [], "template": [], "raw": []}
         for task in tasks:
             kinds = self.kinds(task)
             if template == "by-type" and kinds == {SCORES}:
                 command = "raw"
-            elif endpoint == "auto" and kinds == {GENERATES}:
+            elif endpoint == "auto" and kinds and kinds <= on_chat:
                 command = "chat"
             else:
                 command = "template"
@@ -146,6 +152,8 @@ def main() -> None:
     )
     parser.add_argument("--endpoint", choices=("auto", "false"), default="false", help="API_CHAT_ENDPOINT")
     parser.add_argument("--template", choices=("true", "by-type"), default="true", help="APPLY_CHAT_TEMPLATE")
+    parser.add_argument("--prefills-on-chat", action="store_true",
+                        help="auto: answer-prefill tasks go to chat/completions too")
     args = parser.parse_args()
 
     from lm_eval.tasks import TaskManager
@@ -161,7 +169,7 @@ def main() -> None:
             )
         print(f"All {len(tasks)} tasks are generative.")
         return
-    commands = classifier.split(tasks, args.endpoint, args.template)
+    commands = classifier.split(tasks, args.endpoint, args.template, args.prefills_on_chat)
     args.output.write_text(
         "".join(f"{name.upper()}_TASKS={shlex.quote(','.join(found))}\n" for name, found in commands.items())
     )

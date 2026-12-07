@@ -527,12 +527,15 @@ else
     # $HARNESS_EVAL_DIR, so everything downstream sees one result as usual.
     SORT_ENDPOINT=false
     [[ "$API_CHAT_ENDPOINT" == auto ]] && SORT_ENDPOINT=auto
+    # The harness can put an answer prefill after the reasoning on chat only if it knows the close token.
+    SORT_PREFILLS=""
+    [[ -z "${THINK_END_TOKEN:-}" ]] || SORT_PREFILLS=--prefills-on-chat
     KINDS_FILE="$HARNESS_EVAL_DIR/.task-kinds.sh"
     srun -n 1 --mpi=pmix -ul --environment=$BASE_CONTAINER_ENV bash -lc "
     set -euo pipefail
     unset SSL_CERT_FILE
     $LOAD_ENV_CMD
-    cd $PWD && python -m scripts.lm_eval_harness.task_output_types --tasks '$TASKS' --endpoint $SORT_ENDPOINT --template $APPLY_CHAT_TEMPLATE --output '$KINDS_FILE'
+    cd $PWD && python -m scripts.lm_eval_harness.task_output_types --tasks '$TASKS' --endpoint $SORT_ENDPOINT --template $APPLY_CHAT_TEMPLATE $SORT_PREFILLS --output '$KINDS_FILE'
     " || die "Could not sort the tasks by output type (scripts/lm_eval_harness/task_output_types.py)."
     source "$KINDS_FILE"
     PASSES=()
