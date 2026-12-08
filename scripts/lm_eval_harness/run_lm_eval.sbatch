@@ -33,6 +33,7 @@ usage() {
     echo " API_NUM_CONCURRENT: Concurrent requests (default: 8)."
     echo " API_REQUESTS_PER_MINUTE: Optional endpoint-wide request limit for the benchmarked model."
     echo " API_MAX_RETRIES: Retries per request (default: 3)."
+    echo " API_SERVER_TIMEOUT: Seconds the serving platform should allow for one request (X-Request-Timeout; default: unset)."
     echo " API_REQUEST_TIMEOUT: Seconds to wait for one request before retrying it (default: 3600; lm-eval's own 300 cuts off long reasoning)."
     echo " JUDGE_REQUESTS_PER_MINUTE: Optional endpoint-wide request limit, applied separately to each judge model."
     echo " JUDGE_MODEL_PREFIX: Preferred host scope for judge model IDs (default: USER on a CSCS gateway, none elsewhere)."
@@ -203,6 +204,7 @@ API_MAX_RETRIES=${API_MAX_RETRIES:-3}
 # lm-eval's default 300s abandons and retries long reasoning (32k tokens on a busy
 # endpoint takes ~20-30 min). Only a ceiling -- a request returns as soon as it is done.
 API_REQUEST_TIMEOUT=${API_REQUEST_TIMEOUT:-3600}
+API_SERVER_TIMEOUT=${API_SERVER_TIMEOUT:-""}
 export JUDGE_REQUESTS_PER_MINUTE=${JUDGE_REQUESTS_PER_MINUTE:-""}
 # JUDGE_MODEL_PREFIX is not defaulted here: the harness prefixes $USER on a CSCS gateway by itself, and a
 # judge of your own is asked for under its plain name.
