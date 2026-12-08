@@ -594,6 +594,27 @@ class LaunchFlowTests(unittest.TestCase):
         self.assertNotIn("reasoning_effort", command("local-completions", "chat", ""))
         self.assertNotIn("--gen_kwargs", command("local-completions", "chat", "", gen_kwargs=""))
 
+    def test_prefills_may_go_to_chat_only_with_a_close_token_or_autodetection(self) -> None:
+        start = SBATCH.index('SORT_PREFILLS=""')
+        script = SBATCH[start: SBATCH.index("\n    fi\n", start) + len("\n    fi\n")]
+        api = {"MODEL": "m", "API_BASE_URL": "http://host:8000", "TOKENIZER": "/ckpt", "MAX_LENGTH": "65536"}
+        def flags(start: str, close: str, autodetect: str) -> str:
+            return (f"--prefill-tokenizer '/ckpt' --open-token '{start}' --close-token '{close}'"
+                    f" --autodetect '{autodetect}'")
+
+        for env, flag in (({"THINK_END_TOKEN": "<|x|>"}, flags("", "<|x|>", "False")), ({}, ""),
+                          ({"THINK_START_TOKEN": "<|w|>", "THINK_END_TOKEN": "<|x|>"}, flags("<|w|>", "<|x|>", "False")),
+                          ({"AUTODETECT_THINK_TOKENS": "true"}, flags("", "", "True")),
+                          ({"CHAT_FORMAT": "apertus2"}, "")):  # apertus2 runs can set neither
+            with self.subTest(env=env):
+                built = job_settings.build({**api, **env})[0]
+                names = ("THINK_START_TOKEN", "THINK_END_TOKEN", "AUTODETECT_THINK_TOKENS", "TOKENIZER")
+                done = subprocess.run(["bash", "-euc", script + 'echo "$SORT_PREFILLS"'], capture_output=True,
+                                      text=True, check=True,
+                                      env={"PATH": "/usr/bin:/bin", "SORT_ENDPOINT": "auto",
+                                           **{name: built[name] for name in names}})
+                self.assertEqual(done.stdout.strip(), flag)
+
     def test_evaluate_runs_each_kind_as_its_own_pass(self) -> None:
         sbatch = (REPO_ROOT / "scripts/lm_eval_harness/run_lm_eval.sbatch").read_text()
         self.assertIn("true|false|by-type) ;;", sbatch)

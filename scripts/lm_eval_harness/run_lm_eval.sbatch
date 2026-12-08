@@ -528,12 +528,19 @@ else
     # $HARNESS_EVAL_DIR, so everything downstream sees one result as usual.
     SORT_ENDPOINT=false
     [[ "$API_CHAT_ENDPOINT" == auto ]] && SORT_ENDPOINT=auto
+    # An auto run's answer-prefill tasks may go to chat if its close token is known; the sorter then looks whether
+    # the model's template takes the reasoning back there.
+    SORT_PREFILLS=""
+    if [[ "$SORT_ENDPOINT" == auto && ( -n "${THINK_END_TOKEN:-}" || "${AUTODETECT_THINK_TOKENS:-}" == True ) ]]; then
+        SORT_PREFILLS="--prefill-tokenizer '$TOKENIZER' --open-token '${THINK_START_TOKEN:-}'"
+        SORT_PREFILLS+=" --close-token '${THINK_END_TOKEN:-}' --autodetect '${AUTODETECT_THINK_TOKENS:-}'"
+    fi
     KINDS_FILE="$HARNESS_EVAL_DIR/.task-kinds.sh"
     srun -n 1 --mpi=pmix -ul --environment=$BASE_CONTAINER_ENV bash -lc "
     set -euo pipefail
     unset SSL_CERT_FILE
     $LOAD_ENV_CMD
-    cd $PWD && python -m scripts.lm_eval_harness.task_output_types --tasks '$TASKS' --endpoint $SORT_ENDPOINT --template $APPLY_CHAT_TEMPLATE --output '$KINDS_FILE'
+    cd $PWD && python -m scripts.lm_eval_harness.task_output_types --tasks '$TASKS' --endpoint $SORT_ENDPOINT --template $APPLY_CHAT_TEMPLATE $SORT_PREFILLS --output '$KINDS_FILE'
     " || die "Could not sort the tasks by output type (scripts/lm_eval_harness/task_output_types.py)."
     source "$KINDS_FILE"
     PASSES=()

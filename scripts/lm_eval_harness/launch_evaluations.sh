@@ -60,8 +60,9 @@
 #                          A long reasoning generation that outlasts it is cut and restarted from scratch; once the
 #                          retries are used up the run fails and its results are lost
 #   --api-endpoint <e>   - 'auto' (default): generative tasks on /v1/chat/completions (the server
-#                          renders and parses), log-likelihood tasks and tasks with an answer prefill on
-#                          /v1/completions; without a chat template every task goes to completions.
+#                          renders and parses), log-likelihood tasks on /v1/completions, and so tasks with an
+#                          answer prefill unless the model's template takes the reasoning back (see the docs);
+#                          without a chat template every task goes to completions.
 #                          'completions' or 'chat-completions' send every task to that one.
 #   --chat-format <f>    - 'template' (default) or 'apertus2' (Apertus 2 native format, a thinking
 #                          run; needs --tokenizer, --max-length; see the docs)

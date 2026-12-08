@@ -2,10 +2,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 from types import SimpleNamespace
 
-from scripts.lm_eval_harness.task_output_types import GENERATES, PREFILLS, SCORES, Classifier
+from scripts.lm_eval_harness.task_output_types import (GENERATES, PREFILLS, SCORES, Classifier,
+                                                       replays_reasoning)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -62,6 +64,14 @@ class ClassifierTests(unittest.TestCase):
         commands = self.classifier.split(["gsm8k", "arc_easy", "bbh_cot", "wikitext"], "auto", "by-type")
         self.assertEqual(commands, {"chat": ["gsm8k"], "template": ["bbh_cot"], "raw": ["arc_easy", "wikitext"]})
 
+    def test_with_a_known_close_token_auto_sends_the_prefill_tasks_to_chat_too(self) -> None:
+        tasks = ["bbh_cot", "cot_group", "arc_easy", "mixed_group", "squadv2", "not_a_task"]
+        commands = self.classifier.split(tasks, "auto", "true", prefills_on_chat=True)
+        self.assertEqual(commands["chat"], ["bbh_cot", "cot_group"])
+        self.assertEqual(commands["template"], ["arc_easy", "mixed_group", "squadv2", "not_a_task"])
+        # Only auto has a chat command.
+        self.assertEqual(self.classifier.split(["bbh_cot"], "false", "by-type", prefills_on_chat=True)["chat"], [])
+
     def test_by_type_on_completions_takes_the_template_off_the_loglikelihood_tasks(self) -> None:
         commands = self.classifier.split(["gsm8k", "arc_easy", "bbh_cot", "wikitext"], "false", "by-type")
         self.assertEqual(commands, {"chat": [], "template": ["gsm8k", "bbh_cot"], "raw": ["arc_easy", "wikitext"]})
@@ -105,6 +115,33 @@ class RequireGenerativeTests(unittest.TestCase):
                 [sys.executable, "-m", "scripts.lm_eval_harness.task_output_types", *arguments],
                 cwd=REPO_ROOT, env={"PYTHONPATH": tmp}, capture_output=True, text=True,
             )
+
+    def test_prefills_need_a_template_the_harness_can_hand_the_reasoning_back_to(self) -> None:
+        # The rule itself is the harness's (and tested there); here, what it is asked and what each answer means.
+        tokenizer = SimpleNamespace(chat_template="template")
+
+        def refuses():
+            raise ValueError("no")
+
+        for form, tokens, expected in (
+            (lambda: False, ("<w>", "<x>"), True), (lambda: True, ("<w>", "<x>"), True),
+            (lambda: None, ("<w>", "<x>"), False), (refuses, ("<w>", "<x>"), False),
+            (lambda: True, ("<w>", ""), False),  # no close token: not asked
+        ):
+            asked = []
+            modules = {
+                "transformers": SimpleNamespace(AutoTokenizer=SimpleNamespace(from_pretrained=lambda *a, **k: tokenizer)),
+                "lm_eval": SimpleNamespace(), "lm_eval.models": SimpleNamespace(),
+                "lm_eval.models.api_models": SimpleNamespace(PrefixedChat=lambda prompt, head, markers: markers),
+                "lm_eval.models.openai_completions": SimpleNamespace(LocalChatCompletion=SimpleNamespace(
+                    _client_render=lambda *a, **k: "",
+                    _replay_form=lambda model, held, render, form=form: asked.append(held) or form())),
+                "lm_eval.models.utils": SimpleNamespace(
+                    resolve_think_tokens=lambda template, autodetect, start, end: (start, end)),
+            }
+            with self.subTest(tokens=tokens, expected=expected), unittest.mock.patch.dict(sys.modules, modules):
+                self.assertEqual(replays_reasoning("/ckpt", *tokens, False), expected)
+                self.assertEqual(asked, [tokens] if tokens[1] else [])
 
     def test_stops_on_a_loglikelihood_task(self) -> None:
         refused = self._run("--tasks", "gsm8k,hellaswag", "--require-generative")

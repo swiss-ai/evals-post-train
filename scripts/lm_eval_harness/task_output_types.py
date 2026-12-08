@@ -3,14 +3,19 @@
 run_lm_eval.sbatch needs this for API_CHAT_ENDPOINT=auto (launch_evaluations.sh --api-endpoint auto, the
 default) and for APPLY_CHAT_TEMPLATE=by-type (--chat-template-by-type). Up to three commands:
 
-  chat      /v1/chat/completions, the server's template: generative tasks (auto only)
+  chat      /v1/chat/completions, the server's template: generative tasks (auto only), including those with an
+            answer prefill (gen_prefix) if the model's template takes the reasoning back before it
   template  /v1/completions, the chat template rendered client-side: under auto the tasks chat cannot run,
             otherwise every task the template applies to
   raw       /v1/completions without the template: by-type's log-likelihood tasks (multiple_choice,
             loglikelihood, loglikelihood_rolling), which score each choice as a raw continuation
 
-chat/completions cannot score log-likelihood, and cannot place a task's answer prefill (gen_prefix) after the
-model's reasoning, so such tasks stay on completions.
+chat/completions cannot score log-likelihood. An answer prefill goes after the model's reasoning, which on chat
+means handing that reasoning back to the server: prefill tasks go there only if the run's close token is known
+(THINK_END_TOKEN, or auto-detected) and the harness finds a way for the tokenizer's chat template to take the
+reasoning back: in the message's ``reasoning`` field (Qwen3, GLM), or written into its text, which also needs the
+open token (Apertus 1.5). Otherwise (neither, as DeepSeek-R1 distills; no reasoning; Apertus 2 runs, which set no
+token and whose server refuses a prefill) they stay on completions.
 
 Reads each task's yaml (following ``include:``) through the harness's own task index, so it must run where
 lm_eval is importable (the evaluation container). A group or tag whose members differ stays whole, on
@@ -29,9 +34,12 @@ need completions although its yaml declares no log-likelihood output_type says s
 from __future__ import annotations
 
 import argparse
+import json
 import fnmatch
 import shlex
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 LOGLIKELIHOOD = frozenset({"multiple_choice", "loglikelihood", "loglikelihood_rolling"})
 # What a task needs: kinds() returns the set of its members'.
@@ -114,15 +122,18 @@ class Classifier:
         _members(self._config(entry).get("task"), members)
         return members
 
-    def split(self, tasks: list[str], endpoint: str, template: str) -> dict[str, list[str]]:
+    def split(self, tasks: list[str], endpoint: str, template: str,
+              prefills_on_chat: bool = False) -> dict[str, list[str]]:
         """The tasks of each command, "chat", "template" and "raw", in input order. ``endpoint`` is
-        API_CHAT_ENDPOINT (auto or false), ``template`` APPLY_CHAT_TEMPLATE (true or by-type)."""
+        API_CHAT_ENDPOINT (auto or false), ``template`` APPLY_CHAT_TEMPLATE (true or by-type); ``prefills_on_chat``
+        whether auto sends answer-prefill tasks to chat too."""
+        on_chat = {GENERATES, PREFILLS} if prefills_on_chat else {GENERATES}
         commands: dict[str, list[str]] = {"chat": [], "template": [], "raw": []}
         for task in tasks:
             kinds = self.kinds(task)
             if template == "by-type" and kinds == {SCORES}:
                 command = "raw"
-            elif endpoint == "auto" and kinds == {GENERATES}:
+            elif endpoint == "auto" and kinds and kinds <= on_chat:
                 command = "chat"
             else:
                 command = "template"
@@ -132,6 +143,32 @@ class Classifier:
     def with_loglikelihood(self, tasks: list[str]) -> list[str]:
         """Tasks, groups and tags with at least one log-likelihood member."""
         return [task for task in tasks if SCORES in self.kinds(task)]
+
+
+def replays_reasoning(tokenizer: str, open_token: str, close_token: str, autodetect: bool) -> bool:
+    """Whether chat/completions can hand a prefill task its reasoning back: the check the harness makes on the
+    server before such a task's second request, here on the tokenizer's chat template."""
+    from lm_eval.models.api_models import PrefixedChat
+    from lm_eval.models.openai_completions import LocalChatCompletion
+    from lm_eval.models.utils import resolve_think_tokens
+    from transformers import AutoTokenizer
+
+    loaded = AutoTokenizer.from_pretrained(tokenizer, trust_remote_code=True)
+    start, close = resolve_think_tokens(loaded.chat_template, autodetect, open_token or None, close_token or None)
+    if not close:
+        return False
+    messages = [{"role": "user", "content": "Question?"}, {"role": "assistant", "content": "lm_eval_prefix_probe"}]
+    held = PrefixedChat(json.dumps(messages), json.dumps(messages[:1]), (start or "", close))
+    # The harness's two methods read nothing else of the model they belong to.
+    model = SimpleNamespace(tokenizer_backend="huggingface", tokenizer=loaded, chat_template_args={})
+    render = partial(LocalChatCompletion._client_render, model)
+    try:
+        # False: the reasoning field; True: in the text; None: neither.
+        form = LocalChatCompletion._replay_form(model, held, render)
+    except Exception as error:  # a template can raise anything
+        print(f"The chat template cannot continue an assistant message ({error}).")
+        return False
+    return form is not None
 
 
 def main() -> None:
@@ -146,6 +183,11 @@ def main() -> None:
     )
     parser.add_argument("--endpoint", choices=("auto", "false"), default="false", help="API_CHAT_ENDPOINT")
     parser.add_argument("--template", choices=("true", "by-type"), default="true", help="APPLY_CHAT_TEMPLATE")
+    parser.add_argument("--prefill-tokenizer", metavar="TOKENIZER",
+                        help="auto: answer-prefill tasks go to chat/completions too, if its template takes the reasoning back")
+    parser.add_argument("--open-token", default="", help="THINK_START_TOKEN")
+    parser.add_argument("--close-token", default="", help="THINK_END_TOKEN")
+    parser.add_argument("--autodetect", default="", help="AUTODETECT_THINK_TOKENS")
     args = parser.parse_args()
 
     from lm_eval.tasks import TaskManager
@@ -161,7 +203,9 @@ def main() -> None:
             )
         print(f"All {len(tasks)} tasks are generative.")
         return
-    commands = classifier.split(tasks, args.endpoint, args.template)
+    prefills_on_chat = bool(args.prefill_tokenizer) and replays_reasoning(
+        args.prefill_tokenizer, args.open_token, args.close_token, args.autodetect == "True")
+    commands = classifier.split(tasks, args.endpoint, args.template, prefills_on_chat)
     args.output.write_text(
         "".join(f"{name.upper()}_TASKS={shlex.quote(','.join(found))}\n" for name, found in commands.items())
     )
