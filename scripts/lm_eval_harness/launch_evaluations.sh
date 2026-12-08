@@ -56,8 +56,8 @@
 #   --api-max-retries N  - retries per failed request (default 3; a rate-limited
 #                          endpoint can exhaust 3 and fail the run)
 #   --api-num-concurrent N - concurrent requests (default 8)
-#   --api-request-timeout S - seconds to wait for one request before retrying it (default 3600).
-#                          A long reasoning generation that outlasts it is cut and restarted from scratch; once the
+#   --api-request-timeout S - seconds of silence before a request is retried (default 3600).
+#                          Generations are streamed, so a long reply that keeps coming is not cut; once the
 #                          retries are used up the run fails and its results are lost
 #   --api-endpoint <e>   - 'auto' (default): generative tasks on /v1/chat/completions (the server
 #                          renders and parses), log-likelihood tasks on /v1/completions, and so tasks with an
@@ -458,7 +458,7 @@ esac
 [[ "${ANSWER_FRAME:-reply}" == "claim" ]] && echo "  Answer frame: claim (scored as by the Apertus 2 RL math reward)"
 echo "  Slurm:  partition=${SBATCH_PARTITION:-normal} qos=${SBATCH_QOS:-<default>}${SBATCH_RESERVATION:+ reservation=$SBATCH_RESERVATION}"
 echo "  Judge RPM: ${JUDGE_REQUESTS_PER_MINUTE:-unlimited}"
-echo "  Judge model prefix: ${JUDGE_MODEL_PREFIX:-<none>}"
+echo "  Judge model prefix: ${JUDGE_MODEL_PREFIX:-<default: \$USER on a CSCS gateway>}"
 
 # --- Few-shot override ---
 [[ -n "$FEWSHOT_FLAG" ]] && export NUM_FEWSHOT="$FEWSHOT_FLAG"

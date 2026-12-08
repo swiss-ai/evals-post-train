@@ -30,7 +30,7 @@ python -m scripts.common.suites flags apertus2/chonk/posttrain/sft --setup apert
 - **Chat template** ([per framework](../README.md#chat-template)): a suite holds no template flag of its own; it is part of the setup's `flags`. lm_eval rows of a thinking setup get `--thinking`, which forces the template on; every lm_eval row here is generative, so under lm-eval's default `--api-endpoint auto` they go to `/v1/chat/completions` and the server applies the template there too; no `--chat-template-by-type` is needed (add it to a setup that also runs log-likelihood tasks). Inspect, Harbor and EvalScope send chat requests and the server applies the template, so a setup's `inspect` flags carry only the thinking switch (`--enable-thinking`, which reaches the template as `chat_template_kwargs`).
 - `reasoning_effort` (optional, per setup) becomes `--reasoning-effort <level>` on every lm_eval, inspect, evalscope and harbor row run under that setup, and the setup's flags may not set it. `chonk-lc-16k-v0.2-sft` uses `high` for all benchmarks: Chonk only reasons at `high` on non-math tasks (at `medium` its think frame is empty). Apertus 2 takes `low`, `medium` or `high`; the other setups set none.
 - `flags` (optional, per benchmark) are launcher flags for that row under every setup, after the setup's own: `--sandbox opensandbox` for SWE-bench Verified. They may not hold what the suite produces (`--repeats`, `--reasoning-effort`).
-- `env` is an object of strings put in front of the row's launch as `env NAME=value ... <launcher>`: the judge settings of an LLM-judged lm_eval or inspect row (which model judges, at which endpoint). A name ending in `_KEY` or `_TOKEN` is refused: a judge on `https://api.inference.cscs.ch/v1` gets `CSCS_SERVING_API_PERSONAL` as its key (environment or `scripts/secrets.env`). The Chonk SFT suite pins all five to `google/gemma-4-31B-it` on `https://api.inference.cscs.ch/v1` (see its description).
+- `env` is an object of strings put in front of the row's launch as `env NAME=value ... <launcher>`: the judge settings of an LLM-judged lm_eval or inspect row (which model judges, at which endpoint). A name ending in `_KEY` or `_TOKEN` is refused: a judge on a CSCS gateway gets that gateway's key (environment or `scripts/secrets.env`), any other server the key `local` unless one is set. A value may carry `{judge_url}`, which `--judge-url` of `run`, `serve` and `evaluate` fills in. The Chonk SFT suite pins all five judged rows to `google/gemma-4-31B-it` at `{judge_url}` ([the helper and judge models](#the-helper-and-judge-models)).
 - `task_args` are the `-T` arguments of an inspect task, as strings, for example `{"fewshot": "0"}`; which ones exist depends on the task. The Chonk suite sets none.
 - `name`, `title` and `description` are required. A malformed file is refused with the field named (`benchmarks[5] (aime24): repeats.via must be one of ...`).
 
@@ -38,7 +38,7 @@ python -m scripts.common.suites flags apertus2/chonk/posttrain/sft --setup apert
 
 ```bash
 python -m scripts.common.suites run apertus2/chonk/posttrain/sft --api-base-url https://api.swissai.svc.cscs.ch/v1 \
-  --helper-url <gpt-oss server, see custom-tau2.md> --model chonk-lc-16k-v0.2-sft=<served name> --model qwen3-32b-thinking=<served name> \
+  --helper-url <gpt-oss server, see custom-tau2.md> --judge-url <judge server, see below> --model chonk-lc-16k-v0.2-sft=<served name> --model qwen3-32b-thinking=<served name> \
   --qos highprio --partition highprio --limit 5 --no-wandb           # prints the commands
 ... --submit                                                          # runs them
 ```
@@ -59,11 +59,28 @@ python -m scripts.common.suites serve apertus2/chonk/posttrain/sft --setup chonk
     --partition normal --time 12:00:00 --job-name mzueri-sft-lmeval-chonkv0.3-smoke [--submit]
 ```
 
-Without `--submit` it prints the `job.sh` command. The rows' output directories are the ones `run` gives them (one per row, so rows in parallel do not share one). A tau2 row needs `--helper-url` as under `run`. The Swiss AI judge API is shared and rate-limited (15 requests a minute), so judged rows in parallel mostly queue. `--time` overrides the launch block's (24 hours, longer than the normal partition allows).
+Without `--submit` it prints the `job.sh` command. The rows' output directories are the ones `run` gives them (one per row, so rows in parallel do not share one). A tau2 row needs `--helper-url` and a judged row `--judge-url`, as under `run`. The Swiss AI judge API is shared and rate-limited (15 requests a minute), so judged rows in parallel mostly queue. `--time` overrides the launch block's (24 hours, longer than the normal partition allows).
+
+A setup's `model_id` (`owner/model`) makes the job write [Every Eval Ever records](results.md#a-suite-run) of the run folder once the rows are over, in its `eee_export/<time>/`. Only complete rows get one; a failed export is a warning and leaves the job's status. `--limit` runs, and `run`, export nothing.
 
 ### Serving first: `serve --serve-only` and `evaluate`
 
-`serve` takes `--setup` more than once (one job each). With `--serve-only` the jobs only serve ([direct serving](direct-serving.md#serving-only-evals-in-jobs-of-their-own)), and with `--submit` the command ends by printing the `evaluate` command with their job ids. `evaluate --server SETUP=JOB_ID` (repeatable) makes **one** [eval job](direct-serving.md#the-eval-job-one-node-for-several-servers) that runs the suite's rows against each of those servers, under the setup's name, with the stages of `serve`: up to `--parallel` lm-eval and Inspect rows at once per server (default: the smallest `launch.parallel` of the setups), then the others one at a time. It takes `--framework`, `--task`, `--helper-url`, `--limit`, `--no-wandb`, `--cancel-servers` and `--one-harbor-model-at-a-time` (the Harbor rows run for one server at a time: the eval job's `--exclusive-eval`). [Example](../README.md#a-whole-suite-against-several-models).
+`serve` takes `--setup` more than once (one job each). With `--serve-only` the jobs only serve ([direct serving](direct-serving.md#serving-only-evals-in-jobs-of-their-own)), and with `--submit` the command ends by printing the `evaluate` command with their job ids. `evaluate --server SETUP=JOB_ID` (repeatable) makes **one** [eval job](direct-serving.md#the-eval-job-one-node-for-several-servers) that runs the suite's rows against each of those servers, under the setup's name, with the stages of `serve`: up to `--parallel` lm-eval and Inspect rows at once per server (default: the smallest `launch.parallel` of the setups), then the others one at a time. It takes `--framework`, `--task`, `--helper-url`, `--judge-url`, `--limit`, `--no-wandb`, `--cancel-servers` and `--one-harbor-model-at-a-time` (the Harbor rows run for one server at a time: the eval job's `--exclusive-eval`). [Example](../README.md#a-whole-suite-against-several-models).
+
+## The helper and judge models
+
+Some rows of `apertus2/chonk/posttrain/sft` call a model besides the one under test. The suite's `helpers` block says how each is served:
+
+- `judge`: `google/gemma-4-31B-it`, for HarmBench, MultiJail, Aya red-teaming, LTB v1 and SimpleQA Verified (`--judge-url`). Not the CSCS gateway, which at times answers long prompts with garbage.
+- `helper`: `openai/gpt-oss-120b`, for the tau2 rows ([why and how](custom-tau2.md#the-user-and-judge-model-of-apertus2chonkposttrainsft), `--helper-url`).
+
+Launch them once, for as long as the runs last, one node each:
+
+```bash
+python3.11 -m scripts.common.suites serve apertus2/chonk/posttrain/sft --setup judge --setup helper --serve-only --submit
+```
+
+Each job writes its URL to `logs/<job id>/endpoint_url` in its [run folder](artifacts.md) once it is ready ([serving only](direct-serving.md#serving-only-evals-in-jobs-of-their-own)). `scancel` both when the runs are done: `--cancel-servers` stops only the `--server` jobs.
 
 ## Every succeeded run is uploaded to W&B
 

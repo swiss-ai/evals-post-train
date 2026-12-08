@@ -68,3 +68,13 @@ class InspectSamplingTest(unittest.TestCase):
         done = _args(top_p="3")
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("top_p must be in (0, 1]", done.stderr)
+
+
+class InspectStreamingTest(unittest.TestCase):
+    def test_an_endpoint_model_is_streamed(self):
+        line = next(l for l in SCRIPT.splitlines() if l.startswith("[[") and "-M stream=true" in l)
+        script = "COMMON_ARGS=()\n" + line + '\necho "${COMMON_ARGS[@]+${COMMON_ARGS[@]}}"'
+        for url, expected in (("http://host/v1", "-M stream=true"), ("", "")):
+            done = subprocess.run(["bash", "-uc", script], capture_output=True, text=True,
+                                  env={"PATH": os.environ["PATH"], "API_BASE_URL": url})
+            self.assertEqual(done.stdout.strip(), expected)

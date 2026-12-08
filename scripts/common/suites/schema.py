@@ -10,6 +10,7 @@ from scripts.common import sampling, thinking
 SUITES_DIR = Path(__file__).resolve().parents[3] / "configs" / "suites"
 FRAMEWORKS = ("lm_eval", "inspect", "evalscope", "harbor", "tau2", "bfcl")
 VIA = ("flag", "task")
+HELPERS = ("helper", "judge")  # the models rows call besides the one under test, filled in by --<name>-url
 LAUNCH_KEYS = ("model_path", "environment", "nodes", "time", "framework_args")
 LAUNCH_OPTIONAL = ("env", "install", "parallel", "replicas")
 # What scripts/direct_serving/job.py sets itself on the serving command.
@@ -159,6 +160,8 @@ def validate(suite):
             _tokenizer(f"setup {name}", setup["tokenizer"])
         if "launch" in setup:
             _launch(f"setup {name}", setup["launch"])
+        if "model_id" in setup and not re.fullmatch(r"[^/\s]+/[^/\s]+", str(setup["model_id"])):
+            raise ValueError(f"setup {name}: model_id must be owner/model (got {setup['model_id']!r})")
         serving = setup.get("serving", [])
         if not isinstance(serving, list) or not all(isinstance(a, str) for a in serving):
             raise ValueError(f"setup {name}: serving must be a list of strings")
@@ -176,7 +179,25 @@ def validate(suite):
             row_flags = flags[bench["framework"]]
             if any(f in THINKING_FLAGS for f in row_flags) and profiles[profile].get("temperature") == 0:
                 raise ValueError(f"setup {name}: thinking runs are not deterministic, but {bench['task']} samples with {profile!r}")
+    _helpers(suite)
     return suite
+
+
+def _helpers(suite):
+    """The optional models the rows call besides the one under test: served like a setup, evaluated by nothing."""
+    helpers = suite.get("helpers", {})
+    if not isinstance(helpers, dict):
+        raise ValueError("helpers: must be an object")
+    for name, helper in helpers.items():
+        if name not in HELPERS:
+            raise ValueError(f"helper {name}: must be one of {', '.join(HELPERS)}")
+        if name in suite["setups"]:
+            raise ValueError(f"helper {name}: a setup has the same name")
+        if not isinstance(helper, dict) or not {"served_name", "launch"} <= set(helper) <= {"served_name", "launch", "description"}:
+            raise ValueError(f"helper {name}: must be an object with served_name, launch and optionally description")
+        if not isinstance(helper["served_name"], str) or not helper["served_name"]:
+            raise ValueError(f"helper {name}: served_name must be a non-empty string")
+        _launch(f"helper {name}", helper["launch"])
 
 
 def load(name_or_path):
@@ -227,6 +248,11 @@ def setup(suite, name):
     return suite["setups"][name]
 
 
+def served_name(suite, name):
+    """The name a setup's or a helper's server answers to: a helper states its own, a model takes its setup's."""
+    return suite.get("helpers", {}).get(name, {}).get("served_name", name)
+
+
 def install_command(files):
     """The shell command that installs what `launch.install` names on a serving node: the
     requirement lines of those files (comments and blanks left out), without their dependencies
@@ -245,11 +271,11 @@ def install_command(files):
 
 
 def launch_for(suite, setup_name):
-    """How a setup's model is served, for scripts/direct_serving/job.py: its launch block, the
+    """How the model of a setup (or of a helper) is served, for scripts/direct_serving/job.py: its launch block, the
     EDF as an absolute path and the setup's `serving` arguments appended to the framework
     arguments (a string), and `pre_launch_cmds`: what its `install` files need on every serving node
     (empty without any). ValueError when the setup has no launch block."""
-    chosen = setup(suite, setup_name)
+    chosen = suite.get("helpers", {}).get(setup_name) or setup(suite, setup_name)
     if "launch" not in chosen:
         raise ValueError(f"setup {setup_name!r} has no launch block")
     launch = chosen["launch"]

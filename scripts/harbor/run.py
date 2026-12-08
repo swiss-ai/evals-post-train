@@ -17,8 +17,8 @@ not a wrong answer: it is listed under evaluation_errors and the run exits non-z
 also has the verifier grade what a failed agent left behind. A trial that did not pass is an
 evaluation error too if the agent exited with an error other than a context overflow, if
 OpenHands stopped on anything but a loop, its step limit, a context overflow or a request
-timeout without server errors, or if it timed out without a reply because the server
-failed (infrastructure_failure). A rerun into the same work dir runs the evaluation errors
+timeout without server errors, or if it timed out because the server failed (OpenHands:
+only without a reply) (infrastructure_failure). A rerun into the same work dir runs the evaluation errors
 again; their folders are moved to <work-dir>/rerun/<benchmark>/<time>/.
 
 --gold runs Harbor's oracle agent (each task's reference solution) instead of a model: a
@@ -44,6 +44,7 @@ import subprocess
 import sys
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -684,6 +685,32 @@ OPENHANDS_MODEL_STOPS = (
 OPENHANDS_SERVER_ERROR = re.compile(r"retry_mixin\.py:\d+ - litellm\.(?!Timeout)\w+")
 
 
+def opencode_server_failing(trial: Dict[str, Any], trial_dir: Path) -> bool:
+    """Whether OpenCode's requests were failing when its time ran out. It retries a failing server without
+    end and says so only in its own log, so: a failed request there after the last reply it finished."""
+    log_file = trial_dir / "agent" / "opencode" / "xdg-data" / "opencode" / "log" / "opencode.log"
+    if not log_file.exists():
+        return not (trial.get("agent_result") or {}).get("n_output_tokens")
+    last_reply = 0.0
+    output = trial_dir / "agent" / "opencode.txt"
+    for line in output.read_text(errors="replace").splitlines() if output.exists() else []:
+        if '"step_finish"' in line:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:  # cut off when the agent was stopped
+                continue
+            if event.get("type") == "step_finish":
+                last_reply = event["timestamp"] / 1000
+    for line in log_file.read_text(errors="replace").splitlines():
+        # small=true: the session's title, a request of its own beside the agent's.
+        if 'message="stream error"' not in line or "small=true" in line or CONTEXT_OVERFLOW.search(line):
+            continue
+        at = re.match(r"timestamp=(\S+)Z ", line)
+        if at and datetime.fromisoformat(at[1] + "+00:00").timestamp() > last_reply:
+            return True
+    return False
+
+
 def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[str]:
     """Why the reward of a trial is not the model's, or None. Harbor grades whatever a failed agent left
     behind. A pass always counts, and so do a timeout and a context overflow."""
@@ -703,12 +730,12 @@ def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[s
     error = trial.get("exception_info") or {}
     kind = error.get("exception_type")
     if kind == "AgentTimeoutError":
+        if (trial.get("agent_info") or {}).get("name") == "opencode":
+            return kind if opencode_server_failing(trial, trial_dir) else None
         if (trial.get("agent_result") or {}).get("n_output_tokens"):
             return None
-        # No finished reply: a model that never stops, unless the server was failing. OpenCode's log
-        # does not tell the two apart, so there it is not counted.
-        opencode = (trial.get("agent_info") or {}).get("name") == "opencode"
-        return kind if opencode or OPENHANDS_SERVER_ERROR.search(log) else None
+        # No finished reply: a model that never stops, unless the server was failing.
+        return kind if OPENHANDS_SERVER_ERROR.search(log) else None
     if kind not in AGENT_EXIT_ERRORS:  # none, or raised after the agent was done (e.g. closing the sandbox)
         return None
     # After the command, which quotes the task.

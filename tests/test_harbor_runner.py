@@ -579,10 +579,38 @@ class SummaryTest(unittest.TestCase):
             limited = "Setting agent state from AgentState.RUNNING to AgentState.RATE_LIMITED"
             self.assertEqual(error(d, timeout, tokens=9, log=limited), "RateLimited")
             self.assertEqual(error(d, timeout, log=retrying), timeout)
-            self.assertEqual(error(d, timeout, agent="opencode"), timeout)
+            self.assertEqual(error(d, timeout, agent="opencode"), timeout)  # no log to go by
             self.assertEqual(error(d, crashed, "ConnectError"), crashed)
             # The words in the task, not in what the agent printed.
             self.assertEqual(error(d, crashed, f"fix '{overflow}'\nstdout: killed\nstderr: "), crashed)
+
+    def test_opencode_timeout_counts_unless_its_requests_were_failing(self):
+        reply = json.dumps({"type": "step_finish", "timestamp": 1796680510000})  # 2026-12-07T21:55:10Z
+
+        def failed(at, message="AI_APICallError: Bad gateway", small="false"):
+            return (f'timestamp=2026-12-07T{at}.000Z level=ERROR run=a message="stream error" small={small} '
+                    f'error.error="{message}"\n')
+
+        noise = 'timestamp=2026-12-07T21:56:00.000Z level=ERROR run=a message="Failed to fetch models.dev"\n'
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d, "agent/opencode/xdg-data/opencode/log/opencode.log")
+            log.parent.mkdir(parents=True)
+
+            def error(lines, output=reply, tokens=9):
+                log.write_text(noise + lines)
+                Path(d, "agent/opencode.txt").write_text(output)
+                trial = {"verifier_result": {"rewards": {"reward": 0.0}}, "agent_info": {"name": "opencode"},
+                         "agent_result": {"n_output_tokens": tokens},
+                         "exception_info": {"exception_type": "AgentTimeoutError"}}
+                return run.evaluation_error(trial, False, Path(d))
+
+            self.assertEqual(error(failed("21:55:30")), "AgentTimeoutError")
+            self.assertEqual(error(failed("21:55:30"), output="", tokens=0), "AgentTimeoutError")
+            self.assertIsNone(error(""))
+            self.assertIsNone(error("", output="", tokens=0))  # a first reply that never ended
+            self.assertIsNone(error(failed("21:55:00")))  # it got a reply after that
+            self.assertIsNone(error(failed("21:55:30", "This model's maximum context length is 32768 tokens")))
+            self.assertIsNone(error(failed("21:55:30", small="true")))
 
     def test_unscored_trials_are_set_aside_for_a_rerun(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -285,7 +285,7 @@ def resolve_ambient(get, out):
                 ("API_NUM_CONCURRENT", get("API_NUM_CONCURRENT_FLAG") or get("API_NUM_CONCURRENT")),
                 ("API_REQUEST_TIMEOUT", get("API_REQUEST_TIMEOUT_FLAG") or get("API_REQUEST_TIMEOUT")),
                 ("JUDGE_REQUESTS_PER_MINUTE", get("JUDGE_REQUESTS_PER_MINUTE_FLAG") or get("JUDGE_REQUESTS_PER_MINUTE")),
-                ("JUDGE_MODEL_PREFIX", get("JUDGE_MODEL_PREFIX") or get("USER")))
+                ("JUDGE_MODEL_PREFIX", get("JUDGE_MODEL_PREFIX")))
     out.variables.update(dict(settings))
     if get("API_BASE_URL_FLAG"):
         out.exports["API_BASE_URL"] = get("API_BASE_URL_FLAG")

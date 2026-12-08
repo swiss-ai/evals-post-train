@@ -98,7 +98,7 @@ scripts/evalscope/run_evalscope_eval.sh --benchmark swe_bench,swe_bench_pro --li
 
 ```bash
 python -m scripts.common.suites run apertus2/chonk/posttrain/sft --api-base-url https://api.swissai.svc.cscs.ch/v1 \
-  --helper-url <gpt-oss server, docs/custom-tau2.md> --model chonk-lc-16k-v0.2-sft=<served name> --limit 5 --no-wandb      # add --submit to launch
+  --helper-url <gpt-oss server, docs/custom-tau2.md> --judge-url <judge server, docs/suites.md> --model chonk-lc-16k-v0.2-sft=<served name> --limit 5 --no-wandb      # add --submit to launch
 ```
 
 ### Launching the serving model
@@ -172,13 +172,13 @@ python3.11 -m scripts.common.suites serve apertus2/chonk/posttrain/sft \
 
 # 2. one eval job for all of them (it starts once the servers have, and waits until they are ready).
 #    --cancel-servers is not in the printed command: add it, or the servers run until their time limit or scancel
-export HELPER_URL=<helper URL>
+export HELPER_URL=<helper URL> JUDGE_URL=<judge URL>
 python3.11 -m scripts.common.suites evaluate apertus2/chonk/posttrain/sft \
   --server chonk-lc-16k-v0.2-sft=<job id> --server chonk-lc-131k-v0.3-iter_0017903=<job id> \
-  --helper-url "$HELPER_URL" --cancel-servers --submit
+  --helper-url "$HELPER_URL" --judge-url "$JUDGE_URL" --cancel-servers --submit
 ```
 
-The eval job runs the models side by side: against each, up to `--parallel` lm-eval and Inspect rows at once (default: the setups' `launch.parallel`), then BFCL, tau2 and Harbor rows one at a time. `--framework` and `--task` select rows, e.g. to rerun the ones that failed or did not fit into the job's time limit (`--time`, default 12 h); `--limit` and `--no-wandb` make a smoke run. A failed row does not stop the others. Each server gets the load one job would give it, but what the models share gets it once per model: the helper and judge models, and for suites with Harbor rows the sandboxes. The eval job takes its node only once **every** server job has started, so servers that start early wait for the last one. `--cancel-servers` cancels a model's server once all its rows have exited successfully. That is no check of the scores (Inspect exits successfully when a task errors, BFCL when requests failed), so without the flag the server stays for a rerun. In a suite with Harbor rows, `--one-harbor-model-at-a-time` runs them for one model at a time, so that the sandboxes see one model's concurrency, not the sum; those rows then take as many times longer. The tau2 rows need the gpt-oss-120b helper server, one more `--serve-only` job ([how](docs/custom-tau2.md#the-user-and-judge-model-of-apertus2chonkposttrainsft)). How long the whole suite takes, and how many models one eval node can drive, has not been measured.
+The eval job runs the models side by side: against each, up to `--parallel` lm-eval and Inspect rows at once (default: the setups' `launch.parallel`), then BFCL, tau2 and Harbor rows one at a time. `--framework` and `--task` select rows, e.g. to rerun the ones that failed or did not fit into the job's time limit (`--time`, default 12 h); `--limit` and `--no-wandb` make a smoke run. A failed row does not stop the others. Each server gets the load one job would give it, but what the models share gets it once per model: the helper and judge models, and for suites with Harbor rows the sandboxes. The eval job takes its node only once **every** server job has started, so servers that start early wait for the last one. `--cancel-servers` cancels a model's server once all its rows have exited successfully. That is no check of the scores (Inspect exits successfully when a task errors, BFCL when requests failed), so without the flag the server stays for a rerun. In a suite with Harbor rows, `--one-harbor-model-at-a-time` runs them for one model at a time, so that the sandboxes see one model's concurrency, not the sum; those rows then take as many times longer. The tau2 rows need the gpt-oss-120b helper server ([how](docs/custom-tau2.md#the-user-and-judge-model-of-apertus2chonkposttrainsft)) and the judged rows the gemma judge server ([how](docs/suites.md#the-helper-and-judge-models)), one more `--serve-only` job each (`serve <suite> --setup judge --setup helper --serve-only --submit`). How long the whole suite takes, and how many models one eval node can drive, has not been measured.
 
 An eval job still queued or running when the server ends fails, so give the server enough time for the queue too. The server has no authentication: anyone who reaches its node on the cluster network can use it.
 
@@ -242,7 +242,7 @@ The CSCS key is chosen by URL: `https://api.inference.cscs.ch` takes `CSCS_SERVI
 |---|---|---|
 | `HF_TOKEN` | lm-eval jobs, `run_inspect_eval.sbatch` | Gated/rate-limited Hugging Face datasets and models (most task suites). |
 | `CSCS_SERVING_API` | all four frameworks, the AA scripts | LLM-as-a-judge evals (e.g. AlpacaEval) and any `--api-base-url` run against CSCS serving. Key can be obtained [here](https://serving.swissai.cscs.ch). Not needed to serve and evaluate in the direct route, only for a judge on the CSCS serving API. |
-| `CSCS_SERVING_API_PERSONAL` | all four frameworks, `run_bfcl.sh`, `run_tau2_bench.sh` | `--api-base-url https://api.inference.cscs.ch/v1` runs, and LLM judges on that URL (HarmBench, MultiJail, Aya red-teaming, LTB, SimpleQA Verified). Key from [ui.inference.cscs.ch](https://ui.inference.cscs.ch). |
+| `CSCS_SERVING_API_PERSONAL` | all four frameworks, `run_bfcl.sh`, `run_tau2_bench.sh` | `--api-base-url https://api.inference.cscs.ch/v1` runs, and LLM judges on that URL. Key from [ui.inference.cscs.ch](https://ui.inference.cscs.ch). |
 | `OPENAI_API_KEY` | lm-eval jobs, `run_inspect_eval.sbatch` | The optional `gpt` suite (falls back to `CSCS_SERVING_API` in lm-eval jobs), and Inspect `openai/...` model roles. |
 | `WANDB_API_KEY` | all four frameworks | Uploading results to Weights & Biases. |
 | `CRITPT_API_KEY` | `run_inspect_eval.sh` | Optional: grading for CritPt (`scripts/aaii/aa_critpt.py`); ask critpt@artificialanalysis.ai for access. Without it, the submissions are written to a local file. |

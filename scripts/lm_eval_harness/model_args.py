@@ -142,7 +142,9 @@ def build_one(settings):
     if get("ENABLE_THINKING") == "True" or effort:
         default_budget = ",max_gen_toks=" + get("MAX_NEW_TOKENS")
     # No model is loaded in the job, so dtype and the like do not apply.
-    args = "model=%s,base_url=%s,num_concurrent=%s,max_retries=%s,timeout=%s" % (
+    # stream: the serving platform drops a request that stays silent for 10 minutes, so generations are streamed
+    # (the timeout then bounds the silence, not the whole request).
+    args = "model=%s,base_url=%s,num_concurrent=%s,max_retries=%s,timeout=%s,stream=True" % (
         api_model, url, get("API_NUM_CONCURRENT"), get("API_MAX_RETRIES"), get("API_REQUEST_TIMEOUT"))
     if get("API_REQUESTS_PER_MINUTE"):
         args += ",requests_per_minute=" + get("API_REQUESTS_PER_MINUTE")

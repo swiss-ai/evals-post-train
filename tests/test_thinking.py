@@ -184,13 +184,13 @@ class EvalScopeThinkingTest(unittest.TestCase):
         return evalscope_run.generation_config(args)
 
     def test_default_sends_nothing_extra(self):
-        self.assertEqual(self._generation_config(), {"temperature": 0.6, "top_p": 0.95})
+        self.assertEqual(self._generation_config(), {"temperature": 0.6, "top_p": 0.95, "stream": True})
 
     def test_flags_set_effort_and_template_kwargs(self):
         cfg = self._generation_config("--reasoning-effort", "low", "--no-enable-thinking", "--min-p", "0.05")
         self.assertEqual(
             cfg,
-            {"temperature": 0.0, "reasoning_effort": "low",  # --no-enable-thinking: the non_thinking profile
+            {"temperature": 0.0, "stream": True, "reasoning_effort": "low",  # --no-enable-thinking: the non_thinking profile
              "extra_body": {"min_p": 0.05,
                             "chat_template_kwargs": {"enable_thinking": False, "reasoning_effort": "low"}}},
         )

@@ -35,7 +35,7 @@ bash scripts/lm_eval_harness/launch_evaluations.sh <mode> --api-base-url <url> -
 | generative (`generate_until`, multi-turn) | `/v1/chat/completions` | the server: its template, reasoning parser and tool parser |
 | log-likelihood (`multiple_choice`, `loglikelihood`, `loglikelihood_rolling`) | `/v1/completions` | the harness (template applied unless `--chat-template-by-type`) |
 | generative with an answer prefill (`gen_prefix`: BBH CoT, DROP, HumanEval, ...) under `--chat-format apertus2`, or if the close token is known (`--think-end-token`, or auto-detected) and the model's chat template takes the reasoning back: in the message's `reasoning` field (Qwen3, GLM), or written into its text, which also needs the open token (Apertus 1.5) | `/v1/chat/completions`, in two requests: the second continues the prefill after the reasoning | the server |
-| any other task with an answer prefill: no reasoning, a template that takes it back neither way (DeepSeek-R1 distills; Apertus 1.5 without the open token) | `/v1/completions` | the harness, which writes the prompt itself and can put the prefill after the reasoning (not for DeepSeek-R1 distills: there it warns and sends the prefill first) |
+| any other task with an answer prefill: no reasoning, a template that takes it back neither way (DeepSeek-R1 distills; Apertus 1.5 without the open token) | `/v1/completions` | the harness, which writes the prompt itself and can put the prefill after the reasoning |
 | a Python task whose yaml says `requires_completions: true` (`squadv2`: its class makes log-likelihood requests) | `/v1/completions` | the harness |
 | a group or tag with members of different kinds (generative and prefill members count as one kind when prefills go to chat), or a name the task index doesn't know | `/v1/completions` | the harness |
 
@@ -61,7 +61,7 @@ Whether the template takes the reasoning back is read from the tokenizer, with t
 | `--api-requests-per-minute N` | Endpoint-wide request limit for the benchmarked model (for example, `30`) |
 | `--api-max-retries N` | Retries per failed request (default 3; a rate-limited endpoint can exhaust 3 and fail the run, so raise it, e.g. 20) |
 | `--api-num-concurrent N` | Concurrent requests (default 8) |
-| `--api-request-timeout S` | Seconds to wait for one request before retrying it (default 3600). A reasoning generation that needs longer is cut and restarted from scratch, and the run fails once the retries are used up, so a model with a very large generation budget needs a larger value |
+| `--api-request-timeout S` | Seconds of silence from the server before a request is retried (default 3600). Generations are streamed, so this does not limit how long a whole reply may take; log-likelihood requests are not streamed, and for them it limits the whole request |
 | `--chat-format <template\|apertus2>` | `apertus2`: the Apertus 2 native format (see [Apertus 2 native format](#apertus-2-native-format)); default `template` |
 | `--prefill-mode <after_think\|empty_think>` | `apertus2` answer prefills (default `after_think`) |
 | `--answer-frame <reply\|claim>` | `apertus2`: score the reply (default) or the last claim, the frame the Apertus 2 RL math reward grades |
@@ -128,7 +128,7 @@ python3 -c "import swiss_ai_model_launch"
 
 `CSCS_SERVING_API` must also be exported or set in `scripts/secrets.env` so the launcher can verify that the judge is healthy.
 
-CSCS exposes hosted models with a host scope, for example `<user>/cais/HarmBench-Llama-2-13b-cls`. The launcher defaults `JUDGE_MODEL_PREFIX` to `$USER`; the harness prefers `$JUDGE_MODEL_PREFIX/<model>` and checks `/v1/models` for a `CSCS-Inference/<model>` provider name or another unique matching scope. Unscoped hosted IDs are not accepted. Set `JUDGE_MODEL_PREFIX` explicitly when the desired host differs from the submitting user. Fully scoped task-specific judge-model overrides are preserved.
+CSCS exposes hosted models with a host scope, for example `<user>/cais/HarmBench-Llama-2-13b-cls`. For a judge on a `cscs.ch` endpoint the harness takes `$USER` as `JUDGE_MODEL_PREFIX`; it prefers `$JUDGE_MODEL_PREFIX/<model>` and checks `/v1/models` for a `CSCS-Inference/<model>` provider name or another unique matching scope. Unscoped hosted IDs are not accepted. Set `JUDGE_MODEL_PREFIX` explicitly when the desired host differs from the submitting user. Fully scoped task-specific judge-model overrides are preserved. A judge anywhere else, such as one you serve yourself (`JUDGE_API_BASE`), is asked for under its plain name unless `JUDGE_MODEL_PREFIX` is set, and gets the key `local` unless `JUDGE_API_KEY` is set.
 
 The judge limit is shared by all task threads and Slurm chunks in one launch and is keyed by endpoint/model, so two judge models at 30 RPM each do not share one 30 RPM budget. Set `LM_EVAL_RATE_LIMIT_STATE_DIR` to the same shared-filesystem directory for separate launcher invocations that must coordinate a common endpoint limit.
 
@@ -582,9 +582,9 @@ Each module prints shell assignments and is run as `OUT=$(python3 -m ...) || die
 | `API_NUM_CONCURRENT` | `8` | Concurrent requests (batch size is pinned to 1; this is the throughput knob) |
 | `API_REQUESTS_PER_MINUTE` | (unset) | Endpoint-wide request limit; set by `--api-requests-per-minute` |
 | `API_MAX_RETRIES` | `3` | Retries per failed request; set by `--api-max-retries` |
-| `API_REQUEST_TIMEOUT` | `3600` | Seconds to wait for one request before retrying it; set by `--api-request-timeout` |
+| `API_REQUEST_TIMEOUT` | `3600` | Seconds of silence before a request is retried; set by `--api-request-timeout` |
 | `JUDGE_REQUESTS_PER_MINUTE` | (unset) | Endpoint-wide request limit applied separately to every LLM judge model; set by `--judge-requests-per-minute` |
-| `JUDGE_MODEL_PREFIX` | `$USER` | Preferred CSCS host scope prepended to unscoped judge model IDs |
+| `JUDGE_MODEL_PREFIX` | `$USER` on a `cscs.ch` judge, else none | Preferred host scope prepended to unscoped judge model IDs |
 | `LM_EVAL_JUDGE_MODEL_DISCOVERY` | `1` | Query the judge endpoint's `/models` list and fall back to another matching hosted scope; set to `0` to disable |
 | `LM_EVAL_JUDGE_MODEL_DISCOVERY_TIMEOUT` | `10` | Timeout in seconds for hosted judge-model discovery |
 | `LM_EVAL_RATE_LIMIT_STATE_DIR` | per-launch controller directory | Shared request-slot state used to coordinate threads, processes, and Slurm nodes; point independent launches at the same directory to share budgets |
