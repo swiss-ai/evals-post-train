@@ -257,7 +257,7 @@ class EvalStateTests(unittest.TestCase):
                 (older, 1, "old"),
                 (newer, 2, "new"),
             ):
-                (directory / "results_test.json").write_text(
+                (directory / f"results_{sample}.json").write_text(
                     json.dumps(
                         {
                             "results": {"alpha": {"score": score}},
@@ -266,7 +266,7 @@ class EvalStateTests(unittest.TestCase):
                     ),
                     encoding="utf-8",
                 )
-                (directory / "samples_alpha_test.jsonl").write_text(
+                (directory / f"samples_alpha_{sample}.jsonl").write_text(
                     sample, encoding="utf-8"
                 )
 
@@ -275,8 +275,15 @@ class EvalStateTests(unittest.TestCase):
                 next(output.glob("results_*.json")).read_text(encoding="utf-8")
             )
             self.assertEqual(merged["results"]["alpha"]["score"], 2)
+            # Each split has its own timestamp; the merged samples carry that of the
+            # merged results file, which is how the W&B upload finds them.
             self.assertEqual(
-                (output / "samples_alpha_test.jsonl").read_text(encoding="utf-8"),
+                [path.name for path in output.glob("samples_*.jsonl")],
+                ["samples_alpha_old.jsonl"],
+            )
+            self.assertTrue((output / "results_old.json").exists())
+            self.assertEqual(
+                (output / "samples_alpha_old.jsonl").read_text(encoding="utf-8"),
                 "new",
             )
 
@@ -287,7 +294,7 @@ class EvalStateTests(unittest.TestCase):
                 next(partial.glob("results_*.json")).read_text(encoding="utf-8")
             )
             self.assertNotIn("alpha", partial_results["results"])
-            self.assertFalse((partial / "samples_alpha_test.jsonl").exists())
+            self.assertEqual(list(partial.glob("samples_*.jsonl")), [])
 
 
 if __name__ == "__main__":

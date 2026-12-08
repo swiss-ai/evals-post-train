@@ -42,7 +42,7 @@ GOLDEN = [
     ('plain',
      {},
      {'API_LM_EVAL_MODEL': 'local-completions',
-      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False',
+      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,stream=True,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False',
       'CHAT_TEMPLATE_ARGS': '',
       'API_BASE_URL': 'http://host:8000/v1/completions',
       'API_MODEL_NAME': 'm',
@@ -50,7 +50,7 @@ GOLDEN = [
     ('bare host with window',
      {'MAX_LENGTH': '65536'},
      {'API_LM_EVAL_MODEL': 'local-completions',
-      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False,max_length=65536,clamp_gen_toks=True',
+      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,stream=True,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False,max_length=65536,clamp_gen_toks=True',
       'CHAT_TEMPLATE_ARGS': '',
       'API_BASE_URL': 'http://host:8000/v1/completions',
       'API_MODEL_NAME': 'm',
@@ -58,7 +58,7 @@ GOLDEN = [
     ('trailing slash and v1',
      {'API_BASE_URL': 'http://host:8000/v1/'},
      {'API_LM_EVAL_MODEL': 'local-completions',
-      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False',
+      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,stream=True,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False',
       'CHAT_TEMPLATE_ARGS': '',
       'API_BASE_URL': 'http://host:8000/v1/completions',
       'API_MODEL_NAME': 'm',
@@ -66,7 +66,7 @@ GOLDEN = [
     ('full completions url',
      {'API_BASE_URL': 'http://host:8000/v1/completions'},
      {'API_LM_EVAL_MODEL': 'local-completions',
-      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False',
+      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,stream=True,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False',
       'CHAT_TEMPLATE_ARGS': '',
       'API_BASE_URL': 'http://host:8000/v1/completions',
       'API_MODEL_NAME': 'm',
@@ -74,7 +74,7 @@ GOLDEN = [
     ('rate limit',
      {'API_REQUESTS_PER_MINUTE': '30'},
      {'API_LM_EVAL_MODEL': 'local-completions',
-      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,requests_per_minute=30,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False',
+      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,stream=True,requests_per_minute=30,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False',
       'CHAT_TEMPLATE_ARGS': '',
       'API_BASE_URL': 'http://host:8000/v1/completions',
       'API_MODEL_NAME': 'm',
@@ -87,7 +87,7 @@ GOLDEN = [
  'TRACK_THINKING_METRICS': 'True',
  'AUTODETECT_THINK_TOKENS': 'True'},
      {'API_LM_EVAL_MODEL': 'local-completions',
-      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False,max_gen_toks=32768,think_end_token=</think>,think_start_token=<think>,autodetect_think_tokens=True,track_thinking_metrics=True,enable_thinking=True',
+      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,stream=True,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False,max_gen_toks=32768,think_end_token=</think>,think_start_token=<think>,autodetect_think_tokens=True,track_thinking_metrics=True,enable_thinking=True',
       'CHAT_TEMPLATE_ARGS': '',
       'API_BASE_URL': 'http://host:8000/v1/completions',
       'API_MODEL_NAME': 'm',
@@ -95,7 +95,7 @@ GOLDEN = [
     ('reasoning effort',
      {'REASONING_EFFORT': 'high', 'MAX_LENGTH': '65536'},
      {'API_LM_EVAL_MODEL': 'local-completions',
-      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False,max_gen_toks=32768,max_length=65536,clamp_gen_toks=True',
+      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,stream=True,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False,max_gen_toks=32768,max_length=65536,clamp_gen_toks=True',
       'CHAT_TEMPLATE_ARGS': ' \'chat_template_args={\\"reasoning_effort\\":\\"high\\"}\'',
       'API_BASE_URL': 'http://host:8000/v1/completions',
       'API_MODEL_NAME': 'm',
@@ -107,7 +107,7 @@ GOLDEN = [
  'ENABLE_THINKING_EXPLICIT': '1',
  'THINK_END_TOKEN': '</think>'},
      {'API_LM_EVAL_MODEL': 'local-chat-completions',
-      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/chat/completions,num_concurrent=8,max_retries=3,timeout=3600,tokenized_requests=False,max_gen_toks=32768,think_end_token=</think>,enable_thinking=True,max_length=65536,clamp_gen_toks=True,tokenizer_backend=huggingface,tokenizer=/ckpt',
+      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/chat/completions,num_concurrent=8,max_retries=3,timeout=3600,stream=True,tokenized_requests=False,max_gen_toks=32768,think_end_token=</think>,enable_thinking=True,max_length=65536,clamp_gen_toks=True,tokenizer_backend=huggingface,tokenizer=/ckpt',
       'CHAT_TEMPLATE_ARGS': '',
       'API_BASE_URL': 'http://host:8000/v1/chat/completions',
       'API_MODEL_NAME': 'm',
@@ -115,7 +115,7 @@ GOLDEN = [
     ('chat completions without a window',
      {'API_CHAT_ENDPOINT': 'true'},
      {'API_LM_EVAL_MODEL': 'local-chat-completions',
-      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/chat/completions,num_concurrent=8,max_retries=3,timeout=3600,tokenized_requests=False',
+      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/chat/completions,num_concurrent=8,max_retries=3,timeout=3600,stream=True,tokenized_requests=False',
       'CHAT_TEMPLATE_ARGS': '',
       'API_BASE_URL': 'http://host:8000/v1/chat/completions',
       'API_MODEL_NAME': 'm',
@@ -123,7 +123,7 @@ GOLDEN = [
     ('apertus2',
      {'CHAT_FORMAT': 'apertus2', 'REASONING_EFFORT': 'medium', 'MAX_LENGTH': '65536'},
      {'API_LM_EVAL_MODEL': 'apertus2-completions',
-      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,tokenizer=/ckpt,prefill=after_think,reasoning_effort=medium,max_gen_toks=32768,max_model_len=65536',
+      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,stream=True,tokenizer=/ckpt,prefill=after_think,reasoning_effort=medium,max_gen_toks=32768,max_model_len=65536',
       'CHAT_TEMPLATE_ARGS': '',
       'API_BASE_URL': 'http://host:8000/v1/completions',
       'API_MODEL_NAME': 'm',
@@ -131,7 +131,7 @@ GOLDEN = [
     ('apertus2 claim frame',
      {'CHAT_FORMAT': 'apertus2', 'REASONING_EFFORT': 'medium', 'MAX_LENGTH': '65536', 'ANSWER_FRAME': 'claim'},
      {'API_LM_EVAL_MODEL': 'apertus2-completions',
-      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,tokenizer=/ckpt,prefill=after_think,reasoning_effort=medium,max_gen_toks=32768,answer_frame=claim,max_model_len=65536',
+      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,stream=True,tokenizer=/ckpt,prefill=after_think,reasoning_effort=medium,max_gen_toks=32768,answer_frame=claim,max_model_len=65536',
       'CHAT_TEMPLATE_ARGS': '',
       'API_BASE_URL': 'http://host:8000/v1/completions',
       'API_MODEL_NAME': 'm',
@@ -139,7 +139,7 @@ GOLDEN = [
     ('apertus2 on a ruler list',
      {'CHAT_FORMAT': 'apertus2', 'REASONING_EFFORT': 'medium', 'MAX_LENGTH': '65536', 'TASKS': 'ruler_8192'},
      {'API_LM_EVAL_MODEL': 'apertus2-completions',
-      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,tokenizer=/ckpt,prefill=after_think,reasoning_effort=medium,max_gen_toks=32768,max_model_len=65536',
+      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,stream=True,tokenizer=/ckpt,prefill=after_think,reasoning_effort=medium,max_gen_toks=32768,max_model_len=65536',
       'CHAT_TEMPLATE_ARGS': '',
       'API_BASE_URL': 'http://host:8000/v1/completions',
       'API_MODEL_NAME': 'm',
@@ -147,7 +147,7 @@ GOLDEN = [
     ('trust remote code',
      {'TRUST_REMOTE_CODE': 'true'},
      {'API_LM_EVAL_MODEL': 'local-completions',
-      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False,trust_remote_code=True',
+      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,stream=True,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False,trust_remote_code=True',
       'CHAT_TEMPLATE_ARGS': '',
       'API_BASE_URL': 'http://host:8000/v1/completions',
       'API_MODEL_NAME': 'm',
@@ -155,7 +155,7 @@ GOLDEN = [
     ('ruler list',
      {'TASKS': 'ruler_8192,gsm8k', 'MAX_LENGTH': '65536'},
      {'API_LM_EVAL_MODEL': 'local-completions',
-      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False,max_length=8792,clamp_gen_toks=True',
+      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,stream=True,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False,max_length=8792,clamp_gen_toks=True',
       'CHAT_TEMPLATE_ARGS': '',
       'API_BASE_URL': 'http://host:8000/v1/completions',
       'API_MODEL_NAME': 'm',
@@ -163,7 +163,7 @@ GOLDEN = [
     ('ruler path form',
      {'TASKS': 'niah/16384'},
      {'API_LM_EVAL_MODEL': 'local-completions',
-      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False',
+      'COMMON_MODEL_ARGS': 'model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,stream=True,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False',
       'CHAT_TEMPLATE_ARGS': '',
       'API_BASE_URL': 'http://host:8000/v1/completions',
       'API_MODEL_NAME': 'm',
@@ -171,7 +171,7 @@ GOLDEN = [
     ('served name defaults to the model',
      {'API_MODEL_NAME': ''},
      {'API_LM_EVAL_MODEL': 'local-completions',
-      'COMMON_MODEL_ARGS': 'model=org/model,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False',
+      'COMMON_MODEL_ARGS': 'model=org/model,base_url=http://host:8000/v1/completions,num_concurrent=8,max_retries=3,timeout=3600,stream=True,tokenizer_backend=huggingface,tokenizer=/ckpt,tokenized_requests=False',
       'CHAT_TEMPLATE_ARGS': '',
       'API_BASE_URL': 'http://host:8000/v1/completions',
       'API_MODEL_NAME': 'org/model',
@@ -256,6 +256,47 @@ class BehaviourTests(unittest.TestCase):
         ):
             with self.subTest(message), self.assertRaisesRegex(ValueError, message):
                 build(**override)
+
+
+class AutoEndpointTests(unittest.TestCase):
+    def test_auto_builds_a_completions_and_a_chat_command(self):
+        for url in ("http://h:8000", "http://h:8000/v1", "http://h:8000/v1/completions",
+                    "http://h:8000/v1/chat/completions"):
+            built = build(API_CHAT_ENDPOINT="auto", API_BASE_URL=url)
+            self.assertEqual(built["API_BASE_URL"], "http://h:8000/v1/completions")
+            self.assertEqual(built["CHAT_BASE_URL"], "http://h:8000/v1/chat/completions")
+        self.assertEqual((built["API_LM_EVAL_MODEL"], built["API_CHAT_ENDPOINT"]), ("local-completions", "auto"))
+        self.assertIn("base_url=http://h:8000/v1/chat/completions", built["CHAT_MODEL_ARGS"])
+        # the chat command counts tokens and reads think tokens with the tokenizer, also without a context limit
+        self.assertIn("tokenizer_backend=huggingface,tokenizer=", built["CHAT_MODEL_ARGS"])
+        self.assertNotIn("unfinished_reasoning", built["CHAT_MODEL_ARGS"])
+
+    def test_one_endpoint_builds_no_second_command(self):
+        for endpoint in ("true", "false"):
+            built = build(API_CHAT_ENDPOINT=endpoint)
+            self.assertEqual((built["CHAT_MODEL_ARGS"], built["CHAT_BASE_URL"]), ("", ""))
+
+    def test_auto_sends_nothing_to_chat_without_a_template_or_with_the_claim_frame(self):
+        # Also for a directly submitted job, which does not pass through launch_args.
+        for settings in ({"APPLY_CHAT_TEMPLATE": "false"},
+                         {"CHAT_FORMAT": "apertus2", "ANSWER_FRAME": "claim", "PREFILL_MODE": "after_think",
+                          "REASONING_EFFORT": "high", "MAX_LENGTH": "65536"}):
+            built = build(API_CHAT_ENDPOINT="auto", **settings)
+            self.assertEqual((built["API_CHAT_ENDPOINT"], built["CHAT_MODEL_ARGS"]), ("false", ""))
+
+    def test_the_apertus2_chat_command_leaves_the_format_to_the_server(self):
+        built = build(API_CHAT_ENDPOINT="auto", CHAT_FORMAT="apertus2", REASONING_EFFORT="high",
+                      MAX_LENGTH="65536", MAX_NEW_TOKENS="65536", PREFILL_MODE="after_think")
+        self.assertEqual(built["API_LM_EVAL_MODEL"], "apertus2-completions")
+        self.assertEqual(built["CHAT_TEMPLATE_ARGS"], "")
+        self.assertIn("reasoning_effort", built["CHAT_TEMPLATE_ARGS_CHAT"])
+        chat = built["CHAT_MODEL_ARGS"]
+        for part in ("think_start_token=<think>", "think_end_token=</think>", "unfinished_reasoning=empty",
+                     "replay_reasoning=True", "skip_overlong_prompts=True",
+                     "max_gen_toks=65536", "max_length=65536,clamp_gen_toks=True"):
+            self.assertIn(part, chat)
+        self.assertNotIn("prefill=", chat)
+        self.assertNotIn("enable_thinking", chat)
 
 
 if __name__ == "__main__":

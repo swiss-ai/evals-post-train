@@ -1,10 +1,11 @@
 {
   "chonk-lc-16k-v0.1-ep1": {
+    "model_id": "swiss-ai/chonk-lc-16k-v0.1-ep1",
     "description": "Same settings as chonk-lc-16k-v0.2-sft (apertus-common format, 256k served window, 32k max_length, effort high, tokenizer and serving options), for the earlier chonk-lc-16k-v0.1-ep1 checkpoint.",
     "sampling": "thinking",
     "reasoning_effort": "high",
     "tokenizer": {"repo": "https://github.com/swiss-ai/apertus-omni-tokenizer.git", "revision": "b801ff1b00d933d10bba90b0c22307157299faa7", "path": "tokenizers/Apertus_2_instruct"},
-    "serving": ["--tokenizer-mode", "apertus2", "--reasoning-parser", "apertus2", "--enable-auto-tool-choice", "--tool-call-parser", "apertus2", "--override-generation-config", "{\"temperature\":0.7,\"top_p\":0.8,\"top_k\":20}"],
+    "serving": ["--tokenizer-mode", "apertus2", "--reasoning-parser", "apertus2", "--enable-auto-tool-choice", "--tool-call-parser", "apertus2", "--override-generation-config", "{\"temperature\":1.0,\"top_p\":0.95,\"top_k\":20}"],
     "launch": {
       "model_path": "/capstor/store/cscs/swissai/infra01/hf-checkpoints/chonk-lc-16k-v0.1-ep1/iter_0019374",
       "environment": "containers/env_vllm_apertus2.toml",
@@ -25,11 +26,12 @@
     }
   },
   "chonk-lc-16k-v0.2-sft": {
+    "model_id": "swiss-ai/chonk-lc-16k-v0.2-sft",
     "description": "SwissAI-Research/swiss-ai/chonk-lc-16k-v0.2-sft. No Jinja template exists: apertus-common renders the format, in lm_eval (--chat-format apertus2, completions endpoint, needs the verified Apertus_2_instruct tokenizer, pinned in `tokenizer`) and on the server for the other frameworks (vLLM plugin of apertus-common, see docs/thinking.md). Served with a 262144 window (tau2 and BFCL v4 may use it; the Harbor agent is told 32768 and the other benchmarks keep max_length 32768) although the checkpoint's max_position_embeddings is 16384 (plain RoPE), so what it does past 16k is untrained: read those scores with that in mind. The server only starts with VLLM_ALLOW_LONG_MAX_MODEL_LEN=1 (launch.env). Served as 20 one-node replicas (DP4 EP4, data-parallel backend mp) behind scripts/direct_serving/router.py, lm_eval client concurrency 2560 (32 per GPU for one running row). Each engine serves 128 sequences and 4096 batched tokens at 0.90 GPU memory utilization (at 0.95 a v0.3 replica ran out of GPU memory when 1000 agents started at once). It only reasons at effort high on non-math tasks.",
     "sampling": "thinking",
     "reasoning_effort": "high",
     "tokenizer": {"repo": "https://github.com/swiss-ai/apertus-omni-tokenizer.git", "revision": "b801ff1b00d933d10bba90b0c22307157299faa7", "path": "tokenizers/Apertus_2_instruct"},
-    "serving": ["--tokenizer-mode", "apertus2", "--reasoning-parser", "apertus2", "--enable-auto-tool-choice", "--tool-call-parser", "apertus2", "--override-generation-config", "{\"temperature\":0.7,\"top_p\":0.8,\"top_k\":20}"],
+    "serving": ["--tokenizer-mode", "apertus2", "--reasoning-parser", "apertus2", "--enable-auto-tool-choice", "--tool-call-parser", "apertus2", "--override-generation-config", "{\"temperature\":1.0,\"top_p\":0.95,\"top_k\":20}"],
     "launch": {
       "model_path": "/capstor/store/cscs/swissai/infra01/hf-checkpoints/swiss-ai/chonk-lc-16k-v0.2-sft",
       "environment": "containers/env_vllm_apertus2.toml",
@@ -50,11 +52,12 @@
     }
   },
   "chonk-lc-131k-v0.3-iter_0017903": {
+    "model_id": "swiss-ai/chonk-lc-131k-v0.3-iter_0017903",
     "description": "Same generation settings as chonk-lc-16k-v0.2-sft (apertus-common format, thinking sampling, effort high, tokenizer, serving options, 128 sequences and 4096 batched tokens per engine), for the chonk-lc-131k-v0.3 checkpoint at iter_0017903. Served with a 262144 window like the other Chonk setups (tau2 and BFCL v4 may use it) although the checkpoint's max_position_embeddings is 131072, so what it does past 131k is untrained; the server only starts with VLLM_ALLOW_LONG_MAX_MODEL_LEN=1 (launch.env). The other benchmarks use the trained context: max_length 131072 (v0.2: 32768) and the Harbor agent is told 131072 (v0.2: 32768), so its numbers are not like for like with v0.2.",
     "sampling": "thinking",
     "reasoning_effort": "high",
     "tokenizer": {"repo": "https://github.com/swiss-ai/apertus-omni-tokenizer.git", "revision": "b801ff1b00d933d10bba90b0c22307157299faa7", "path": "tokenizers/Apertus_2_instruct"},
-    "serving": ["--tokenizer-mode", "apertus2", "--reasoning-parser", "apertus2", "--enable-auto-tool-choice", "--tool-call-parser", "apertus2", "--override-generation-config", "{\"temperature\":0.7,\"top_p\":0.8,\"top_k\":20}"],
+    "serving": ["--tokenizer-mode", "apertus2", "--reasoning-parser", "apertus2", "--enable-auto-tool-choice", "--tool-call-parser", "apertus2", "--override-generation-config", "{\"temperature\":1.0,\"top_p\":0.95,\"top_k\":20}"],
     "launch": {
       "model_path": "/capstor/store/cscs/swissai/infra01/apertus_checkpoints/v2/hf/chonk/posttraining/chonk-lc-131k-v0.3-iter_0017903",
       "environment": "containers/env_vllm_apertus2.toml",
@@ -75,6 +78,7 @@
     }
   },
   "r1-2026-11-18": {
+    "model_id": "swiss-ai/r1-2026-11-18",
     "description": "Expert checkpoint r1-2026-11-18 (swe-coding__sft18315v02-harbor-verified-p64-c300-s200, from apertus-2-expert-staging/experts-r1-2026-11-18). Same settings as chonk-lc-16k-v0.2-sft (apertus-common format, 256k served window, 32k max_length, effort high, tokenizer and serving options, 128 sequences and 4096 batched tokens per engine), served with model launch.",
     "sampling": "thinking",
     "reasoning_effort": "high",
@@ -91,7 +95,7 @@
       "--enable-auto-tool-choice",
       "--tool-call-parser",
       "apertus2"
-    , "--override-generation-config", "{\"temperature\":0.7,\"top_p\":0.8,\"top_k\":20}"],
+    , "--override-generation-config", "{\"temperature\":1.0,\"top_p\":0.95,\"top_k\":20}"],
     "launch": {
       "model_path": "/capstor/store/cscs/swissai/infra01/apertus-2-expert-staging/experts-r1-2026-11-18/swe-coding__sft18315v02-harbor-verified-p64-c300-s200/ckpt",
       "environment": "containers/env_vllm_apertus2.toml",

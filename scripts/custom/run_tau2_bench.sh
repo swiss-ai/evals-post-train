@@ -249,7 +249,6 @@ if [[ -n "$USER_API_BASE_URL" ]]; then
     USER_BASE=$USER_API_BASE_URL
     [[ "$USER_BASE" == */v1 || "$USER_BASE" == */v1/ ]] || USER_BASE="${USER_BASE%/}/v1"
     export_endpoint_key USER_API_KEY "$USER_BASE" || exit 1
-    export USER_API_KEY="${USER_API_KEY:-local}"
     USER_LLM_ARGS=$(python3 -c '
 import json, sys
 args = json.loads(sys.argv[1])
@@ -346,6 +345,8 @@ ARGS=(run --domain "$DOMAIN"
 [[ -n "$RETRIEVAL_CONFIG" || "$DOMAIN" != banking_knowledge ]] || RETRIEVAL_CONFIG=bm25
 [[ -z "$RETRIEVAL_CONFIG" ]] || ARGS+=(--retrieval-config "$RETRIEVAL_CONFIG")
 [[ -z "$NUM_TASKS" ]] || ARGS+=(--num-tasks "$NUM_TASKS")
+# results.json cannot tell a --limit run from a full one: the marker keeps it out of the EEE export.
+[[ -z "$NUM_TASKS" ]] || { mkdir -p "$VIEW/simulations" && echo "$NUM_TASKS" > "$VIEW/simulations/$SAVE_TO.limit"; }
 (( ${#EXTRA_ARGS[@]} == 0 )) || ARGS+=("${EXTRA_ARGS[@]}")
 
 echo "+ tau2 run --domain $DOMAIN --agent-llm $AGENT_LLM --user-llm $USER_LLM" \
@@ -362,7 +363,6 @@ if [[ -n "$API_BASE_URL" ]]; then
         JUDGE_BASE=$JUDGE_API_BASE_URL
         [[ "$JUDGE_BASE" == */v1 || "$JUDGE_BASE" == */v1/ ]] || JUDGE_BASE="${JUDGE_BASE%/}/v1"
         export_endpoint_key JUDGE_API_KEY "$JUDGE_BASE" || exit 1
-        export JUDGE_API_KEY="${JUDGE_API_KEY:-local}"
         JUDGE_KEY_VAR=JUDGE_API_KEY
     fi
     if [[ "$JUDGE_LLM" == openai/* && "$JUDGE_LLM" != "$AGENT_LLM" ]]; then

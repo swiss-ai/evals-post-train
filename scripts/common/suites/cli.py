@@ -8,9 +8,9 @@ import sys
 
 from scripts.common import artifacts
 from scripts.common.suites.flags import flags_for, sampling_for
-from scripts.common.suites.runners import HELPER_URL, commands
-from scripts.common.suites.serve import check_frameworks, eval_commands, evaluate_argv, job_argv
-from scripts.common.suites.schema import REPO_ROOT, launch_for, load, setup, suite_names
+from scripts.common.suites.runners import HELPER_URL, JUDGE_URL, commands
+from scripts.common.suites.serve import check_frameworks, eval_commands, evaluate_argv, export_command, job_argv
+from scripts.common.suites.schema import REPO_ROOT, launch_for, load, served_name, setup, suite_names
 
 
 def plan(suite, setup_name):
@@ -32,6 +32,7 @@ def _job_options(parser, time):
     parser.add_argument("--framework", action="append", default=[], help="only the rows of this framework, repeatable")
     parser.add_argument("--task", action="append", default=[], help="only the rows of this task, repeatable")
     parser.add_argument("--helper-url", help="endpoint of the helper model (tau2's simulated user and judge)")
+    parser.add_argument("--judge-url", help="endpoint of the judge model of the rows whose env says {judge_url}")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--no-wandb", action="store_true")
     parser.add_argument("--partition")
@@ -51,7 +52,16 @@ def _check_rows(args):
 def _rows(suite, args, setup_name, served, exclusive=()):
     """The setup's eval commands that `args` select: (parallel-safe, one at a time, of the `exclusive` frameworks)."""
     return eval_commands(suite, setup_name, served, args.framework, args.task, args.limit, args.no_wandb,
-                         args.helper_url, fetch=args.submit, exclusive=exclusive, artifacts_dir=args.artifacts_dir)
+                         args.helper_url, fetch=args.submit, exclusive=exclusive, artifacts_dir=args.artifacts_dir,
+                         judge_url=args.judge_url)
+
+
+def _export(suite, args, setup_name, served):
+    """The setup's export_command, saying so when a full run will have none."""
+    command = export_command(suite, args.suite, setup_name, served, args.limit, args.artifacts_dir)
+    if not command and not args.limit:
+        print(f"{setup_name} has no model_id: no EEE export after its rows", file=sys.stderr)
+    return command
 
 
 def _run(what, argv, **kwargs):
@@ -64,23 +74,28 @@ def _run(what, argv, **kwargs):
 
 def _serving_job(suite, args, name):
     """One setup's serving job: (what it does, its command)."""
-    served = args.served_name or name
-    parallel = args.parallel or setup(suite, name).get("launch", {}).get("parallel", 1)
+    served = args.served_name or served_name(suite, name)
+    parallel = None if args.serve_only else args.parallel or setup(suite, name).get("launch", {}).get("parallel", 1)
     evals, serial, _ = ([], [], []) if args.serve_only else _rows(suite, args, name, served)
     what = "only serving" if args.serve_only else f"{len(evals)} evals up to {parallel} at a time, then {len(serial)} one at a time"
+    after = None if args.serve_only else _export(suite, args, name, served)
     return what, job_argv(args.suite, name, served, evals, parallel, args.partition, args.qos, args.time,
-                          args.job_name, args.submit, serial, args.serve_only, args.artifacts_dir)
+                          args.job_name, args.submit, serial, args.serve_only, args.artifacts_dir, after)
 
 
 def _serve(args):
     suite = load(args.suite)
+    helpers = suite.get("helpers", {})
     for name in args.setup:
-        setup(suite, name)
+        if name not in helpers:
+            setup(suite, name)
+        elif not args.serve_only:
+            raise ValueError(f"--setup {name} is a helper model, which has no rows: serve it with --serve-only")
     if len(set(args.setup)) != len(args.setup):
         raise ValueError("--setup: each setup once")
     if args.served_name and (len(args.setup) > 1 or args.serve_only):
         raise ValueError("--served-name goes with one setup and its own rows; `evaluate` calls a model by its setup's name")
-    if args.serve_only and (args.framework or args.task or args.parallel or args.helper_url or args.limit or args.no_wandb):
+    if args.serve_only and (args.framework or args.task or args.parallel or args.helper_url or args.judge_url or args.limit or args.no_wandb):
         raise ValueError("--serve-only runs no rows: give the row options to `evaluate`")
     _check_rows(args)
     jobs = {name: _serving_job(suite, args, name) for name in args.setup}  # all of them before the first submission
@@ -92,10 +107,13 @@ def _serve(args):
             continue
         try:
             done = _run(f"the serving job of {name}", argv, stdout=subprocess.PIPE if args.serve_only else None)
+            if name in helpers:
+                print(f"submitted {name} as job {done.stdout.strip()}: pass the URL in its logs/<job id>/endpoint_url "
+                      f"as --{name}-url, and scancel it when the runs are done")
         except ValueError as error:
             there = f"; submitted and still there: {' '.join(submitted)}" if submitted else ""
             raise ValueError(f"{error}, nor were the later ones{there}") from None
-        if args.serve_only:
+        if args.serve_only and name not in helpers:
             submitted.append(f"--server {name}={done.stdout.strip()}")
     if submitted:
         print("The servers run until their time limit or scancel; with --cancel-servers the eval job cancels each one "
@@ -105,14 +123,17 @@ def _serve(args):
 
 def _evaluate_line(suite, args, servers):
     """The `evaluate` command for the servers just submitted, with this Python and the same partition and QOS."""
+    models = [name for name in args.setup if name not in suite.get("helpers", {})]
     words = [sys.executable, "-m", "scripts.common.suites", "evaluate", args.suite, *shlex.split(" ".join(servers))]
     for flag, value in (("--partition", args.partition), ("--qos", args.qos), ("--artifacts-dir", args.artifacts_dir)):
         if value:
             words += [flag, value]
-    helper = any(HELPER_URL in flag for name in args.setup for bench in suite["benchmarks"]
+    helper = any(HELPER_URL in flag for name in models for bench in suite["benchmarks"]
                  for flag in flags_for(suite, name, bench["task"]))
-    # Unset, $HELPER_URL is empty, which `evaluate` refuses.
-    return shlex.join(words) + (' --helper-url "$HELPER_URL"' if helper else "") + " --submit"
+    judge = any(JUDGE_URL in value for bench in suite["benchmarks"] for value in bench.get("env", {}).values())
+    # Unset, $HELPER_URL and $JUDGE_URL are empty, which `evaluate` refuses.
+    return (shlex.join(words) + (' --helper-url "$HELPER_URL"' if helper else "")
+            + (' --judge-url "$JUDGE_URL"' if judge else "") + " --submit")
 
 
 def _evaluate(args):
@@ -130,8 +151,9 @@ def _evaluate(args):
     servers = [(job_id, *_rows(suite, args, name, name, exclusive)) for name, job_id in attached.items()]
     root = artifacts.artifacts_dir(args.artifacts_dir or suite.get("artifacts_dir"), below=suite["name"])
     mounts = [launch["model_path"] for launch in launches.values()]
+    exports = {job_id: _export(suite, args, name, name) for name, job_id in attached.items()}
     argv = evaluate_argv(servers, parallel, mounts, args.partition, args.qos, args.time, args.job_name,
-                         args.cancel_servers, args.submit, root)
+                         args.cancel_servers, args.submit, root, {job: command for job, command in exports.items() if command})
     count = sum(len(rows) for _, *kinds in servers for rows in kinds)
     print(f"1 eval job for {len(servers)} server{'s' * (len(servers) != 1)}: {count} evals, up to {parallel} "
           "at a time against each", file=sys.stderr)
@@ -161,6 +183,7 @@ def main(argv=None):
     run_p.add_argument("--api-base-url")
     run_p.add_argument("--api-model-name")
     run_p.add_argument("--helper-url", help="endpoint of the helper model (tau2's simulated user and judge), served by a job of its own")
+    run_p.add_argument("--judge-url", help="endpoint of the judge model of the rows whose env says {judge_url}, served by a job of its own")
     run_p.add_argument("--limit", type=int)
     run_p.add_argument("--no-wandb", action="store_true")
     run_p.add_argument("--qos")
@@ -169,7 +192,7 @@ def main(argv=None):
     run_p.add_argument("--submit", action="store_true", help="run the commands (default: print them)")
     serve_p = sub.add_parser("serve", help="one direct-serving job per setup: serve its model and run its rows against it, or only serve it")
     serve_p.add_argument("suite")
-    serve_p.add_argument("--setup", action="append", required=True, help="repeatable: one job each")
+    serve_p.add_argument("--setup", action="append", required=True, help="a setup or (with --serve-only) a helper, repeatable: one job each")
     serve_p.add_argument("--serve-only", action="store_true", help="run no rows: serve for an `evaluate` job")
     serve_p.add_argument("--served-name", help="the name the model is served under (default: the setup's name)")
     _job_options(serve_p, time="the job's time limit (default: the setup's launch block)")
@@ -199,6 +222,10 @@ def main(argv=None):
                 if s.get("launch"):
                     launch = s["launch"]
                     print(f"  launch: {launch['nodes']} node(s), {launch['time']}, {launch['model_path']}")
+            for name, helper in suite.get("helpers", {}).items():
+                launch = helper["launch"]
+                print(f"helper {name}: {helper['served_name']}\n  {helper.get('description', '')}\n"
+                      f"  launch: {launch['nodes']} node(s), {launch['time']}, {launch['model_path']}")
         elif args.command == "plan":
             suite = load(args.suite)
             print(_table([[r["label"], r["group"], r["task"], shlex.join(r["flags"]), r["sampling"], r["metric"],
@@ -214,7 +241,7 @@ def main(argv=None):
                 setup(suite, setup_name)
                 models[setup_name] = served
             rows = commands(suite, models, args.api_base_url, args.api_model_name, args.limit, args.no_wandb,
-                            args.qos, args.partition, fetch=args.submit, helper_url=args.helper_url,
+                            args.qos, args.partition, fetch=args.submit, helper_url=args.helper_url, judge_url=args.judge_url,
                             artifacts_dir=args.artifacts_dir)
             print(f"{len(rows)} launches: {len(models)} model{'s' * (len(models) != 1)} x "
                   f"{len(suite['benchmarks'])} benchmarks", file=sys.stderr)

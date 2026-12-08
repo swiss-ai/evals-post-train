@@ -28,6 +28,17 @@ pip install -r requirements/inspect-runtime.lock
 # A plain benchmark against a served model (CSCS serving, vllm serve, ...)
 scripts/inspect_ai/run_inspect_eval.sh --task gsm8k --model Qwen/Qwen3-8B --api-base-url http://nid001234:8000
 
+# PubMedQA (inspect_evals/pubmedqa, no judge needed): the 500 test questions, yes/no/maybe from
+# an abstract. The Chonk SFT suite runs it with 4 epochs:
+scripts/inspect_ai/run_inspect_eval.sh --task pubmedqa \
+    --model Qwen/Qwen3-8B --api-base-url http://nid001234:8000 -- --epochs 4
+
+# MedXpertQA, Text (scripts/inspect_ai/tasks/medxpertqa.py, no judge needed): the authors' two-turn
+# prompts, answer parsing and questions, at the commit in requirements/medxpertqa-upstream.commit.
+# Their runs use temperature 0 (--temperature 0); the Chonk SFT suite keeps its own sampling, 4 epochs:
+scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/medxpertqa.py \
+    --model Qwen/Qwen3-8B --api-base-url http://nid001234:8000 -- --epochs 4
+
 # GPQA Diamond (inspect_evals/gpqa_diamond, no judge needed). Runs 4 epochs per sample by
 # default (majority vote); pass `-- --epochs 1` after the task flags to disable that:
 scripts/inspect_ai/run_inspect_eval.sh --task gpqa_diamond \
@@ -149,7 +160,7 @@ scripts/inspect_ai/run_inspect_eval.sh --task ifeval \
   --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 --limit 5
 ```
 
-The model under test is passed straight through as an Inspect-native model string, or, when `--api-base-url` is given, wrapped through Inspect's generic `openai-api` provider (the same OpenAI-compatible endpoints this pipeline evaluates with `--backend openai`). Model roles (`--model-role role=model`, repeatable) and extra task parameters (`--task-arg key=value`, repeatable) cover needs like tau2's user simulator or an LLM-as-judge grader; each role's provider credentials (e.g. `OPENAI_API_KEY`) are your responsibility. See `scripts/inspect_ai/run_inspect_eval.sh --help` for all options.
+The model under test is passed straight through as an Inspect-native model string, or, when `--api-base-url` is given, wrapped through Inspect's generic `openai-api` provider (the same OpenAI-compatible endpoints this pipeline evaluates with `--backend openai`). Its generations are streamed (`-M stream=true`), because the serving platform drops a request that stays silent for 10 minutes; `-- -M stream=false` turns that off. Model roles are not changed. Model roles (`--model-role role=model`, repeatable) and extra task parameters (`--task-arg key=value`, repeatable) cover needs like tau2's user simulator or an LLM-as-judge grader; each role's provider credentials (e.g. `OPENAI_API_KEY`) are your responsibility. See `scripts/inspect_ai/run_inspect_eval.sh --help` for all options.
 
 Results are **not** viewed at inspect.aisi.org.uk, which is Inspect's documentation site. Logs land as `.eval` files under `results/inspect/<name>/` in the model's [run folder](artifacts.md); view them with `inspect view --log-dir <that folder>`.
 

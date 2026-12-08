@@ -309,6 +309,9 @@ for task in "${TASK_ARRAY[@]}"; do
 done
 
 COMMON_ARGS=(--model "$TASK_MODEL" --log-dir "$LOGS_DIR")
+# Streamed, so that a long generation is not a silent connection: the serving platform drops one after 10 minutes.
+# A `-- -M stream=false` comes later and wins.
+[[ -n "$API_BASE_URL" ]] && COMMON_ARGS+=(-M stream=true)
 for role in ${MODEL_ROLES[@]+"${MODEL_ROLES[@]}"}; do COMMON_ARGS+=(--model-role "$role"); done
 for arg in ${TASK_ARGS[@]+"${TASK_ARGS[@]}"}; do COMMON_ARGS+=(-T "$arg"); done
 # A limit is a random subset (Inspect shuffles, then limits), not the first n samples. A

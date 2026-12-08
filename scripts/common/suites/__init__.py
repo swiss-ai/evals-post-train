@@ -17,7 +17,9 @@ configs/suites/<name>.json holds two things:
               model is served: the checkpoint, the serving EDF, the nodes of the one replica, the
               wall time and the layout arguments; scripts/direct_serving/job.py --suite/--setup reads it) and
               tokenizer {repo, revision, path} (a tokenizer pinned in a git repository; lm_eval
-              gets --tokenizer <local copy>, which `flags` fetches once into the cache)
+              gets --tokenizer <local copy>, which `flags` fetches once into the cache) and
+              model_id (owner/model, the name in the Every Eval Ever records: with it, a `serve` or `evaluate`
+              job exports the run folder after the setup's rows, unless --limit)
 
 `run` starts every (model, benchmark) pair as its own launch, so each one is its own Slurm job (lm_eval: the
 launcher's `single` mode; inspect: `sbatch run_inspect_eval.sbatch`). --model SETUP=SERVED_NAME names a
@@ -26,7 +28,8 @@ setup and the name its model is served under, repeatable. Without --submit it on
 A setup's reasoning_effort (optional) becomes --reasoning-effort <level> on every lm_eval and inspect row
 run under it.
 
-Profiles are the ones of configs/sampling_defaults.json; a suite names one and holds no temperature.
+Profiles are the ones of configs/sampling_defaults.json; a suite names one and holds no temperature
+(except swe_expert, whose rows set temperature and top_p on the agent, which wins over the profile).
 
 `repeats.via` says who repeats: "flag" (lm_eval gets --repeats n, inspect gets -- --epochs n) or
 "task" (the task already repeats n times, nothing is passed). lm_eval's --max-length is a flag of the setup (flags.lm_eval);
@@ -36,7 +39,7 @@ inspect has no such flag, the server's --max-model-len is the window. The code o
     python -m scripts.common.suites show apertus2/chonk/posttrain/sft    # title and setups
     python -m scripts.common.suites plan apertus2/chonk/posttrain/sft --setup apertus-1.5-70b-thinking
     python -m scripts.common.suites flags apertus2/chonk/posttrain/sft --setup apertus-1.5-70b-thinking --task ifbench
-    python -m scripts.common.suites run apertus2/chonk/posttrain/sft --api-base-url <url> --helper-url <url> \\
+    python -m scripts.common.suites run apertus2/chonk/posttrain/sft --api-base-url <url> --helper-url <url> --judge-url <url> \\
         --model chonk-lc-16k-v0.2-sft=<served name> --model qwen3-32b-thinking=<served name> [--submit]
     python -m scripts.common.suites serve apertus2/chonk/posttrain/sft --setup chonk-lc-16k-v0.2-sft --parallel 4 [--submit]
     # one direct-serving job: serve the setup's model; lm_eval and inspect rows up to 4 at once, then the rest one at a time
@@ -52,11 +55,11 @@ from scripts.common.suites.cli import main, plan
 from scripts.common.suites.flags import fetch_tokenizer, flags_for, sampling_for, tokenizer_dir
 from scripts.common.suites.runners import RUNNERS, Runner, commands
 from scripts.common.suites.schema import (
-    FRAMEWORKS, REPO_ROOT, SUITES_DIR, benchmark, install_command, launch_for, load, setup, suite_names, validate,
+    FRAMEWORKS, REPO_ROOT, SUITES_DIR, benchmark, install_command, launch_for, load, served_name, setup, suite_names, validate,
 )
 
 __all__ = [
     "FRAMEWORKS", "REPO_ROOT", "RUNNERS", "Runner", "SUITES_DIR", "benchmark", "commands", "fetch_tokenizer",
-    "flags_for", "install_command", "launch_for", "load", "main", "plan", "sampling_for", "setup", "suite_names", "tokenizer_dir",
+    "flags_for", "install_command", "launch_for", "load", "main", "plan", "sampling_for", "served_name", "setup", "suite_names", "tokenizer_dir",
     "validate",
 ]
