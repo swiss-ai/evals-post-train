@@ -160,7 +160,8 @@ def replays_reasoning(tokenizer: str, open_token: str, close_token: str, autodet
     messages = [{"role": "user", "content": "Question?"}, {"role": "assistant", "content": "lm_eval_prefix_probe"}]
     held = PrefixedChat(json.dumps(messages), json.dumps(messages[:1]), (start or "", close))
     # The harness's two methods read nothing else of the model they belong to.
-    model = SimpleNamespace(tokenizer_backend="huggingface", tokenizer=loaded, chat_template_args={})
+    model = SimpleNamespace(tokenizer_backend="huggingface", tokenizer=loaded, chat_template_args={},
+                            replay_reasoning=False)
     render = partial(LocalChatCompletion._client_render, model)
     try:
         # False: the reasoning field; True: in the text; None: neither.
