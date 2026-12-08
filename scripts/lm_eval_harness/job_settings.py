@@ -17,9 +17,8 @@ reads) and prints shell assignments for everything the job needs afterwards (OUT
 the run (the raised budget, the tokenizer chosen, the sampling) comes back as SETTINGS_NOTES, for the job to
 code 1.
 
-Plain Python 3.6 syntax, and scripts.common.sampling (Python 3.8) is imported only by a run that samples: the
-job's own `python3` outside the container can be that old, and a run that does not sample used to need no
-newer one.
+Plain Python 3.6 syntax, scripts.common.sampling included, which only a run that samples imports: the job's own
+`python3` outside the container can be that old.
 """
 
 import os
@@ -178,7 +177,7 @@ def sampling_values(env, settings):
     samples only when NOTHINK_TEMPERATURE is set (a greedy-vs-sampling ablation, top_p 0.95 unless
     NOTHINK_TOP_P). Returns (values, label) or (None, "")."""
     def overrides(skip=()):
-        from scripts.common import sampling  # Python 3.8: only a run that samples needs it
+        from scripts.common import sampling
         found = {}
         for name in SAMPLERS:
             text = env.get("THINK_" + name.upper()) or None
