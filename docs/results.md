@@ -121,14 +121,14 @@ a context overflow or a refused tool call is the model's failure and counts). Wh
 LTB, MultiJail and SimpleQA are never exported: their scorers count a judge reply they cannot use against the model,
 and the results do not show it. A tau2 `--limit` run is recognised by the `<run name>.limit` file its launcher writes.
 Of several results of a row the newest is taken.
+An export holds every complete row of the run folder, not only a job's own, so publish from the newest one.
 
 In every EEE record, paths on the cluster or a laptop are cut to their last part and internal hosts are replaced.
 Look a record over before publishing it all the same.
 
 The settings are those saved by the last launch before the result was written (`suite_settings/<task>/<time>.json`,
 written by `suites run`, `serve` and `evaluate` without `--limit`); a result without them is left out, so only runs
-launched from a suite are published. Nothing runs the export
-after an evaluation; call it by hand.
+launched from a suite are exported.
 
 Runs from before the [current layout](artifacts.md) (`<framework>/<served name>/`) are not found.
 
