@@ -279,6 +279,10 @@ def generation_config(args: argparse.Namespace) -> Dict[str, Any]:
                 reasoning_effort=args.reasoning_effort,
             )
         )
+        # Streamed, so that a long generation is not a silent connection (the serving platform drops one after
+        # 10 minutes); --generation-config may turn it off. The --completions adapter does not stream.
+        if not args.completions:
+            cfg["stream"] = True
         user = json.loads(args.generation_config)
         cfg.update({key: value for key, value in user.items() if key != "extra_body"})
         if "extra_body" in user:
