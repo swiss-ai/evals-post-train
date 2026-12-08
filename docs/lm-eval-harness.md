@@ -34,8 +34,8 @@ bash scripts/lm_eval_harness/launch_evaluations.sh <mode> --api-base-url <url> -
 |---|---|---|
 | generative (`generate_until`, multi-turn) | `/v1/chat/completions` | the server: its template, reasoning parser and tool parser |
 | log-likelihood (`multiple_choice`, `loglikelihood`, `loglikelihood_rolling`) | `/v1/completions` | the harness (template applied unless `--chat-template-by-type`) |
-| generative with an answer prefill (`gen_prefix`: BBH CoT, DROP, HumanEval, ...), if the close token is known (`--think-end-token`, or auto-detected) and the model's chat template takes the reasoning back: in the message's `reasoning` field (Qwen3, GLM), or written into its text, which also needs the open token (Apertus 1.5) | `/v1/chat/completions`, in two requests: the second continues the prefill after the reasoning | the server |
-| any other task with an answer prefill: no reasoning, a template that takes it back neither way (DeepSeek-R1 distills; Apertus 1.5 without the open token), `--chat-format apertus2` | `/v1/completions` | the harness, which writes the prompt itself and can put the prefill after the reasoning (not for DeepSeek-R1 distills: there it warns and sends the prefill first) |
+| generative with an answer prefill (`gen_prefix`: BBH CoT, DROP, HumanEval, ...) under `--chat-format apertus2`, or if the close token is known (`--think-end-token`, or auto-detected) and the model's chat template takes the reasoning back: in the message's `reasoning` field (Qwen3, GLM), or written into its text, which also needs the open token (Apertus 1.5) | `/v1/chat/completions`, in two requests: the second continues the prefill after the reasoning | the server |
+| any other task with an answer prefill: no reasoning, a template that takes it back neither way (DeepSeek-R1 distills; Apertus 1.5 without the open token) | `/v1/completions` | the harness, which writes the prompt itself and can put the prefill after the reasoning (not for DeepSeek-R1 distills: there it warns and sends the prefill first) |
 | a Python task whose yaml says `requires_completions: true` (`squadv2`: its class makes log-likelihood requests) | `/v1/completions` | the harness |
 | a group or tag with members of different kinds (generative and prefill members count as one kind when prefills go to chat), or a name the task index doesn't know | `/v1/completions` | the harness |
 
@@ -510,8 +510,9 @@ Post-trained Apertus 2 checkpoints use a native chat format instead of a Jinja t
 its generative tasks go to `/v1/chat/completions`, where the server's `apertus-common` plugin renders
 and parses: the effort goes with each request, the server's reasoning field is wrapped in
 `<think>`/`</think>` so the task's stops apply to the reply only, a reasoning that never closed answers
-nothing, and multi-turn tasks send earlier reasoning back. Tasks with an answer prefill (the plugin
-takes no trailing assistant message), `--answer-frame claim` and `--api-endpoint completions` use the
+nothing, and multi-turn tasks send earlier reasoning back. An answer prefill takes two requests: the
+second hands the reasoning back and continues the prefix (a server with a plugin that supports
+assistant prefill). `--answer-frame claim` and `--api-endpoint completions` use the
 harness model `apertus2-completions`, which renders prompts and parses outputs with
 [`apertus-common`](https://github.com/swiss-ai/apertus-common) itself and sends text to
 `/v1/completions` (details: the harness's `docs/apertus2.md`; its per-sample parse and truncation

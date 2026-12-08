@@ -527,10 +527,12 @@ else
     # $HARNESS_EVAL_DIR, so everything downstream sees one result as usual.
     SORT_ENDPOINT=false
     [[ "$API_CHAT_ENDPOINT" == auto ]] && SORT_ENDPOINT=auto
-    # An auto run's answer-prefill tasks may go to chat if its close token is known; the sorter then looks whether
-    # the model's template takes the reasoning back there.
+    # An auto run's answer-prefill tasks go to chat if the server can take the reasoning back: the apertus2 plugin
+    # does. Otherwise the close token has to be known, and the sorter looks whether the model's template does.
     SORT_PREFILLS=""
-    if [[ "$SORT_ENDPOINT" == auto && ( -n "${THINK_END_TOKEN:-}" || "${AUTODETECT_THINK_TOKENS:-}" == True ) ]]; then
+    if [[ "$SORT_ENDPOINT" == auto && "${CHAT_FORMAT:-}" == apertus2 ]]; then
+        SORT_PREFILLS="--prefills-on-chat"
+    elif [[ "$SORT_ENDPOINT" == auto && ( -n "${THINK_END_TOKEN:-}" || "${AUTODETECT_THINK_TOKENS:-}" == True ) ]]; then
         SORT_PREFILLS="--prefill-tokenizer '$TOKENIZER' --open-token '${THINK_START_TOKEN:-}'"
         SORT_PREFILLS+=" --close-token '${THINK_END_TOKEN:-}' --autodetect '${AUTODETECT_THINK_TOKENS:-}'"
     fi

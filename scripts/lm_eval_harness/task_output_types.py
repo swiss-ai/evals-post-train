@@ -4,18 +4,18 @@ run_lm_eval.sbatch needs this for API_CHAT_ENDPOINT=auto (launch_evaluations.sh 
 default) and for APPLY_CHAT_TEMPLATE=by-type (--chat-template-by-type). Up to three commands:
 
   chat      /v1/chat/completions, the server's template: generative tasks (auto only), including those with an
-            answer prefill (gen_prefix) if the model's template takes the reasoning back before it
+            answer prefill (gen_prefix) if the server takes the reasoning back before it
   template  /v1/completions, the chat template rendered client-side: under auto the tasks chat cannot run,
             otherwise every task the template applies to
   raw       /v1/completions without the template: by-type's log-likelihood tasks (multiple_choice,
             loglikelihood, loglikelihood_rolling), which score each choice as a raw continuation
 
 chat/completions cannot score log-likelihood. An answer prefill goes after the model's reasoning, which on chat
-means handing that reasoning back to the server: prefill tasks go there only if the run's close token is known
-(THINK_END_TOKEN, or auto-detected) and the harness finds a way for the tokenizer's chat template to take the
-reasoning back: in the message's ``reasoning`` field (Qwen3, GLM), or written into its text, which also needs the
-open token (Apertus 1.5). Otherwise (neither, as DeepSeek-R1 distills; no reasoning; Apertus 2 runs, which set no
-token and whose server refuses a prefill) they stay on completions.
+means handing that reasoning back to the server. Apertus 2 runs' server does (its apertus-common plugin). For any
+other run prefill tasks go there only if the close token is known (THINK_END_TOKEN, or auto-detected) and the
+harness finds a way for the tokenizer's chat template to take the reasoning back: in the message's ``reasoning``
+field (Qwen3, GLM), or written into its text, which also needs the open token (Apertus 1.5). Otherwise (neither, as
+DeepSeek-R1 distills; no reasoning) they stay on completions.
 
 Reads each task's yaml (following ``include:``) through the harness's own task index, so it must run where
 lm_eval is importable (the evaluation container). A group or tag whose members differ stays whole, on
@@ -160,7 +160,8 @@ def replays_reasoning(tokenizer: str, open_token: str, close_token: str, autodet
     messages = [{"role": "user", "content": "Question?"}, {"role": "assistant", "content": "lm_eval_prefix_probe"}]
     held = PrefixedChat(json.dumps(messages), json.dumps(messages[:1]), (start or "", close))
     # The harness's two methods read nothing else of the model they belong to.
-    model = SimpleNamespace(tokenizer_backend="huggingface", tokenizer=loaded, chat_template_args={})
+    model = SimpleNamespace(tokenizer_backend="huggingface", tokenizer=loaded, chat_template_args={},
+                            replay_reasoning=False)
     render = partial(LocalChatCompletion._client_render, model)
     try:
         # False: the reasoning field; True: in the text; None: neither.
@@ -183,6 +184,8 @@ def main() -> None:
     )
     parser.add_argument("--endpoint", choices=("auto", "false"), default="false", help="API_CHAT_ENDPOINT")
     parser.add_argument("--template", choices=("true", "by-type"), default="true", help="APPLY_CHAT_TEMPLATE")
+    parser.add_argument("--prefills-on-chat", action="store_true",
+                        help="auto: answer-prefill tasks go to chat/completions too (the server takes the reasoning back)")
     parser.add_argument("--prefill-tokenizer", metavar="TOKENIZER",
                         help="auto: answer-prefill tasks go to chat/completions too, if its template takes the reasoning back")
     parser.add_argument("--open-token", default="", help="THINK_START_TOKEN")
@@ -203,8 +206,8 @@ def main() -> None:
             )
         print(f"All {len(tasks)} tasks are generative.")
         return
-    prefills_on_chat = bool(args.prefill_tokenizer) and replays_reasoning(
-        args.prefill_tokenizer, args.open_token, args.close_token, args.autodetect == "True")
+    prefills_on_chat = args.prefills_on_chat or (bool(args.prefill_tokenizer) and replays_reasoning(
+        args.prefill_tokenizer, args.open_token, args.close_token, args.autodetect == "True"))
     commands = classifier.split(tasks, args.endpoint, args.template, prefills_on_chat)
     args.output.write_text(
         "".join(f"{name.upper()}_TASKS={shlex.quote(','.join(found))}\n" for name, found in commands.items())

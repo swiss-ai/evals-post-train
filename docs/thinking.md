@@ -31,7 +31,7 @@ servers differ in which one they read. The on/off switch is a template kwarg onl
 Every framework sends chat requests (lm-eval for its generative tasks, under `--chat-format apertus2`
 with the default `--api-endpoint auto`; [its other tasks](lm-eval-harness.md#apertus-2-native-format) it
 renders itself), so the **server** has to render the Apertus 2 format and split the reasoning from
-the reply. That is the vLLM plugin of `apertus-common` (PRs #5, #7 and #9, merged), the same commit
+the reply. That is the vLLM plugin of `apertus-common` (PRs #5, #7 and #9, merged; #11, assistant prefill, not yet), the same commit
 `requirements/apertus2.txt` pins for lm-eval. Drop this section if the server image ships the plugin.
 
 1. **Serve the model with the plugin.** The `vllm-apertus2-cuda` image does not contain it, so every
@@ -42,7 +42,7 @@ the reply. That is the vLLM plugin of `apertus-common` (PRs #5, #7 and #9, merge
 
    ```bash
    sml advanced ... \
-     --pre-launch-cmds "pip install -q --no-deps --force-reinstall --ignore-requires-python 'git+https://github.com/swiss-ai/apertus-common.git@ebb38ae9a1d0a5b1f361853c4585be8abe81c488'" \
+     --pre-launch-cmds "pip install -q --no-deps --force-reinstall --ignore-requires-python 'git+https://github.com/swiss-ai/apertus-common.git@de3c667202759e5249d44c4a02ac46307a6e8eb1'" \
      --framework-args "--model <checkpoint> ... --tokenizer-mode apertus2 --reasoning-parser apertus2 \
        --enable-auto-tool-choice --tool-call-parser apertus2"
    ```
