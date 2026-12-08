@@ -559,10 +559,11 @@ class OldPythonTests(unittest.TestCase):
     """The job's own `python3` outside the container can be 3.6 (bos_default.py says so)."""
 
     def test_the_modules_use_python_3_6_syntax(self):
-        for module in (job_settings, job_settings.model_args, bos_pass):
+        sampling = __import__("scripts.common.sampling", fromlist=["x"])
+        for module in (job_settings, job_settings.model_args, bos_pass, sampling):
             ast.parse(Path(module.__file__).read_text(), feature_version=(3, 6))
 
-    def test_only_a_run_that_samples_needs_the_newer_sampling_module(self):
+    def test_only_a_run_that_samples_imports_the_sampling_module(self):
         self.assertNotIn("sampling", vars(job_settings))
         self.assertEqual(job_settings.SAMPLERS, __import__("scripts.common.sampling", fromlist=["x"]).SAMPLERS)
         script = ("import sys; from scripts.lm_eval_harness import job_settings\n"

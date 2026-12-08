@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from scripts.common import artifacts
+from scripts.common.suites import export_job
 from scripts.common.suites.flags import flags_for, sampling_for
 from scripts.common.suites.runners import HELPER_URL, JUDGE_URL, commands
 from scripts.common.suites.serve import check_frameworks, eval_commands, evaluate_argv, export_command, job_argv
@@ -70,6 +71,40 @@ def _run(what, argv, **kwargs):
     if done.returncode:
         raise ValueError(f"{what} was not submitted ({done.returncode})")
     return done
+
+
+def _export_job(suite, args, setup_name, served, run_dir):
+    """The job that exports a setup's `run` rows once they are over. A failure is only a warning: the rows are out."""
+    command = _export(suite, args, setup_name, served)
+    if not command:
+        return
+    if not args.submit:
+        print(f"then 1 export job for {setup_name}, once its rows' jobs are over", file=sys.stderr)
+        return
+    try:
+        job_id = export_job.submit(run_dir, command, args.partition, args.qos)
+    except (OSError, subprocess.CalledProcessError, SystemExit) as error:  # SystemExit: no eval image
+        print(f"warning: no EEE export job for {setup_name} ({error}); export by hand: {command}", file=sys.stderr)
+        return
+    print(f"EEE export of {setup_name}: job {job_id}", file=sys.stderr)
+
+
+def _launch(suite, args, models, rows):
+    """Print `suites run`'s rows, start them with --submit, and then each model's export job, also for the rows
+    started before one that failed."""
+    started = {}
+    try:
+        for row in rows:
+            print(shlex.join(row["argv"]), flush=True)
+            if args.submit:
+                os.makedirs(os.path.join(row["run_dir"], "logs"), exist_ok=True)
+                done = subprocess.run(row["argv"], cwd=REPO_ROOT)
+                if done.returncode:
+                    raise ValueError(f"{row['setup']} / {row['label']} failed ({done.returncode}); the later launches were not started")
+            started[row["setup"]] = row["run_dir"]
+    finally:
+        for name, run_dir in started.items():
+            _export_job(suite, args, name, models[name], run_dir)
 
 
 def _serving_job(suite, args, name):
@@ -245,13 +280,7 @@ def main(argv=None):
                             artifacts_dir=args.artifacts_dir)
             print(f"{len(rows)} launches: {len(models)} model{'s' * (len(models) != 1)} x "
                   f"{len(suite['benchmarks'])} benchmarks", file=sys.stderr)
-            for row in rows:
-                print(shlex.join(row["argv"]))
-                if args.submit:
-                    os.makedirs(os.path.join(row["run_dir"], "logs"), exist_ok=True)
-                    done = subprocess.run(row["argv"], cwd=REPO_ROOT)
-                    if done.returncode:
-                        raise ValueError(f"{row['setup']} / {row['label']} failed ({done.returncode}); the later launches were not started")
+            _launch(suite, args, models, rows)
         elif args.command == "serve":
             _serve(args)
         elif args.command == "evaluate":
