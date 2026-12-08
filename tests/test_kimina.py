@@ -25,6 +25,11 @@ class KiminaTest(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("KIMINA_API_KEY", run.stderr)
 
+    def test_needs_no_curl(self) -> None:
+        # The evaluation image has no curl, and the server may run there.
+        script = (REPO_ROOT / "scripts/kimina/run_kimina.sbatch").read_text()
+        self.assertNotIn("curl -", script)
+
 
 if __name__ == "__main__":
     unittest.main()
