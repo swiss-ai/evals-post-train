@@ -61,6 +61,7 @@ Whether the template takes the reasoning back is read from the tokenizer, with t
 | `--api-requests-per-minute N` | Endpoint-wide request limit for the benchmarked model (for example, `30`) |
 | `--api-max-retries N` | Retries per failed request (default 3; a rate-limited endpoint can exhaust 3 and fail the run, so raise it, e.g. 20) |
 | `--api-num-concurrent N` | Concurrent requests (default 8) |
+| `--api-server-timeout S` | Ask the serving platform to allow `S` seconds for one request (header `X-Request-Timeout`). Unset by default: the platform's own limit of 15 min applies. A server that does not read the header ignores it |
 | `--api-request-timeout S` | Seconds of silence from the server before a request is retried (default 3600). Generations are streamed, so this does not limit how long a whole reply may take; log-likelihood requests are not streamed, and for them it limits the whole request |
 | `--chat-format <template\|apertus2>` | `apertus2`: the Apertus 2 native format (see [Apertus 2 native format](#apertus-2-native-format)); default `template` |
 | `--prefill-mode <after_think\|empty_think>` | `apertus2` answer prefills (default `after_think`) |
@@ -581,6 +582,7 @@ Each module prints shell assignments and is run as `OUT=$(python3 -m ...) || die
 | `API_NUM_CONCURRENT` | `8` | Concurrent requests (batch size is pinned to 1; this is the throughput knob) |
 | `API_REQUESTS_PER_MINUTE` | (unset) | Endpoint-wide request limit; set by `--api-requests-per-minute` |
 | `API_MAX_RETRIES` | `3` | Retries per failed request; set by `--api-max-retries` |
+| `API_SERVER_TIMEOUT` | unset | Sent as `X-Request-Timeout` with every request; set by `--api-server-timeout` |
 | `API_REQUEST_TIMEOUT` | `3600` | Seconds of silence before a request is retried; set by `--api-request-timeout` |
 | `JUDGE_REQUESTS_PER_MINUTE` | (unset) | Endpoint-wide request limit applied separately to every LLM judge model; set by `--judge-requests-per-minute` |
 | `JUDGE_MODEL_PREFIX` | `$USER` on a `cscs.ch` judge, else none | Preferred host scope prepended to unscoped judge model IDs |

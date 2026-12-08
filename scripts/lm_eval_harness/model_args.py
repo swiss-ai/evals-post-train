@@ -50,6 +50,16 @@ def chat_template_args(effort):
     return " 'chat_template_args={\\\"reasoning_effort\\\":\\\"%s\\\"}'" % effort
 
 
+def server_timeout_args(seconds):
+    """The header that asks the serving platform for a longer limit on one request, as a further --model_args token
+    (quoted as chat_template_args). None without a value: the platform's own limit applies."""
+    if not seconds:
+        return ""
+    if not re.match(r"^[1-9][0-9]*$", seconds):
+        raise ValueError("API_SERVER_TIMEOUT must be a positive integer (got '%s')." % seconds)
+    return " 'extra_headers={\\\"X-Request-Timeout\\\":\\\"%s\\\"}'" % seconds
+
+
 def endpoint(settings):
     """(harness model, endpoint URL) for the settings: the Apertus 2 format, chat-completions or completions.
 
@@ -192,7 +202,8 @@ def build_one(settings):
     if model == CHAT and (limit or get("COUNT_WITH_TOKENIZER")):
         args += ",tokenizer_backend=huggingface,tokenizer=" + get("TOKENIZER")
     return {
-        "API_LM_EVAL_MODEL": model, "COMMON_MODEL_ARGS": args, "CHAT_TEMPLATE_ARGS": template_args,
+        "API_LM_EVAL_MODEL": model, "COMMON_MODEL_ARGS": args,
+        "CHAT_TEMPLATE_ARGS": template_args + server_timeout_args(get("API_SERVER_TIMEOUT")),
         "API_BASE_URL": url, "API_MODEL_NAME": api_model, "API_CHAT_ENDPOINT": "true" if model == CHAT else "false",
         "CONTEXT_LEN": context_len, "CONTEXT_LIMIT": limit,
     }
