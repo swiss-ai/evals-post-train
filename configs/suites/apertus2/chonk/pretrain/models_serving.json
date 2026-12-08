@@ -1,5 +1,6 @@
 {
   "chonk_long_context_base": {
+    "model_id": "swiss-ai/chonk_long_context_base",
     "description": "Chonk long-context pretraining checkpoint long-context-iter-0003576 (base model, no post-training). Plain loglikelihood benchmarks (completions endpoint, --no-chat-template): no chat format, no thinking, no tool-call or reasoning parser, no pinned instruct tokenizer (the checkpoint's own is passed with --tokenizer; it adds <s> itself and the server tokenizes the text lm-eval sends, so no --bos: the client writing one too gives two, as the BOS probe showed on 2026-12-01). Serving options as chonk-lc-16k-v0.2-sft.",
     "sampling": "greedy",
     "launch": {
@@ -14,6 +15,7 @@
     "flags": {"lm_eval": ["--no-chat-template", "--tokenizer", "/capstor/store/cscs/swissai/infra01/apertus_checkpoints/v2/hf/chonk/pretraining/long_context/long-context-iter-0003576"], "inspect": [], "bfcl": [], "tau2": [], "harbor": []}
   },
   "chonk-lc-16k-v0.1-ep1": {
+    "model_id": "swiss-ai/chonk-lc-16k-v0.1-ep1",
     "description": "Chonk v0.1 SFT (chonk-lc-16k-v0.1-ep1, iter_0019374) on the base benchmarks: 8 sequences and 512 batched tokens per engine; no chat format, no thinking and greedy sampling, as for chonk_long_context_base.",
     "sampling": "greedy",
     "tokenizer": {"repo": "https://github.com/swiss-ai/apertus-omni-tokenizer.git", "revision": "b801ff1b00d933d10bba90b0c22307157299faa7", "path": "tokenizers/Apertus_2_instruct"},
@@ -64,6 +66,7 @@
     "flags": {"lm_eval": ["--no-chat-template"], "inspect": [], "bfcl": [], "tau2": [], "harbor": []}
   },
   "chonk-lc-16k-v0.2-sft": {
+    "model_id": "swiss-ai/chonk-lc-16k-v0.2-sft",
     "description": "Chonk v0.2 SFT (chonk-lc-16k-v0.2-sft) on the base benchmarks: 32 sequences and 4096 batched tokens per engine; no chat format, no thinking and greedy sampling, as for chonk_long_context_base.",
     "sampling": "greedy",
     "tokenizer": {"repo": "https://github.com/swiss-ai/apertus-omni-tokenizer.git", "revision": "b801ff1b00d933d10bba90b0c22307157299faa7", "path": "tokenizers/Apertus_2_instruct"},
@@ -114,6 +117,7 @@
     "flags": {"lm_eval": ["--no-chat-template"], "inspect": [], "bfcl": [], "tau2": [], "harbor": []}
   },
   "chonk-lc-131k-v0.3-iter_0017903": {
+    "model_id": "swiss-ai/chonk-lc-131k-v0.3-iter_0017903",
     "description": "Chonk v0.3 SFT (chonk-lc-131k-v0.3, iter_0017903) on the base benchmarks: 32 sequences and 4096 batched tokens per engine; no chat format, no thinking and greedy sampling, as for chonk_long_context_base.",
     "sampling": "greedy",
     "tokenizer": {"repo": "https://github.com/swiss-ai/apertus-omni-tokenizer.git", "revision": "b801ff1b00d933d10bba90b0c22307157299faa7", "path": "tokenizers/Apertus_2_instruct"},

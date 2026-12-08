@@ -160,6 +160,8 @@ def validate(suite):
             _tokenizer(f"setup {name}", setup["tokenizer"])
         if "launch" in setup:
             _launch(f"setup {name}", setup["launch"])
+        if "model_id" in setup and not re.fullmatch(r"[^/\s]+/[^/\s]+", str(setup["model_id"])):
+            raise ValueError(f"setup {name}: model_id must be owner/model (got {setup['model_id']!r})")
         serving = setup.get("serving", [])
         if not isinstance(serving, list) or not all(isinstance(a, str) for a in serving):
             raise ValueError(f"setup {name}: serving must be a list of strings")

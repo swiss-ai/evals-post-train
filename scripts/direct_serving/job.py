@@ -61,6 +61,7 @@ from scripts.direct_serving.eval_steps import (
     REPO_ROOT,
     SCHEDULE,
     add_job_arguments,
+    after_calls,
     checked_image_commit,
     emit,
     eval_edf,
@@ -221,6 +222,7 @@ echo "The model server is ready after ${waited}s"
 # reach it at and keep serving until the server dies, `scancel` or the time limit.
 _RUN_EVALS = r"""@@SCHEDULE@@
 @@EVALS@@
+@@AFTER@@
 exit "$failed"
 """
 
@@ -237,13 +239,14 @@ exit 1
 
 
 def footer(
-    evals: list[str], ready_timeout: int, parallel: int = 1, serial_evals: list[str] = (), replicas: int = 1, ranks: int = 1
+    evals: list[str], ready_timeout: int, parallel: int = 1, serial_evals: list[str] = (), replicas: int = 1, ranks: int = 1,
+    after: list[str] = (),
 ) -> str:
     """`evals` run up to `parallel` at a time, then `serial_evals` one after another; numbered in that order.
-    With neither, the job only serves."""
+    With neither, the job only serves. `after` runs once they are all over (after_calls)."""
 
     if evals or serial_evals:
-        work = fill(_RUN_EVALS, SCHEDULE=SCHEDULE, EVALS=run_calls(parallel, evals, serial_evals))
+        work = fill(_RUN_EVALS, SCHEDULE=SCHEDULE, EVALS=run_calls(parallel, evals, serial_evals), AFTER=after_calls(after))
     else:
         work = fill(_SERVE, PORT=str(server_port(replicas)), POLL=str(HEALTH_POLL_SECONDS))
     return fill(
@@ -269,6 +272,7 @@ def render(
     reservation: str | None = None,
     qos: str | None = None,
     variables: dict[str, str] | None = None,
+    after: list[str] = (),
 ) -> str:
     """The whole job script, `#SBATCH` header included. `variables` are set for its eval commands."""
     options = launch_args.to_sbatch_args(reservation=reservation)
@@ -283,7 +287,7 @@ def render(
         + preamble(eval_edf(image_commit, mounts), [*evals, *serial_evals], f"http://127.0.0.1:{server_port(replicas)}/v1",
                    refusal="Not loading the model")
         + serving_half(launch_args)
-        + footer(evals, ready_timeout, parallel, serial_evals, replicas, data_parallel_size(launch_args.framework_args))
+        + footer(evals, ready_timeout, parallel, serial_evals, replicas, data_parallel_size(launch_args.framework_args), after)
     )
 
 
@@ -323,6 +327,14 @@ def _parser() -> argparse.ArgumentParser:
         metavar="COMMAND",
         help="Like --eval, but run one at a time, after every --eval has finished (the heavy agentic or "
         "sandboxed ones, which are not run beside others).",
+    )
+    parser.add_argument(
+        "--after",
+        action="append",
+        default=[],
+        metavar="COMMAND",
+        help="A command to run in the eval image once the evals are over, repeatable (a suite's EEE export). No "
+        "preflight, and its failure leaves the job's status.",
     )
     parser.add_argument(
         "--serve-only",
@@ -421,6 +433,7 @@ def main(argv: list[str] | None = None) -> int:
         ],
         evals=args.evals,
         serial_evals=args.serial_evals,
+        after=args.after,
         ready_timeout=args.ready_timeout,
         parallel=args.parallel,
         reservation=args.reservation,
