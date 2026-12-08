@@ -1,5 +1,6 @@
 {
   "apertus-1.5-70b-thinking": {
+    "model_id": "swiss-ai/Apertus-v1.5-70B",
     "description": "swiss-ai/Apertus-v1.5-70B reasoning (--thinking with its <|inner_prefix|> / <|inner_suffix|> tokens). Window 262144, as evals-svc serves it. Served as 20 one-node replicas (TP4) behind scripts/direct_serving/router.py. Client concurrency 640 (lm_eval), 32 per replica, what 64 was on the earlier 2 nodes (TP4 x DP2). On those, 256 was too many for GPQA: one engine holds about 514000 tokens of KV cache, 256 long reasoning generations do not fit, and the run of 24 Nov lost over 500 requests to the 3600 s timeout and failed after 5 h 13 min. Request timeout 21600 s: the budget is the whole 262144-token window, which one generation can take hours to fill, and a request cut at the default 3600 s restarts from scratch.",
     "sampling": "thinking",
     "launch": {
@@ -19,6 +20,7 @@
     }
   },
   "apertus-1.5-8b-thinking": {
+    "model_id": "swiss-ai/Apertus-v1.5-8B",
     "description": "swiss-ai/Apertus-v1.5-8B reasoning (--thinking with its <|inner_prefix|> / <|inner_suffix|> tokens). Window 262144, the context the release supports (max_position_embeddings in its config; the model card serves it with --max-model-len 262144). Serve it with that window.",
     "sampling": "thinking",
     "flags": {
@@ -30,6 +32,7 @@
     }
   },
   "qwen3-32b-thinking": {
+    "model_id": "Qwen/Qwen3-32B",
     "description": "Qwen/Qwen3-32B reasoning (--thinking with explicit <think> / </think> tokens). Window 32768, its native context.",
     "sampling": "thinking",
     "flags": {
@@ -41,6 +44,7 @@
     }
   },
   "glm-4.5-air-thinking": {
+    "model_id": "zai-org/GLM-4.5-Air",
     "description": "zai-org/GLM-4.5-Air, the final post-trained model (hybrid reasoning; 106B total, 12B active) with thinking on (enable_thinking set on the server; --thinking with explicit <think> / </think> tokens). Window 131072, its native 128K; served with 131072, the Harbor agent is told 131072 too (VLLM_ALLOW_LONG_MAX_MODEL_LEN stays set). Served as 20 one-node replicas (TP4) behind scripts/direct_serving/router.py, lm_eval client concurrency 640, with vLLM `--reasoning-parser glm45 --tool-call-parser glm45 --enable-auto-tool-choice`.",
     "sampling": "thinking",
     "launch": {
@@ -61,6 +65,7 @@
     }
   },
   "nemotron-3-super-120b-a12b-thinking": {
+    "model_id": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16",
     "description": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16, the final post-trained model (120B total, 12B active) with reasoning on (enable_thinking set on the server, full effort: low_effort stays off; --no-bos, because its chat template writes no <s> and its tokenizer adds none, as NVIDIA serves it on the chat endpoint, so the BOS probe must not expect one; --thinking with explicit <think> / </think> tokens). Window 262144, as the vLLM recipe serves it (the model supports up to 1M). Served as 20 one-node replicas (TP4) behind scripts/direct_serving/router.py, lm_eval client concurrency 640, with vLLM `--reasoning-parser nemotron_v3 --tool-call-parser qwen3_coder --enable-auto-tool-choice`.",
     "sampling": "thinking",
     "launch": {
@@ -80,6 +85,7 @@
     }
   },
   "chonk-lc-16k-v0.2-sft": {
+    "model_id": "swiss-ai/chonk-lc-16k-v0.2-sft",
     "description": "SwissAI-Research/swiss-ai/chonk-lc-16k-v0.2-sft. No Jinja template exists: apertus-common renders the format, in lm_eval (--chat-format apertus2, completions endpoint, needs the verified Apertus_2_instruct tokenizer, pinned in `tokenizer`) and on the server for the other frameworks (vLLM plugin of apertus-common, see docs/thinking.md). Served with a 262144 window (tau2 and BFCL v4 may use it; the Harbor agent is told 32768 and the other benchmarks keep max_length 32768) although the checkpoint's max_position_embeddings is 16384 (plain RoPE), so what it does past 16k is untrained: read those scores with that in mind. The server only starts with VLLM_ALLOW_LONG_MAX_MODEL_LEN=1 (launch.env). Served as 20 one-node replicas (DP4 EP4, data-parallel backend mp) behind scripts/direct_serving/router.py, lm_eval client concurrency 2560 (32 per GPU for one running row). Each engine serves 128 sequences and 4096 batched tokens at 0.90 GPU memory utilization (at 0.95 a v0.3 replica ran out of GPU memory when 1000 agents started at once). It only reasons at effort high on non-math tasks.",
     "sampling": "thinking",
     "reasoning_effort": "high",
@@ -105,6 +111,7 @@
     }
   },
   "chonk-lc-16k-v0.1-ep1": {
+    "model_id": "swiss-ai/chonk-lc-16k-v0.1-ep1",
     "description": "Same settings as chonk-lc-16k-v0.2-sft (apertus-common format, 256k served window, 32k max_length, effort high, tokenizer and serving options), for the earlier chonk-lc-16k-v0.1-ep1 checkpoint.",
     "sampling": "thinking",
     "reasoning_effort": "high",
@@ -130,6 +137,7 @@
     }
   },
   "chonk-lc-131k-v0.3-iter_0017903": {
+    "model_id": "swiss-ai/chonk-lc-131k-v0.3-iter_0017903",
     "description": "Same generation settings as chonk-lc-16k-v0.2-sft (apertus-common format, thinking sampling, effort high, tokenizer, serving options, 128 sequences and 4096 batched tokens per engine), for the chonk-lc-131k-v0.3 checkpoint at iter_0017903. Served with a 262144 window like the other Chonk setups (tau2 and BFCL v4 may use it) although the checkpoint's max_position_embeddings is 131072, so what it does past 131k is untrained; the server only starts with VLLM_ALLOW_LONG_MAX_MODEL_LEN=1 (launch.env). The other benchmarks use the trained context: max_length 131072 (v0.2: 32768) and the Harbor agent is told 131072 (v0.2: 32768), so its numbers are not like for like with v0.2.",
     "sampling": "thinking",
     "reasoning_effort": "high",
@@ -155,6 +163,7 @@
     }
   },
   "r1-2026-11-18": {
+    "model_id": "swiss-ai/r1-2026-11-18",
     "description": "Expert checkpoint r1-2026-11-18 (swe-coding__sft18315v02-harbor-verified-p64-c300-s200, from apertus-2-expert-staging/experts-r1-2026-11-18). Same settings as chonk-lc-16k-v0.2-sft (apertus-common format, 256k served window, 32k max_length, effort high, tokenizer and serving options, 128 sequences and 4096 batched tokens per engine), served with model launch.",
     "sampling": "thinking",
     "reasoning_effort": "high",

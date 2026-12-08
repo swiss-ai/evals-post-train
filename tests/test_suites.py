@@ -787,6 +787,28 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("helper", err)
 
+    def test_serve_and_evaluate_export_the_run_folder_after_the_rows(self):
+        args = ["--task", "aime25_think", "--artifacts-dir", "/store/art"]
+        code, out, err = self._main("serve", SUITE, "--setup", THINK, *args)
+        self.assertEqual(code, 0, err)
+        job = shlex.split(out.splitlines()[-1])
+        export = shlex.split(job[job.index("--after") + 1])
+        self.assertEqual(export[1:], ["scripts/results/export_eval_results.py", "suite", SUITE, "--setup", THINK,
+                                      "--run-dir", f"/store/art/{THINK}",
+                                      "--model-id", suites.setup(suites.load(SUITE), THINK)["model_id"]])
+        _, out, _ = self._main("serve", SUITE, "--setup", THINK, "--limit", "2", *args)
+        self.assertNotIn("--after", shlex.split(out.splitlines()[-1]))
+        _, out, err = self._main("evaluate", SUITE, "--server", f"{THINK}=41", *args)
+        job = shlex.split(out.splitlines()[-1])
+        self.assertEqual(job[job.index("--after") + 1], "41", err)
+        self.assertIn(f"--run-dir /store/art/{THINK}", job[job.index("--after") + 2])
+
+    def test_every_chonk_setup_has_a_model_id(self):
+        for name in suites.suite_names():
+            suite = suites.load(name)
+            for setup_name, chosen in suite["setups"].items():
+                self.assertIn("/", chosen.get("model_id", ""), f"{name}: {setup_name}")
+
     def test_serve_submit_adds_submit_to_the_job(self):
         from scripts.common.suites.serve import job_argv
         self.assertEqual(job_argv(SUITE, "s", "m", ["echo hi"], submit=True)[-1], "--submit")
