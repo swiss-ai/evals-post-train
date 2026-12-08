@@ -1,5 +1,6 @@
 {
   "apertus-1.5-8b": {
+    "model_id": "swiss-ai/Apertus-v1.5-8B",
     "sampling": "greedy",
     "flags": {"lmms_eval": ["--max-new-tokens", "16384", "--seed", "1234"]},
     "launch": {
@@ -11,6 +12,7 @@
     }
   },
   "qwen3-vl-8b": {
+    "model_id": "Qwen/Qwen3-VL-8B-Instruct",
     "sampling": "greedy",
     "flags": {"lmms_eval": ["--max-new-tokens", "16384", "--seed", "1234"]}
   }
