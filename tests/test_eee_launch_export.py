@@ -292,15 +292,21 @@ class LaunchExportTest(unittest.TestCase):
         self.assertEqual(names, ["accuracy", "accuracy/pass_at_k/k=1"])
         self.assertEqual(self.record("harbor/swe_bench")["evaluation_results"][0]["source_data"]["dataset_name"], "swe_bench")
 
-    def test_evalscope_runs_with_failed_evaluations_or_a_limit_are_left_out(self):
+    def test_evalscope_runs_with_failed_evaluations_a_limit_or_gold_are_left_out(self):
         for name, extra in (("errors", {"evaluation_errors": {"m/swe_bench_default": {"count": 2, "instances": []}}}),
-                            ("limit", {"limit": 5})):
+                            ("limit", {"limit": 5}), ("gold", {"model": "gold (reference patches)"})):
             out_dir = self.results / "evalscope" / name
             launch(out_dir, "evalscope", "swe_bench")
             write(out_dir / "summary.json", evalscope_summary(**extra))
         _, left_out = self.export()
         self.assertIn("errors: incomplete: 2 samples whose evaluation failed", left_out["evalscope/swe_bench"])
         self.assertIn("limit: a --limit run", left_out["evalscope/swe_bench"])
+        self.assertIn("gold: a --gold run", left_out["evalscope/swe_bench"])
+
+    def test_a_harbor_gold_run_in_a_model_runs_folder_is_left_out(self):
+        out_dir = self.harbor_run()
+        write(out_dir / "summary.json", {**harbor_summary(), "agent": "oracle"})
+        self.assertIn("a --gold run", self.export()[1]["harbor/swe_bench_openhands"])
 
     def test_mapped_bounds_do_not_apply_to_length_metrics(self):
         out_dir = self.results / "lm_eval/apertus/p/model"

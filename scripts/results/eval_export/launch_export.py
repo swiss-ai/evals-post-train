@@ -113,6 +113,9 @@ def _harbor(out_dir: Path, task: str):
         raise ExportError(f"{path} has no {task}")
     if summary.get("limit") is not None:
         raise ExportError("a --limit run")
+    # A --gold run (saving no settings) in a model run's folder, given the same --out-dir.
+    if summary.get("agent") == "oracle":
+        raise ExportError("a --gold run: the reference solutions")
     if result.get("interrupted") or result.get("harbor_exit_code") or result.get("evaluation_errors"):
         raise ExportError(f"incomplete: {len(result.get('evaluation_errors', []))} unscored trials, "
                           f"interrupted={bool(result.get('interrupted'))}, exit code {result.get('harbor_exit_code', 0)}")
@@ -198,6 +201,8 @@ def _evalscope(out_dir: Path, task: str):
         raise ExportError(f"{path} has no {task}")
     if summary.get("limit") is not None:
         raise ExportError("a --limit run")
+    if str(summary.get("model")).startswith("gold"):  # as Harbor's
+        raise ExportError("a --gold run: the reference patches")
     errors = sum(error["count"] for error in (summary.get("evaluation_errors") or {}).values())
     if errors:
         raise ExportError(f"incomplete: {errors} samples whose evaluation failed")
