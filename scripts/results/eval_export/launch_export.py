@@ -221,7 +221,10 @@ def _lmms_eval(out_dir: Path, task: str):
     # Each run's folder gets a summary.json only when the run succeeded (scripts/lmms_eval/check_run.py).
     full = []
     for path in out_dir.rglob("summary.json"):
-        summary = exporter._read_json(path)
+        try:
+            summary = exporter._read_json(path)
+        except ExportError:  # cut off by a killed job: not a succeeded run
+            continue
         if summary.get("task") == task and summary.get("settings", {}).get("limit") == "none":
             full.append((path, summary))
     if not full:

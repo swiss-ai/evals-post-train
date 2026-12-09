@@ -261,6 +261,8 @@ class LaunchExportTest(unittest.TestCase):
         launch(out_dir, "lmms_eval", "mmstar", "--task", "mmstar")
         write(out_dir / "20261201-1/summary.json", lmms_summary("mmstar"))
         write(out_dir / "20261202-2/summary.json", lmms_summary("mmstar", limit="8", score=0.9))
+        (out_dir / "20261203-3").mkdir()
+        (out_dir / "20261203-3/summary.json").write_text('{"task": "mms')  # cut off
         launch(self.results / "lmms_eval/chartqa", "lmms_eval", "chartqa")  # failed: no summary.json
         exported, left_out = self.export()
         self.assertEqual(exported, ["lmms_eval/mmstar"])
