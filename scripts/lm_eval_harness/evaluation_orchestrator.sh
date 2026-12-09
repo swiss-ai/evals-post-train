@@ -450,6 +450,13 @@ submit_evaluation() {
     _eval_set_slurm_logs
     run_root="$(_eval_run_dir)/results/lm_eval/${WANDB_ENTITY:-apertus}/${WANDB_PROJECT:-swissai-evals-test}/$name"
     export EVAL_HARNESS_DIR="$run_root/harness"
+    # What launch_evaluations.sh was given (its LAUNCH_ARGV), saved with the results (scripts/common/launch_settings.py).
+    if [[ "${EVAL_DRY_RUN:-false}" != "true" ]]; then
+        local -a tasks_flag=(--tasks "$TASKS")
+        [[ -f "$TASKS" ]] && tasks_flag=(--task-file "$TASKS")
+        python3 -m scripts.common.launch_settings --out-dir "$run_root" --framework lm_eval "${tasks_flag[@]}" \
+            --launcher scripts/lm_eval_harness/launch_evaluations.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"} || return 1
+    fi
     state_dir="$EVAL_HARNESS_DIR/controller/run_$(date +%Y%m%d_%H%M%S)_$$"
     mkdir -p "$state_dir"
     # All array elements in this launch coordinate request slots through this

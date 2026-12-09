@@ -15,6 +15,7 @@ arguments), where KEY ends in key, token, secret or password (OPENAI_API_KEY, HF
 No dependencies, and old enough Python for a compute node's own python3.
 """
 
+import argparse
 import json
 import os
 import re
@@ -61,29 +62,23 @@ def _commit():
     return done.stdout.strip() or None
 
 
-def settings(framework, tasks, launcher, argv, environ=None):
+def save(out_dir, framework, tasks, launcher, argv, environ=None):
+    """Write the launch's settings into `out_dir`, as launch_settings/<launch time>.json; the file."""
     environ = os.environ if environ is None else environ
-    return {
+    settings = {
         "framework": framework,
-        "tasks": tasks,
+        "tasks": list(tasks),
         "launcher": launcher,
         "argv": [redact(arg) for arg in argv],
         "env": {name: environ[name] for name in RESULT_ENV if environ.get(name)},
         "commit": _commit(),
     }
-
-
-def save(out_dir, framework, tasks, launcher, argv, environ=None):
-    """Write the launch's settings into `out_dir`, as launch_settings/<launch time>.json; the file. `tasks`: a list,
-    or a comma-separated string."""
-    if isinstance(tasks, str):
-        tasks = [name.strip() for name in tasks.split(",") if name.strip()]
     folder = os.path.join(out_dir, FOLDER)
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, "%.6f.json" % time.time())
     # Renamed into place once written, so that a killed launch leaves no cut-off file for an export to trip on.
     with open(path + ".tmp", "w") as handle:
-        json.dump(settings(framework, tasks, launcher, argv, environ), handle, indent=2)
+        json.dump(settings, handle, indent=2)
         handle.write("\n")
     os.rename(path + ".tmp", path)
     return path
@@ -107,20 +102,18 @@ def settings_before(out_dir, task, written):
 
 
 def main(argv):
-    usage = ("usage: python3 -m scripts.common.launch_settings --out-dir D --framework F (--tasks a,b | --task-file P) "
-             "--launcher S -- <the launcher's arguments>")
-    if "--" not in argv:
-        print(usage, file=sys.stderr)
-        return 2
-    split = argv.index("--")
-    flags, given = argv[:split], argv[split + 1:]
-    values = dict(zip(flags[::2], flags[1::2]))
-    names = {"--out-dir", "--framework", "--launcher"}
-    if len(flags) != 8 or set(values) - names not in ({"--tasks"}, {"--task-file"}) or not names <= set(values):
-        print(usage, file=sys.stderr)
-        return 2
-    tasks = values["--tasks"] if "--tasks" in values else read_task_file(values["--task-file"])
-    save(values["--out-dir"], values["--framework"], tasks, values["--launcher"], given)
+    parser = argparse.ArgumentParser(prog="python3 -m scripts.common.launch_settings",
+                                     usage="%(prog)s ... -- <the launcher's arguments>")
+    parser.add_argument("--out-dir", required=True)
+    parser.add_argument("--framework", required=True)
+    parser.add_argument("--launcher", required=True)
+    tasks = parser.add_mutually_exclusive_group(required=True)
+    tasks.add_argument("--tasks", help="comma-separated")
+    tasks.add_argument("--task-file", help="one task a line, # comments")
+    parser.add_argument("argv", nargs="*", help="after --")
+    args = parser.parse_args(argv)
+    names = args.tasks.split(",") if args.tasks is not None else read_task_file(args.task_file)
+    save(args.out_dir, args.framework, [name.strip() for name in names if name.strip()], args.launcher, args.argv)
     return 0
 
 

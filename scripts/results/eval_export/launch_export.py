@@ -44,10 +44,11 @@ def launch_details(out_dir: Path, task: str, result: Path) -> dict[str, str]:
         "launch_framework": saved["framework"],
         "launch_tasks": ",".join(saved["tasks"]),
         "launch_command": shlex.join([saved["launcher"], *saved["argv"]]),
-        "launch_env": json.dumps(saved["env"], sort_keys=True),
-        "launch_commit": saved.get("commit") or "unknown",
+        "launch_commit": saved["commit"] or "unknown",
     }
-    return {key: value for key, value in details.items() if value not in ("", "{}")}
+    if saved["env"]:
+        details["launch_env"] = json.dumps(saved["env"], sort_keys=True)
+    return details
 
 
 def out_dirs(directory: Path) -> list[Path]:
@@ -293,17 +294,21 @@ def _write_record(output_dir: Path, name: str, record: dict, source: Path) -> No
     })
 
 
-def _complete_result(task: str, framework: str, out_dir: Path):
-    """(result file, what the reader found, launch details) of the task's complete result in `out_dir`."""
+def _complete_result(task: str, framework: str, out_dir: Path, model_id: str, model_name: str, retrieved: str):
+    """(result file, a function writing its export to a folder) of the task's complete result in `out_dir`."""
     if framework == "lm_eval":
-        found = None
         path = _lm_eval_results(out_dir, task)
-    elif framework in READERS:
-        found = READERS[framework](out_dir, task)
-        path = found[0]
-    else:
+        details = launch_details(out_dir, task, path)
+        return path, lambda task_dir: exporter.export_results(
+            path, task_dir, exclude_tasks=_other_tasks(path, task), model_id_override=model_id,
+            model_name_override=model_name, retrieved_timestamp=retrieved, source_details=details,
+        )
+    if framework not in READERS:
         raise ExportError(f"no EEE conversion for {framework}")
-    return path, found, launch_details(out_dir, task, path)
+    found = READERS[framework](out_dir, task)
+    path = found[0]
+    name, record = _record(task, framework, found, launch_details(out_dir, task, path), model_id, model_name, retrieved)
+    return path, lambda task_dir: _write_record(task_dir, name, record, path)
 
 
 def export_launches(
@@ -336,24 +341,16 @@ def export_launches(
         complete, errors = [], []
         for framework, out_dir in sorted(places):
             try:
-                complete.append((framework, out_dir, *_complete_result(task, framework, out_dir)))
+                complete.append(_complete_result(task, framework, out_dir, model_id, model_name, retrieved))
             except ExportError as error:
                 where = f"{out_dir.relative_to(directory)}: " if len(places) > 1 else ""
                 errors.append(f"{where}{error}")
         if not complete:
             left_out[task] = "; ".join(errors)
             continue
-        framework, out_dir, path, found, details = max(complete, key=lambda result: result[2].stat().st_mtime)
-        task_dir = output_dir / Path(task).stem
+        _, write = max(complete, key=lambda result: result[0].stat().st_mtime)
         try:
-            if found is None:
-                exporter.export_results(
-                    path, task_dir, exclude_tasks=_other_tasks(path, task), model_id_override=model_id,
-                    model_name_override=model_name, retrieved_timestamp=retrieved, source_details=details,
-                )
-            else:
-                name, record = _record(task, framework, found, details, model_id, model_name, retrieved)
-                _write_record(task_dir, name, record, path)
+            write(output_dir / Path(task).stem)
         except ExportError as error:
             left_out[task] = str(error)
         else:

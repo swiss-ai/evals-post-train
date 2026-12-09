@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -20,7 +22,8 @@ def write(path: Path, value: dict) -> None:
 
 def launch(out_dir: Path, framework: str, tasks: str, *argv: str, at: float = LONG_AGO) -> None:
     """Save a launch's settings as the launcher does, as of `at` (before any result is written)."""
-    saved = Path(launch_settings.save(out_dir, framework, tasks, f"scripts/{framework}.sh", list(argv), environ={}))
+    saved = Path(launch_settings.save(out_dir, framework, tasks.split(","), f"scripts/{framework}.sh", list(argv),
+                                      environ={}))
     saved.rename(saved.with_name(f"{at:.6f}.json"))
 
 
@@ -73,20 +76,19 @@ class LaunchSettingsTest(unittest.TestCase):
             self.assertEqual(launch_settings.settings_before(tmp, "a", 300)["argv"], ["--second"])
             self.assertIsNone(launch_settings.settings_before(tmp, "a", 50))
 
-    def test_main_needs_every_flag_and_the_arguments(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            flags = ["--out-dir", tmp, "--framework", "tau2", "--tasks", "airline", "--launcher", "s.sh"]
-            self.assertEqual(launch_settings.main(flags), 2)
-            self.assertEqual(launch_settings.main(flags[:-2] + ["--", "--domain", "airline"]), 2)
-            self.assertEqual(launch_settings.main(flags + ["--", "--domain", "airline"]), 0)
-            ((_, saved),) = launch_settings.launches(tmp)
-            self.assertEqual(saved["argv"], ["--domain", "airline"])
+    def test_main_saves_the_arguments_after_the_separator_as_given(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+            common = ["--out-dir", tmp, "--framework", "inspect", "--launcher", "s.sh"]
+            launcher_args = ["--task", "a", "--", "--epochs", "4"]
+            self.assertEqual(launch_settings.main([*common, "--tasks", "a, b", "--", *launcher_args]), 0)
             task_file = Path(tmp, "tasks.txt")
-            task_file.write_text("a\nb\n")
-            both = flags[:4] + ["--tasks", "a", "--task-file", str(task_file), "--launcher", "s.sh", "--"]
-            self.assertEqual(launch_settings.main(both), 2)
-            self.assertEqual(launch_settings.main(flags[:4] + ["--task-file", str(task_file)] + flags[6:] + ["--"]), 0)
-            self.assertEqual(sorted(saved["tasks"] for _, saved in launch_settings.launches(tmp)), [["a", "b"], ["airline"]])
+            task_file.write_text("c\n")
+            self.assertEqual(launch_settings.main([*common, "--task-file", str(task_file), "--"]), 0)
+            for refused in (common[2:] + ["--tasks", "a"], [*common, "--tasks", "a", "--task-file", str(task_file)]):
+                with self.assertRaises(SystemExit):
+                    launch_settings.main(refused)
+            saved = sorted((s["tasks"], s["argv"]) for _, s in launch_settings.launches(tmp))
+        self.assertEqual(saved, [(["a", "b"], launcher_args), (["c"], [])])
 
 
 class LaunchExportTest(unittest.TestCase):
