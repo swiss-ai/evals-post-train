@@ -146,6 +146,7 @@ GOLD=0
 API_BASE_URL=${API_BASE_URL:-""}
 NO_WANDB=0
 RUN_ARGS=()
+LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
     case "$1" in
@@ -227,6 +228,9 @@ export EVALSCOPE_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
 # shellcheck source=scripts/common/preflight.sh
 source scripts/common/preflight.sh
 preflight_done
+# Not for --gold: the reference patches are no model's result.
+[[ "$GOLD" == "1" ]] || python3 -m scripts.common.launch_settings --out-dir "$WORK_DIR" --framework evalscope \
+    --tasks "$BENCHMARK" --launcher scripts/evalscope/run_evalscope_eval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"} || exit 1
 
 if [[ "${SKIP_INSTALL:-0}" == "1" ]]; then
     PY=python3

@@ -151,6 +151,7 @@ source scripts/common/secrets.sh
 [[ -n "${CSCS_SERVING_API:-}" ]] && export CSCS_SERVING_API
 
 # --- Argument parsing ---
+LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 EVAL_MODE=""
 if (( $# > 0 )) && [[ "$1" != --* ]]; then
     EVAL_MODE=$1
@@ -552,6 +553,12 @@ echo "  Chat:   $APPLY_CHAT_TEMPLATE"
 [[ -n "$HARNESS_BRANCH" ]] && echo "  Harness branch: $HARNESS_BRANCH"
 echo "  W&B:    $WANDB_ENTITY/$WANDB_PROJECT"
 echo "======================================"
+
+# In the run's folder, as submit_evaluation names it.
+[[ -f "$TASKS" ]] && LAUNCH_TASKS=(--task-file "$TASKS") || LAUNCH_TASKS=(--tasks "$TASKS")
+[[ "$EVAL_DRY_RUN" == "true" ]] || python3 -m scripts.common.launch_settings \
+    --out-dir "$RUN_DIR/results/lm_eval/$WANDB_ENTITY/$WANDB_PROJECT/$MODEL_NAME" --framework lm_eval "${LAUNCH_TASKS[@]}" \
+    --launcher scripts/lm_eval_harness/launch_evaluations.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"} || exit 1
 
 source scripts/lm_eval_harness/evaluation_orchestrator.sh
 submit_evaluation "$MODEL_PATH" "$MODEL_NAME"

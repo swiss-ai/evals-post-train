@@ -1,45 +1,66 @@
-"""EEE records of a suite run: one export per suite row, with the row's suite settings in its metadata.
+"""EEE records of launches: one export per task, with the settings its launch was given in its metadata.
 
-A run folder (scripts/common/artifacts.py) holds a model's results under results/<framework>/. lm_eval rows go
-through exporter.export_results; the other frameworks' results become one record per row here. A row without a
-complete result is left out and reported, never exported as a score. Local only, like the exporter.
-
-The suite settings are the ones the launch saved (scripts/common/suites/settings.py): a result without them is
-left out.
+Every launcher saves what it was given in its output folder (scripts/common/launch_settings.py); those settings are
+what a record says about the run, and they name the folder's framework and tasks. lm_eval tasks go through
+exporter.export_results; the other frameworks' results become one record per task here. A task without a complete
+result is left out and reported, never exported as a score. Of several complete results of a task (in several
+output folders) the newest is taken. A result without the settings of its launch is left out. Local only, like the
+exporter.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import math
+import os
+import shlex
 import time
 from pathlib import Path
 from typing import Any
 
-from scripts.common import suites
+from scripts.common import launch_settings
 from scripts.custom.bfcl import CATEGORIES
-from scripts.common.suites.settings import settings_before
 from scripts.results.eval_export import exporter
 from scripts.results.eval_export.exporter import ExportError
 
-# Metric names (their last part) where less is better; every other metric of these rows is a success rate.
+# Metric names (their last part) where less is better; every other metric of these tasks is a success rate.
 LOWER_IS_BETTER = ("incorrect", "not_attempted")
 # lm-eval's shares of samples that failed for another reason than the model: requests, miniF2F's Lean checks.
 FAILURES = ("generation_request_failed", "sample_server_error")
-# Rows whose scorer counts a judge reply it cannot use against the model, without a trace in the results: not
+# Tasks whose scorer counts a judge reply it cannot use against the model, without a trace in the results: not
 # publishable until the scorer reports it.
 UNCHECKED_JUDGE = ("ltb_v1", "multijail", "simpleqa_verified_gateway")
+# Not output folders, nor holding any (jobs: the Harbor trials of a run from before launch settings were saved).
+SKIP = ("eee_export", "logs", "jobs")
 
 
-def suite_details(suite: dict, setup_name: str, bench: dict, run_dir: Path, result: Path) -> dict[str, str]:
-    """The suite settings the launch of a result saved in the run folder."""
-    saved = settings_before(run_dir, bench["task"], result.stat().st_mtime)
+def launch_details(out_dir: Path, task: str, result: Path) -> dict[str, str]:
+    """What the launch of a result was given, from its output folder: the record's additional_details."""
+    saved = launch_settings.settings_before(out_dir, task, result.stat().st_mtime)
     if saved is None:
-        raise ExportError("no suite settings saved by its launch")
-    details = exporter._read_json(saved)
-    if (details.get("suite"), details.get("suite_setup")) != (suite["name"], setup_name):
-        raise ExportError(f"the run was launched as suite {details.get('suite')}, setup {details.get('suite_setup')}")
-    return details
+        raise ExportError("no settings saved by its launch")
+    details = {
+        "launch_framework": saved["framework"],
+        "launch_tasks": ",".join(saved["tasks"]),
+        "launch_command": shlex.join([saved["launcher"], *saved["argv"]]),
+        "launch_env": json.dumps(saved["env"], sort_keys=True),
+        "launch_commit": saved.get("commit") or "unknown",
+    }
+    return {key: value for key, value in details.items() if value not in ("", "{}")}
+
+
+def out_dirs(directory: Path) -> list[Path]:
+    """The output folders of launches in `directory` (itself, or below): those holding launch settings. Not searched
+    below one, so a Harbor run's trials are not walked."""
+    found = []
+    for root, dirs, _ in os.walk(directory):
+        if launch_settings.FOLDER in dirs:
+            found.append(Path(root))
+            dirs.clear()
+        else:
+            dirs[:] = [name for name in dirs if name not in SKIP]
+    return sorted(found)
 
 
 def _newest(paths, what: str) -> Path:
@@ -49,13 +70,13 @@ def _newest(paths, what: str) -> Path:
     return found[-1]
 
 
-def _lm_eval_results(run_dir: Path, task: str) -> Path:
+def _lm_eval_results(out_dir: Path, task: str) -> Path:
     """The newest results file of the task from a run without --limit."""
     full = []
-    for path in (run_dir / "results" / "lm_eval").rglob("results_*.json"):
+    for path in out_dir.rglob("results_*.json"):
         try:
             raw = exporter._read_json(path)
-        except ExportError:  # cut off by a killed job or a full disk: no result, and maybe another row's
+        except ExportError:  # cut off by a killed job or a full disk: no result, and maybe another task's
             continue
         if task in raw.get("results", {}) and raw.get("config", {}).get("limit") is None:
             full.append(path)
@@ -68,7 +89,7 @@ def _lm_eval_results(run_dir: Path, task: str) -> Path:
 
 
 def _other_tasks(path: Path, task: str) -> set[str]:
-    """What a results file holds besides the row's task and its subtasks: not this row's to export."""
+    """What a results file holds besides the task and its subtasks: not this export's."""
     raw = exporter._read_json(path)
     try:
         _, subtasks = exporter._group_descendants(raw, task)
@@ -77,10 +98,11 @@ def _other_tasks(path: Path, task: str) -> set[str]:
     return set(raw["results"]) - subtasks - {task}
 
 
-# Each reader returns (file read, library, version, metrics, number of samples, counts) of one row's folder.
+# Each reader returns (file read, library, version, metrics, number of samples, counts) of a task in a launch's
+# output folder.
 
-def _harbor(row_dir: Path, task: str):
-    path = _newest(row_dir.glob("summary.json"), "summary.json")
+def _harbor(out_dir: Path, task: str):
+    path = _newest(out_dir.glob("summary.json"), "summary.json")
     summary = exporter._read_json(path)
     result = summary.get("benchmarks", {}).get(task)
     if result is None:
@@ -98,11 +120,13 @@ def _harbor(row_dir: Path, task: str):
     return path, "harbor", summary.get("harbor_version"), metrics, (result.get("n_scored") or 0) // attempts, counts
 
 
-def _bfcl(row_dir: Path, task: str):
+def _bfcl(out_dir: Path, task: str):
     from scripts.results.bfcl_wandb_utils import create_model_evaluation_from_bfcl_run
 
-    path = _newest(row_dir.glob("summary.json"), "summary.json")
+    path = _newest(out_dir.glob("summary.json"), "summary.json")
     summary = exporter._read_json(path)
+    if f"bfcl_{summary.get('version')}" != task:
+        raise ExportError(f"{path} is of bfcl_{summary.get('version')}")
     if summary.get("num_tasks"):
         raise ExportError("a --limit run")
     missing = set(CATEGORIES.get(summary.get("version"), ())) - set(summary.get("categories", {}))
@@ -113,7 +137,7 @@ def _bfcl(row_dir: Path, task: str):
     failed = (summary.get("inference_errors") or {}).get("by_cause", {}).get("other")
     if failed:
         raise ExportError(f"incomplete: {failed} entries failed for a reason that is not the model's")
-    evaluation, _ = create_model_evaluation_from_bfcl_run("", row_dir)
+    evaluation, _ = create_model_evaluation_from_bfcl_run("", out_dir)
     values = {metric.name: metric.score for metric in evaluation.tasks[0].metrics}
     counts = {name: values.pop(name) for name in list(values) if name.startswith("n_")}
     for name, score in (summary.get("v4_without_web_search") or {}).items():
@@ -124,14 +148,18 @@ def _bfcl(row_dir: Path, task: str):
     return path, "bfcl-eval", None, values, samples, counts
 
 
-def _tau2(row_dir: Path, task: str):
+def _tau2(out_dir: Path, task: str):
     from scripts.custom.tau2_summary import summarize_results
     from scripts.results.tau2_wandb_utils import create_model_evaluation_from_tau2_run
 
-    full = (found for found in row_dir.rglob("results.json")
+    full = (found for found in out_dir.rglob("results.json")
             if not found.parent.with_name(f"{found.parent.name}.limit").exists())
-    path = _newest(full, "results.json of a run without --limit")
-    data = exporter._read_json(path)
+    for path in sorted(full, key=lambda found: found.stat().st_mtime, reverse=True):
+        data = exporter._read_json(path)
+        if data.get("info", {}).get("environment_info", {}).get("domain_name") == task:
+            break
+    else:
+        raise ExportError(f"no results.json of {task} from a run without --limit")
     info = data.get("info", {})
     trials = info.get("num_trials") or 1
     if not data.get("tasks"):
@@ -148,21 +176,22 @@ def _tau2(row_dir: Path, task: str):
     return path, "tau2", info.get("git_commit"), values, counts.get("n_tasks"), counts
 
 
-def _inspect(row_dir: Path, task: str):
+def _inspect(out_dir: Path, task: str):
     try:
         from inspect_ai.log import read_eval_log
     except ImportError as error:
         raise ExportError("reading .eval logs needs inspect_ai: run the export where it is installed") from error
 
-    for path in sorted(row_dir.rglob("*.eval"), key=lambda found: found.stat().st_mtime, reverse=True):
+    for path in sorted(out_dir.rglob("*.eval"), key=lambda found: found.stat().st_mtime, reverse=True):
         try:
             log = read_eval_log(str(path), header_only=True)
-        except Exception as error:  # a cut-off log fails in many ways; it must not end the other rows' export
+        except Exception as error:  # a cut-off log fails in many ways; it must not end the other tasks' export
             raise ExportError(f"cannot read {path.name}: {error}") from error
-        if log.eval.config.limit is None:
+        # Inspect names a task after its function: a task file's is the file's name.
+        if log.eval.task.rsplit("/", 1)[-1] == Path(task).stem and log.eval.config.limit is None:
             break
     else:
-        raise ExportError("no .eval log of a run without --limit")
+        raise ExportError("no .eval log of the task from a run without --limit")
     if log.status != "success":
         raise ExportError(f"{path.name} ended with status {log.status}")
     if log.results.completed_samples < log.results.total_samples:
@@ -180,11 +209,12 @@ def _inspect(row_dir: Path, task: str):
 READERS = {"harbor": _harbor, "bfcl": _bfcl, "tau2": _tau2, "inspect": _inspect}
 
 
-def _record(bench: dict, found, details: dict, model_id: str, model_name: str, retrieved: str) -> tuple[str, dict[str, Any]]:
+def _record(task: str, framework: str, found, details: dict, model_id: str, model_name: str,
+            retrieved: str) -> tuple[str, dict[str, Any]]:
     """(benchmark name, EEE record) of what a reader found."""
     path, library, version, metrics, samples, counts = found
-    name = Path(bench["task"]).stem.replace(".", "_")
-    if bench["framework"] == "tau2":
+    name = Path(task).stem.replace(".", "_")
+    if framework == "tau2":
         name = f"tau2_{name}"
     timestamp = exporter._epoch_string(None, path.stat().st_mtime)
     results = []
@@ -203,7 +233,7 @@ def _record(bench: dict, found, details: dict, model_id: str, model_name: str, r
                 "metric_name": metric,
                 "lower_is_better": metric.rsplit("/", 1)[-1] in LOWER_IS_BETTER,
                 "score_type": "continuous",
-                # Every metric of these rows is a rate; a score outside leaves the row out.
+                # Every metric of these tasks is a rate; a score outside leaves the task out.
                 "min_score": 0.0,
                 "max_score": 1.0,
             },
@@ -263,47 +293,67 @@ def _write_record(output_dir: Path, name: str, record: dict, source: Path) -> No
     })
 
 
-def export_suite(
-    suite_name: str,
-    setup_name: str,
-    run_dir: Path,
+def _complete_result(task: str, framework: str, out_dir: Path):
+    """(result file, what the reader found, launch details) of the task's complete result in `out_dir`."""
+    if framework == "lm_eval":
+        found = None
+        path = _lm_eval_results(out_dir, task)
+    elif framework in READERS:
+        found = READERS[framework](out_dir, task)
+        path = found[0]
+    else:
+        raise ExportError(f"no EEE conversion for {framework}")
+    return path, found, launch_details(out_dir, task, path)
+
+
+def export_launches(
+    directory: Path,
     model_id: str,
     model_name: str | None = None,
 ) -> tuple[Path, list[str], dict[str, str]]:
-    """Export every row of the suite that has a complete result in `run_dir` to <output dir>/<row>/.
+    """Export every task launched in `directory` (a run folder, or one launch's output folder) that has a complete
+    result to <output dir>/<task>/.
 
-    The output dir is a new <run_dir>/eee_export/<time>/, so no earlier export's records are in it.
+    The output dir is a new <directory>/eee_export/<time>/, so no earlier export's records are in it.
     Returns (the output dir, the tasks exported, {task left out: why})."""
-    suite = suites.load(suite_name)
-    suites.setup(suite, setup_name)
-    if not run_dir.is_dir():
-        raise ExportError(f"Run folder does not exist: {run_dir}")
+    if not directory.is_dir():
+        raise ExportError(f"Folder does not exist: {directory}")
     if not exporter._looks_like_hf_id(model_id):
         raise ExportError(f"--model-id must be owner/model, got {model_id!r}")
     model_name = model_name or model_id.split("/", 1)[1]
     retrieved = exporter._epoch_string(None, time.time())
-    output_dir = run_dir / "eee_export" / time.strftime("%Y%m%d-%H%M%S")
+    output_dir = directory / "eee_export" / time.strftime("%Y%m%d-%H%M%S")
+    launched: dict[str, set[tuple[str, Path]]] = {}
+    for out_dir in out_dirs(directory):
+        for _, saved in launch_settings.launches(out_dir):
+            for task in saved["tasks"]:
+                launched.setdefault(task, set()).add((saved["framework"], out_dir))
     exported, left_out = [], {}
-    for bench in suite["benchmarks"]:
-        task, framework = bench["task"], bench["framework"]
-        row = Path(task).stem
+    for task, places in sorted(launched.items()):
+        if Path(task).stem in UNCHECKED_JUDGE:
+            left_out[task] = "its judge's failures count against the model and cannot be detected"
+            continue
+        complete, errors = [], []
+        for framework, out_dir in sorted(places):
+            try:
+                complete.append((framework, out_dir, *_complete_result(task, framework, out_dir)))
+            except ExportError as error:
+                where = f"{out_dir.relative_to(directory)}: " if len(places) > 1 else ""
+                errors.append(f"{where}{error}")
+        if not complete:
+            left_out[task] = "; ".join(errors)
+            continue
+        framework, out_dir, path, found, details = max(complete, key=lambda result: result[2].stat().st_mtime)
+        task_dir = output_dir / Path(task).stem
         try:
-            if row in UNCHECKED_JUDGE:
-                raise ExportError("its judge's failures count against the model and cannot be detected")
-            if framework == "lm_eval":
-                results = _lm_eval_results(run_dir, task)
-                details = suite_details(suite, setup_name, bench, run_dir, results)
+            if found is None:
                 exporter.export_results(
-                    results, output_dir / row, exclude_tasks=_other_tasks(results, task), model_id_override=model_id,
+                    path, task_dir, exclude_tasks=_other_tasks(path, task), model_id_override=model_id,
                     model_name_override=model_name, retrieved_timestamp=retrieved, source_details=details,
                 )
-            elif framework in READERS:
-                found = READERS[framework](run_dir / "results" / framework / task, task)
-                details = suite_details(suite, setup_name, bench, run_dir, found[0])
-                name, record = _record(bench, found, details, model_id, model_name, retrieved)
-                _write_record(output_dir / row, name, record, found[0])
             else:
-                raise ExportError(f"no EEE conversion for {framework}")
+                name, record = _record(task, framework, found, details, model_id, model_name, retrieved)
+                _write_record(task_dir, name, record, path)
         except ExportError as error:
             left_out[task] = str(error)
         else:

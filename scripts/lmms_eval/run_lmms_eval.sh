@@ -53,6 +53,7 @@ NUM_CONCURRENT=64
 MAX_NEW_TOKENS=16384
 SEED=1234
 SAMPLING_ARGS=(--framework lmms_eval --format json)
+LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
     case "$1" in
@@ -115,6 +116,8 @@ export HF_TOKEN
 # shellcheck source=scripts/common/preflight.sh
 source scripts/common/preflight.sh
 preflight_done
+python3 -m scripts.common.launch_settings --out-dir "$WORKDIR" --framework lmms_eval --tasks "$TASK" \
+    --launcher scripts/lmms_eval/run_lmms_eval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"} || exit 1
 
 # shellcheck source=scripts/lmms_eval/fetch_lmms_eval.sh
 source scripts/lmms_eval/fetch_lmms_eval.sh

@@ -140,6 +140,8 @@ GOLD=0
 API_BASE_URL=${API_BASE_URL:-""}
 NO_WANDB=0
 RUN_ARGS=()
+BENCHMARKS=""
+LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
     case "$1" in
@@ -154,7 +156,8 @@ while (( $# > 0 )); do
         --wandb-entity) WANDB_ENTITY=$2; shift 2 ;;
         --wandb-project) WANDB_PROJECT=$2; shift 2 ;;
         --no-wandb) NO_WANDB=1; shift ;;
-        --benchmark|--agent|--agent-kwarg|--agent-env|--agent-network|--limit|--task|--max-concurrency|--attempts|--pass-at-k|--timeout-multiplier|\
+        --benchmark) BENCHMARKS=$2; RUN_ARGS+=("$1" "$2"); shift 2 ;;
+        --agent|--agent-kwarg|--agent-env|--agent-network|--limit|--task|--max-concurrency|--attempts|--pass-at-k|--timeout-multiplier|\
         --temperature|--top-p|--top-k|--min-p|--repetition-penalty|--sampling-profile|--sampling-config)
             RUN_ARGS+=("$1" "$2"); shift 2 ;;
         --enable-thinking|--no-enable-thinking|--model-tunnel) RUN_ARGS+=("$1"); shift ;;
@@ -236,6 +239,9 @@ else
 fi
 
 mkdir -p "$WORK_DIR"
+# Not for --gold: the reference solutions are no model's result.
+(( GOLD )) || python3 -m scripts.common.launch_settings --out-dir "$WORK_DIR" --framework harbor --tasks "$BENCHMARKS" \
+    --launcher scripts/harbor/run_harbor_eval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"} || exit 1
 CMD=("$PY" -m scripts.harbor.run "${MODEL_ARGS[@]}" --out-dir "$WORK_DIR" --sandbox "$SANDBOX"
      ${RUN_ARGS[@]+"${RUN_ARGS[@]}"})
 echo "Running: ${CMD[*]}"

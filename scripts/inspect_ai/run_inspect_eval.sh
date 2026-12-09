@@ -146,6 +146,7 @@ SAMPLING_TEMPERATURE_FLAG=""; SAMPLING_TOP_P_FLAG=""; SAMPLING_TOP_K_FLAG=""
 SAMPLING_MIN_P_FLAG=""; SAMPLING_REPETITION_PENALTY_FLAG=""
 SAMPLING_PROFILE_FLAG=""; SAMPLING_CONFIG_FLAG=""
 THINKING_ENABLE_FLAG=""; THINKING_EFFORT_FLAG=""
+LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
     case "$1" in
@@ -245,6 +246,8 @@ source scripts/common/preflight.sh
 preflight_done
 
 mkdir -p "$LOGS_DIR"
+python3 -m scripts.common.launch_settings --out-dir "$LOGS_DIR" --framework inspect --tasks "$TASKS" \
+    --launcher scripts/inspect_ai/run_inspect_eval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"} || exit 1
 
 # Snapshot existing .eval logs so the W&B upload below (if requested) only picks up logs this
 # run produces, not ones already sitting in $LOGS_DIR from a previous run against the same name.

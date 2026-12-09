@@ -132,6 +132,7 @@ WORKDIR=""
 SAMPLING_ARGS=(--framework tau2 --format litellm --warn-greedy)
 THINKING_ARGS=(--format json)
 EXTRA_ARGS=()
+LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
     case "$1" in
@@ -329,6 +330,8 @@ eval "$ARTIFACTS_OUT"
 WORKDIR=${WORKDIR:-"$RUN_DIR/results/tau2/${SLURM_JOB_ID:-$(date +%Y%m%d-%H%M%S)}"}
 VIEW="$WORKDIR/tau2-data"
 mkdir -p "$VIEW"
+python3 -m scripts.common.launch_settings --out-dir "$WORKDIR" --framework tau2 --tasks "$DOMAIN" \
+    --launcher scripts/custom/run_tau2_bench.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"} || exit 1
 VIEW=$(cd "$VIEW" && pwd)  # absolute: tau2 runs from the checkout, so a relative --out-dir would point elsewhere
 for entry in "$CHECKOUT"/data/* "$CHECKOUT"/data/.[!.]*; do
     [[ -e "$entry" && "$(basename "$entry")" != simulations ]] && ln -sfn "$entry" "$VIEW/"

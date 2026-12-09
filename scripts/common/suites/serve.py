@@ -15,7 +15,7 @@ API_PLACEHOLDER = "__EVAL_API_BASE_URL__"
 EXPORT_PYTHON = "/opt/inspect-venv/bin/python"
 
 
-def export_command(suite, suite_ref, setup_name, served, limit=None, artifacts_dir=None):
+def export_command(suite, setup_name, served, limit=None, artifacts_dir=None):
     """The command that writes the EEE records of the setup's run folder after its rows (docs/results.md), or None:
     for a --limit run, whose results are never exported, and for a setup without a model_id."""
     model_id = setup(suite, setup_name).get("model_id")
@@ -23,8 +23,7 @@ def export_command(suite, suite_ref, setup_name, served, limit=None, artifacts_d
         return None
     root = artifacts.artifacts_dir(artifacts_dir or suite.get("artifacts_dir"), below=suite["name"])
     run_dir = os.path.join(root, artifacts.model_serve_id(served, served))
-    return shlex.join([EXPORT_PYTHON, "scripts/results/export_eval_results.py", "suite", suite_ref, "--setup", setup_name,
-                       "--run-dir", run_dir, "--model-id", model_id])
+    return shlex.join([EXPORT_PYTHON, "scripts/results/export_eval_results.py", "launches", run_dir, "--model-id", model_id])
 
 
 def eval_commands(suite, setup_name, served, frameworks=(), tasks=(), limit=None, no_wandb=False, helper_url=None, fetch=False,
