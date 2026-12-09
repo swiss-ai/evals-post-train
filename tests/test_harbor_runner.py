@@ -513,6 +513,7 @@ class SummaryTest(unittest.TestCase):
         timed_out = "litellm.exceptions.Timeout"
         server = "litellm.exceptions.InternalServerError"
         never_ends = failed(timed_out, 1, True) + failed(timed_out, 2, False)
+        reply = "\nAgent Action ───────────────────────────────\n"  # what its console prints for each reply
         overflow = "This model's maximum context length is 32768 tokens"
         with tempfile.TemporaryDirectory() as d:
             # done, stuck or at its step limit: OpenHands exits 0, the reward is the model's
@@ -531,6 +532,12 @@ class SummaryTest(unittest.TestCase):
             self.assertEqual(error(d, crashed, log=failed(timed_out, 1, True)), crashed)  # then crashed otherwise
             self.assertEqual(error(d, crashed, "ConnectError"), crashed)
             self.assertEqual(error(d, timeout, log=failed(server, 1, True)), timeout)
+            # only the requests since its last reply: a server error it got past is not why it stopped
+            self.assertIsNone(error(d, crashed, log=failed(server, 1, True) + reply + never_ends))
+            self.assertIsNone(error(d, timeout, log=failed(server, 1, True) + reply))
+            self.assertEqual(error(d, timeout, log=reply + failed(server, 1, True)), timeout)
+            # another agent's trial is not judged by an OpenHands log
+            self.assertEqual(error(d, crashed, agent="mini-swe-agent", log=never_ends), crashed)
             self.assertEqual(error(d, timeout, agent="opencode"), timeout)  # no log to go by
             # The words in the task, not in what the agent printed.
             self.assertEqual(error(d, crashed, f"fix '{overflow}'\nstdout: killed\nstderr: "), crashed)

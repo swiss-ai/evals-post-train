@@ -16,8 +16,8 @@ OOM-killed, the build replay failed, the cluster API dropped out) is an evaluati
 not a wrong answer: it is listed under evaluation_errors and the run exits non-zero. Harbor
 also has the verifier grade what a failed agent left behind. A trial that did not pass is an
 evaluation error too if the agent exited with an error other than a context overflow or
-(OpenHands) a request timeout without server errors, or if it timed out because the server
-failed (OpenHands: only without a reply) (infrastructure_failure). A rerun into the same work dir runs the evaluation errors
+(OpenHands) a request timeout without server errors since its last reply, or if it timed out
+because the server failed (OpenHands: after its last reply) (infrastructure_failure). A rerun into the same work dir runs the evaluation errors
 again; their folders are moved to <work-dir>/rerun/<benchmark>/<time>/.
 
 --gold runs Harbor's oracle agent (each task's reference solution) instead of a model: a
@@ -28,7 +28,6 @@ document tasks whose reference solution does not, e.g. flaky tests).
 from __future__ import annotations
 
 import argparse
-import ast
 import asyncio
 import glob
 import json
@@ -45,7 +44,7 @@ import time
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from urllib.parse import urlsplit
 
@@ -431,7 +430,7 @@ def merge_config(base: dict, over: dict) -> dict:
     }
 
 
-def openhands_kwargs(args, kwargs, explicit, values, thinking_values, chosen) -> List[str]:
+def openhands_kwargs(kwargs, explicit, values, thinking_values, chosen) -> List[str]:
     """OpenHands' --ak entries: the same sampling profile and thinking flags as terminus-2 gets. The
     temperature and reasoning effort are options of Harbor's agent; top_p and top_k are settings of the
     SDK's LLM, in its `config`, and the other samplers and the chat-template switches go in that config's
@@ -440,7 +439,8 @@ def openhands_kwargs(args, kwargs, explicit, values, thinking_values, chosen) ->
     reasoning effort only to models it knows, and drops the samplers of a model with one. Over the sampling
     defaults the user's own --agent-kwarg (their own config included) wins; the sampling flags win over both.
     The user's config can also have the SDK send each earlier reply's reasoning back:
-    {"capability_overrides": {"send_reasoning_content": true}}."""
+    {"capability_overrides": {"send_reasoning_content": true}}. The agent reads its endpoint from
+    OPENAI_BASE_URL (harbor_env), the tunnel's end with --model-tunnel."""
     from scripts.common import sampling, thinking
 
     config = {**json.loads(kwargs.pop("config", None) or "{}"), **json.loads(kwargs.pop("model_info", None) or "{}")}
@@ -450,7 +450,7 @@ def openhands_kwargs(args, kwargs, explicit, values, thinking_values, chosen) ->
         if name in explicit:
             target.pop(name, None)
         if name in values and name not in target:
-            target[name] = str(values[name]) if target is kwargs else values[name]
+            target[name] = values[name]
     overrides = dict(config.get("capability_overrides") or {})
     overrides.setdefault("supports_sampling_params", True)
     if "reasoning_effort" in thinking_values:
@@ -461,7 +461,7 @@ def openhands_kwargs(args, kwargs, explicit, values, thinking_values, chosen) ->
     if chosen and (warning := sampling.greedy_warning(values)):
         print(warning, file=sys.stderr)
     kwargs["config"] = json.dumps(config, separators=(",", ":"))
-    return tunnel_agent_kwargs(args, [f"{key}={value}" for key, value in kwargs.items()])
+    return [f"{key}={value}" for key, value in kwargs.items()]
 
 
 def agent_kwargs(args: argparse.Namespace) -> List[str]:
@@ -505,7 +505,7 @@ def agent_kwargs(args: argparse.Namespace) -> List[str]:
             reasoning_effort=args.reasoning_effort,
         )
         if args.agent == OPENHANDS:
-            return openhands_kwargs(args, kwargs, explicit, values, thinking_values, chosen)
+            return openhands_kwargs(kwargs, explicit, values, thinking_values, chosen)
         if args.agent == "opencode":
             return tunnel_agent_kwargs(args, opencode_kwargs(args, list(args.agent_kwarg), values, thinking_values, chosen))
         if "temperature" in explicit:
@@ -566,7 +566,8 @@ def harbor_command(args: argparse.Namespace, name: str, jobs_dir: Path) -> List[
     cmd += ["-n", str(args.max_concurrency), "-k", str(args.attempts), "--timeout-multiplier", str(args.timeout_multiplier)]
     for kv in agent_kwargs(args):
         cmd += ["--ak", kv]
-    for kv in [*(OPENHANDS_ENV if args.agent == OPENHANDS and not args.gold else ()), *args.agent_env]:
+    envs = [*OPENHANDS_ENV, *args.agent_env] if args.agent == OPENHANDS and not args.gold else args.agent_env
+    for kv in envs:
         cmd += ["--ae", kv]
     cmd += ["--env", ENVIRONMENTS[args.sandbox]]
     return cmd
@@ -670,23 +671,21 @@ AGENT_EXIT_ERRORS = (
     "ApiConnectionError", "AgentAuthenticationError", "ModelNotFoundError", "UnsupportedModelParametersError",
     "NetworkConnectionError", "UnknownApiError",
 )
-# Each failed model request, as the OpenHands SDK logs it (a JSON line, OPENHANDS_ENV). It stops with exit code 0 only where the model
-# made it stop (done, stuck in a loop, its step limit); a request that still fails after its retries ends
-# the run with an error.
+# OpenHands stops with exit code 0 only where the model made it stop (done, stuck in a loop, its step limit); a
+# request that still fails after its retries ends the run with an error. Each failed request is a line of its
+# log (JSON, OPENHANDS_ENV). A request timeout is a reply that never ended: the model's, unless the server was
+# failing as well.
 OPENHANDS_FAILED_REQUEST = re.compile(r"LLM request failed: exception_type=(\S+) .*? will_retry=(\w+)")
-# A request timeout is a reply that never ended: the model's, unless the server was failing as well.
 OPENHANDS_TIMEOUT = "litellm.exceptions.Timeout"
+# What its console prints for each reply it got (it writes its trajectory, with the token counts, only at the end).
+OPENHANDS_REPLY = "Agent Action ─"
 
 
-def openhands_server_failing(log: str) -> bool:
-    """Whether a model request OpenHands made failed other than by timing out."""
-    return any(kind != OPENHANDS_TIMEOUT for kind, _ in OPENHANDS_FAILED_REQUEST.findall(log))
-
-
-def openhands_reply_never_ended(log: str) -> bool:
-    """Whether OpenHands stopped on a request that timed out once more than it retries, with no other failures."""
-    failed = OPENHANDS_FAILED_REQUEST.findall(log)
-    return bool(failed) and failed[-1] == (OPENHANDS_TIMEOUT, "False") and not openhands_server_failing(log)
+def openhands_failed_requests(trial_dir: Path) -> List[Tuple[str, str]]:
+    """(exception type, will_retry) of each model request that OpenHands made after its last reply and that failed."""
+    log_file = trial_dir / "agent" / "openhands_sdk.txt"
+    log = log_file.read_text(errors="replace") if log_file.exists() else ""
+    return OPENHANDS_FAILED_REQUEST.findall(log.rpartition(OPENHANDS_REPLY)[2])
 
 
 def opencode_server_failing(trial: Dict[str, Any], trial_dir: Path) -> bool:
@@ -721,24 +720,27 @@ def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[s
     rewards = (trial.get("verifier_result") or {}).get("rewards")
     if not rewards or rewards.get("reward"):
         return None
-    log_file = trial_dir / "agent" / "openhands_sdk.txt"
-    log = log_file.read_text(errors="replace") if log_file.exists() else ""
+    agent = (trial.get("agent_info") or {}).get("name")
+    failed = openhands_failed_requests(trial_dir) if agent == OPENHANDS else []
+    server_failing = any(kind != OPENHANDS_TIMEOUT for kind, _ in failed)
     error = trial.get("exception_info") or {}
     kind = error.get("exception_type")
     if kind == "AgentTimeoutError":
-        if (trial.get("agent_info") or {}).get("name") == "opencode":
+        if agent == "opencode":
             return kind if opencode_server_failing(trial, trial_dir) else None
         if (trial.get("agent_result") or {}).get("n_output_tokens"):
             return None
-        # No finished reply: a model that never stops, unless the server was failing.
-        return kind if openhands_server_failing(log) else None
+        # A model that never stops, unless the server was failing (OpenHands: since its last reply).
+        return kind if server_failing else None
     if kind not in AGENT_EXIT_ERRORS:  # none, or raised after the agent was done (e.g. closing the sandbox)
         return None
     # After the command, which quotes the task.
     output = (error.get("exception_message") or "").rsplit("\nstdout: ", 1)[-1]
     if CONTEXT_OVERFLOW.search(f"{kind} {output}"):
         return None
-    return None if openhands_reply_never_ended(log) else kind
+    # OpenHands gave up on a request that timed out once more than it retries: a reply that never ended.
+    never_ended = failed[-1:] == [(OPENHANDS_TIMEOUT, "False")] and not server_failing
+    return None if never_ended else kind
 
 
 def evaluation_error(trial: Dict[str, Any], missing_reward_is_zero: bool, trial_dir: Path) -> Optional[str]:
