@@ -101,8 +101,8 @@ The binary metrics used for correctness classification are defined in `BINARY_ME
 
 ### A suite run
 
-A [`suites serve` or `evaluate`](suites.md) job runs this itself after a setup's rows, with the setup's `model_id`.
-By hand, e.g. after `suites run`:
+[`suites run`, `serve` and `evaluate`](suites.md) run this themselves after a setup's rows, with the setup's `model_id`.
+By hand:
 
 ```bash
 python scripts/results/export_eval_results.py suite apertus2/chonk/posttrain/sft \

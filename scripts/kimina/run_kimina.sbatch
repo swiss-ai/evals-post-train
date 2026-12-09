@@ -99,8 +99,14 @@ init_repls=$("$LOCKED_VENV/bin/python" -c 'import json, sys; print(json.dumps({s
 ) &
 server_pid=$!
 
+# Asked with the venv's Python, never through a proxy: curl is not on every node or image (the evaluation image
+# has none).
+answers() {
+    "$LOCKED_VENV/bin/python" -c 'import sys, urllib.request as u
+u.build_opener(u.ProxyHandler({})).open(sys.argv[1], timeout=5)' "http://127.0.0.1:$KIMINA_PORT/health" 2>/dev/null
+}
 started=$SECONDS
-until curl -sf --noproxy '*' "http://127.0.0.1:$KIMINA_PORT/health" >/dev/null; do
+until answers; do
     kill -0 "$server_pid" 2>/dev/null || die "The server exited during start-up."
     (( SECONDS - started < 900 )) || die "The server did not answer within 900 s."
     sleep 2

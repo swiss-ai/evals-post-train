@@ -12,6 +12,8 @@ effort); without a switch, --reasoning-effort none is "non_thinking" and any oth
 "thinking"; neither flag means no mode.
 
     python -m scripts.common.sampling --framework inspect --top-p none --format json
+
+Python 3.6 syntax: an lm-eval job that samples imports this with the node's own `python3`.
 """
 
 import argparse
@@ -185,7 +187,8 @@ def main(argv=None):
         )
     except ValueError as exc:
         raise SystemExit(f"Error: {exc}") from exc
-    if args.warn_greedy and (warning := greedy_warning(values)):
+    warning = greedy_warning(values) if args.warn_greedy else None
+    if warning:
         print(warning, file=sys.stderr)
     serialized = json.dumps(values, sort_keys=True)
     if args.output:
