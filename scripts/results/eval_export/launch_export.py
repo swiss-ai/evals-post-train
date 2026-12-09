@@ -166,10 +166,9 @@ def _tau2(out_dir: Path, task: str):
     if not data.get("tasks"):
         raise ExportError(f"{path} lists no tasks, so it cannot be checked for completeness")
     _, problems = summarize_results(data, trials, len(data["tasks"]) * trials)
-    if not problems:
-        evaluation, _, _ = create_model_evaluation_from_tau2_run("", path, trials)
     if problems:
         raise ExportError(f"incomplete: {len(problems)} problems, first: {problems[0]}")
+    evaluation, _, _ = create_model_evaluation_from_tau2_run("", path, trials)
     # Not the scores that leave out the model's own failures.
     values = {metric.name: metric.score for metric in evaluation.tasks[0].metrics
               if not metric.name.endswith("_excluding_agent_failures")}
