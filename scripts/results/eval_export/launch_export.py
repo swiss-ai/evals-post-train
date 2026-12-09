@@ -214,7 +214,9 @@ def _lmms_eval(out_dir: Path, task: str):
     # lmms-eval's metric names end in their filter, "none" when there is none.
     values = {name.removesuffix(",none").replace(",", "/"): score for name, score in summary["scores"].items()}
     counts = {"examples": summary["examples"], "at_max_new_tokens": summary.get("at_max_new_tokens")}
-    return path, "lmms-eval", summary["settings"].get("lmms_eval_commit"), values, summary["examples"], counts
+    # Only the number of all examples is known, while metrics such as MMStar's categories cover a part of them: no
+    # metric gets a number of samples.
+    return path, "lmms-eval", summary["settings"].get("lmms_eval_commit"), values, None, counts
 
 
 def _inspect(out_dir: Path, task: str):

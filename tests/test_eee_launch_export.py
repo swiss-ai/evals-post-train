@@ -264,7 +264,8 @@ class LaunchExportTest(unittest.TestCase):
         self.assertIn("no summary.json", left_out["lmms_eval/chartqa"])
         record = self.record("lmms_eval/mmstar")
         results = {r["metric_config"]["metric_name"]: r["score_details"] for r in record["evaluation_results"]}
-        self.assertEqual(results["average"], {"score": 0.5, "uncertainty": {"num_samples": 1500}})
+        self.assertEqual(results["average"], {"score": 0.5})  # the categories cover a part of the examples each
+        self.assertEqual(record["eval_library"]["additional_details"]["examples"], "1500")
         self.assertIn("coarse perception", results)
         self.assertEqual(record["eval_library"]["name"], "lmms-eval")
         self.assertEqual(record["eval_library"]["version"], "a065000")
