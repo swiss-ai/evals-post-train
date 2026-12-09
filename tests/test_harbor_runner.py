@@ -1,4 +1,3 @@
-import ast
 import asyncio
 import contextlib
 import getpass
@@ -7,9 +6,7 @@ import io
 import json
 import os
 import re
-import shlex
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -59,10 +56,11 @@ class RunArgsTest(unittest.TestCase):
     def test_agent_env_reaches_harbor_as_ae(self):
         with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}):
             args = run.parse_args(["--benchmark", "terminal_bench_2", "--model", "m", "--api-base-url", "http://h/v1",
-                                   "--out-dir", "w", "--sandbox", "opensandbox", "--agent", "openhands",
+                                   "--out-dir", "w", "--sandbox", "opensandbox", "--agent", "openhands-sdk",
                                    "--agent-env", "UV_EXCLUDE_NEWER=2026-01-20T00:00:00Z", "--agent-env", "A=b"])
         cmd = run.harbor_command(args, "terminal_bench_2", Path("w/jobs"))
-        self.assertEqual([cmd[i + 1] for i, c in enumerate(cmd) if c == "--ae"], ["UV_EXCLUDE_NEWER=2026-01-20T00:00:00Z", "A=b"])
+        self.assertEqual([cmd[i + 1] for i, c in enumerate(cmd) if c == "--ae"],
+                         [*run.OPENHANDS_ENV, "UV_EXCLUDE_NEWER=2026-01-20T00:00:00Z", "A=b"])
 
     def test_opencode_comes_from_the_servers_mount_on_opensandbox_only(self):
         base = ["--benchmark", "swe_bench", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1", "--out-dir", "w"]
@@ -158,22 +156,25 @@ class RunArgsTest(unittest.TestCase):
                 "--chisel-dir", "/c"]
         with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}):
             for bad in (["--sandbox", "opensandbox", "--model-tunnel"],  # terminus-2 calls the model from the node
-                        ["--sandbox", "k8s", "--model-tunnel", "--agent", "openhands"]):
+                        ["--sandbox", "k8s", "--model-tunnel", "--agent", "openhands-sdk"]):
                 with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                     run.parse_args(base + bad)
             with mock.patch.dict(os.environ, {}, clear=False), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 run.parse_args([a for a in base if a not in ("--chisel-dir", "/c")] +
-                               ["--sandbox", "opensandbox", "--model-tunnel", "--agent", "openhands"])
-            args = run.parse_args(base + ["--sandbox", "opensandbox", "--model-tunnel", "--agent", "openhands"])
+                               ["--sandbox", "opensandbox", "--model-tunnel", "--agent", "openhands-sdk"])
+            args = run.parse_args(base + ["--sandbox", "opensandbox", "--model-tunnel", "--agent", "mini-swe-agent"])
             env = run.harbor_env(args)
             self.assertEqual(env["HARBOR_MODEL_TUNNEL_TARGET"], "10.0.0.5:8080")
             self.assertEqual(env["OPENAI_BASE_URL"], "http://127.0.0.1:8000/v1")
             self.assertIn("api_base=http://127.0.0.1:8000/v1", run.agent_kwargs(args))
             # the user's own api_base wins; terminus-2 without the flag is unchanged
-            own = run.parse_args(base + ["--sandbox", "opensandbox", "--model-tunnel", "--agent", "openhands",
+            own = run.parse_args(base + ["--sandbox", "opensandbox", "--model-tunnel", "--agent", "mini-swe-agent",
                                          "--agent-kwarg", "api_base=http://x/v1"])
             self.assertEqual([k for k in run.agent_kwargs(own) if k.startswith("api_base")], ["api_base=http://x/v1"])
-            # opencode takes the endpoint from OPENAI_BASE_URL and rejects an api_base kwarg
+            # opencode and OpenHands take the endpoint from OPENAI_BASE_URL and reject an api_base kwarg
+            oh = run.parse_args(base + ["--sandbox", "opensandbox", "--model-tunnel", "--agent", "openhands-sdk"])
+            self.assertFalse([k for k in run.agent_kwargs(oh) if k.startswith("api_base=")])
+            self.assertEqual(run.harbor_env(oh)["OPENAI_BASE_URL"], "http://127.0.0.1:8000/v1")
             oc = run.parse_args(base + ["--sandbox", "opensandbox", "--model-tunnel", "--agent", "opencode"])
             self.assertEqual([k.split("=")[0] for k in run.agent_kwargs(oc)], ["opencode_config"])
             cfg = json.loads(run.agent_kwargs(oc)[0].partition("=")[2])["provider"]["local"]
@@ -248,127 +249,78 @@ class HarborCommandTest(unittest.TestCase):
         aks = self._aks("--agent-kwarg", "temperature=0.2", "--temperature", "0.9", "--agent-kwarg", "model_info={}")
         self.assertEqual(aks, ["model_info={}", "temperature=0.9", 'llm_kwargs={"extra_body":{"top_p":0.95}}'])
 
-    def test_openhands_gets_the_same_sampling_and_effort_as_its_own_kwargs(self):
+    def test_openhands_gets_the_same_sampling_and_thinking_as_native_sdk_settings(self):
         base = ["--benchmark", "swe_bench_openhands", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1",
-                "--out-dir", "w", "--sandbox", "opensandbox", "--agent", "openhands", "--model-tunnel", "--chisel-dir", "/c",
-                "--agent-kwarg", "version=1.2.0", "--reasoning-effort", "high"]
-        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}):
-            # the default profile (temperature 0.6, top_p 0.95) and the tunnel's api_base
-            self.assertEqual(run.agent_kwargs(run.parse_args(base)),
-                             ["version=1.2.0", "temperature=0.6", "top_p=0.95", "api_base=http://127.0.0.1:8000/v1"])
-            # the sampling flags win over the profile, their own kwarg over the profile but not over the flags
-            self.assertEqual(run.agent_kwargs(run.parse_args(base + ["--temperature", "0.2", "--top-p", "none"]))[1:3],
-                             ["temperature=0.2", "api_base=http://127.0.0.1:8000/v1"])
-            # what OpenHands cannot carry is refused, not dropped
-            for bad in (["--top-k", "20"], ["--enable-thinking"]):
-                with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-                    run.agent_kwargs(run.parse_args(base + bad))
+                "--out-dir", "w", "--sandbox", "opensandbox", "--agent", "openhands-sdk", "--model-tunnel", "--chisel-dir", "/c",
+                "--agent-kwarg", "version=1.67.0"]
 
-    def test_openhands_effort_goes_on_every_request_whatever_the_model_is_called(self):
-        base = ["--benchmark", "swe_bench_openhands", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1",
-                "--out-dir", "w", "--sandbox", "k8s", "--agent", "openhands"]
-        envs = lambda *extra: run.agent_envs(run.parse_args(base + list(extra)))
-        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}):
-            self.assertEqual(envs("--agent-env", "A=1=2"), ["A=1=2"])  # no flag, nothing added
-            self.assertEqual(envs("--agent-env", "A=1=2", "--reasoning-effort", "high"),
-                             ["A=1=2", "LLM_COMPLETION_KWARGS={'reasoning_effort': 'high', 'allowed_openai_params': ['reasoning_effort']}"])
-            # merged into the user's own; the flag wins
-            (merged,) = envs("--reasoning-effort", "low", "--agent-env",
-                             "LLM_COMPLETION_KWARGS={'max_tokens': 5, 'reasoning_effort': 'high', 'allowed_openai_params': ['seed']}")
-            self.assertEqual(ast.literal_eval(merged.partition("=")[2]),
-                             {"max_tokens": 5, "reasoning_effort": "low", "allowed_openai_params": ["reasoning_effort", "seed"]})
-            with self.assertRaises(SystemExit):
-                envs("--reasoning-effort", "low", "--agent-env", "LLM_COMPLETION_KWARGS=nonsense")
+        def aks(*extra):
+            out = run.agent_kwargs(run.parse_args(base + list(extra)))
+            return {k: v for k, _, v in (kv.partition("=") for kv in out)}
 
-    def test_openhands_runs_as_our_agent_on_every_sandbox(self):
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}):
+            # the default profile (temperature 0.6, top_p 0.95); samplers are sent whatever the model is called
+            got = aks()
+            self.assertEqual((got["version"], got["temperature"]), ("1.67.0", "0.6"))
+            self.assertEqual(json.loads(got["config"]),
+                             {"top_p": 0.95, "capability_overrides": {"supports_sampling_params": True}})
+            self.assertNotIn("api_base", got)  # it reads the tunnel's end from OPENAI_BASE_URL
+            # the effort is its option, and sent for any model; the chat-template switches go in the extra body,
+            # samplers it has no setting for too; the window of the setup's model_info is a setting
+            got = aks("--reasoning-effort", "high", "--enable-thinking", "--top-k", "20", "--min-p", "0.05",
+                      "--agent-kwarg", 'model_info={"max_input_tokens": 32768}')
+            self.assertEqual(got["reasoning_effort"], "high")
+            self.assertNotIn("model_info", got)
+            self.assertEqual(json.loads(got["config"]), {
+                "top_p": 0.95, "top_k": 20, "max_input_tokens": 32768,
+                "capability_overrides": {"supports_sampling_params": True, "supports_reasoning_effort": True},
+                "litellm_extra_body": {"min_p": 0.05,
+                                       "chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": "high"}},
+            })
+            # their own kwargs and config win over the profile, the sampling flags over both; the rest of
+            # their config stays
+            own = ["--agent-kwarg", "temperature=1.0", "--agent-kwarg",
+                   'config={"top_p": 0.8, "capability_overrides": {"send_reasoning_content": true}, "timeout": 180}']
+            got = aks(*own)
+            self.assertEqual(got["temperature"], "1.0")
+            self.assertEqual(json.loads(got["config"]), {
+                "top_p": 0.8, "timeout": 180,
+                "capability_overrides": {"send_reasoning_content": True, "supports_sampling_params": True}})
+            got = aks(*own, "--temperature", "0.2", "--top-p", "none")
+            self.assertEqual(got["temperature"], "0.2")
+            self.assertNotIn("top_p", json.loads(got["config"]))
+
+    def test_openhands_runs_as_harbors_sdk_agent_on_every_sandbox(self):
         base = ["--benchmark", "swe_bench_openhands", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1",
-                "--out-dir", "w", "--agent", "openhands"]
+                "--out-dir", "w"]
         with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}), mock.patch.object(run, "patched_tasks", return_value=Path("t")), \
                 mock.patch.object(run, "harbor_bin", return_value="harbor"):
             for sandbox, extra in (("opensandbox", ["--model-tunnel", "--chisel-dir", "/c"]), ("k8s", [])):
-                command = run.harbor_command(run.parse_args(base + ["--sandbox", sandbox, *extra]), "swe_bench_openhands", Path("w/jobs"))
-                self.assertEqual(command[command.index("-a") + 1], run.OPENHANDS_AGENT, sandbox)
+                args = run.parse_args(base + ["--agent", "openhands-sdk", "--sandbox", sandbox, *extra])
+                command = run.harbor_command(args, "swe_bench_openhands", Path("w/jobs"))
+                self.assertEqual(command[command.index("-a") + 1], "openhands-sdk", sandbox)
                 self.assertEqual(command[command.index("-m") + 1], "openai/m")
+                # its log as JSON lines, which infrastructure_failure reads; the user's own --agent-env after it
+                envs = [command[i + 1] for i, c in enumerate(command) if c == "--ae"]
+                self.assertEqual(envs, ["LOG_JSON=true", "LITELLM_LOCAL_MODEL_COST_MAP=True"])
+            # Harbor's agent for openhands-ai up to 1.6.0, whose packages leak into the task's shell
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                run.parse_args(base + ["--agent", "openhands", "--sandbox", "k8s"])
 
     @unittest.skipUnless(HAS_HARBOR, "needs harbor")
-    def test_openhands_never_imports_the_tasks_own_modules(self):
-        from scripts.harbor import openhands_agent as oh
+    def test_harbors_sdk_agent_takes_the_kwargs_and_endpoint_we_give_it(self):
+        from harbor.agents.installed.openhands_sdk import OpenHandsSDK
+        from harbor.cli.utils import parse_kwargs
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"LLM_API_KEY": "k"}):
-            agent = oh.IsolatedOpenHands(logs_dir=Path(tmp), model_name="openai/m", version="1.2.0")
-            # What reaches the sandbox from Harbor's own install and run.
-            with mock.patch.object(agent, "ensure_system_dependencies", new=mock.AsyncMock()), \
-                    mock.patch.object(agent, "exec_as_root", new=mock.AsyncMock()), \
-                    mock.patch.object(agent, "_exec", new=mock.AsyncMock()) as run_in_sandbox:
-                asyncio.run(agent.install(mock.Mock()))
-                asyncio.run(agent.run("fix it", mock.Mock(), mock.Mock()))
-            commands = [call.args[1] for call in run_in_sandbox.await_args_list]
-            started = [command for command in commands if "openhands.core.main" in command]
-            self.assertEqual(len(started), 2, commands)  # the install check and the run
-            for command in started:
-                self.assertIn(oh.SAFE_START, command)
-                self.assertNotIn(oh.START, command)
-
-    @unittest.skipUnless(HAS_HARBOR, "needs harbor")
-    def test_openhands_keeps_its_own_python_out_of_the_tasks_shell(self):
-        from scripts.harbor import openhands_agent as oh
-
-        with tempfile.TemporaryDirectory() as tmp:
-            agent = oh.IsolatedOpenHands(logs_dir=Path(tmp), model_name="openai/m", version="1.2.0")
-            with mock.patch.object(oh.OpenHands, "install", new=mock.AsyncMock()) as upstream, \
-                    mock.patch.object(agent, "exec_as_agent", new=mock.AsyncMock()) as run_in_sandbox:
-                asyncio.run(agent.install(mock.Mock()))
-            upstream.assert_awaited_once()
-            self.assertTrue(run_in_sandbox.await_args.kwargs["command"].startswith(f"{oh.VENV_PYTHON} -I -c "))
-            self.assertEqual(agent.name(), "openhands")  # results record it as openhands
-            # The patch itself, on a stand-in for the installed package.
-            runtime = Path(tmp) / "openhands" / "runtime" / "impl" / "local"
-            runtime.mkdir(parents=True)
-            (Path(tmp) / "openhands" / "__init__.py").write_text("")
-            source = "def create(env):\n    env['KEEP'] = '1'\n" + "".join(f"    {line}\n" for line in oh.LEAKING_LINES) + "    return env\n"
-            (runtime / "local_runtime.py").write_text(source)
-
-            def patch():
-                return subprocess.run([sys.executable, "-c", oh.PATCH], cwd=tmp, capture_output=True, text=True)
-
-            self.assertEqual(patch().returncode, 0)
-            self.assertEqual((runtime / "local_runtime.py").read_text(), "def create(env):\n    env['KEEP'] = '1'\n    return env\n")
-            again = patch()  # an OpenHands without the lines fails the trial instead of running with a leak
-            self.assertNotEqual(again.returncode, 0)
-            self.assertIn("cannot keep OpenHands' packages out", again.stderr)
-
-    @unittest.skipUnless(HAS_HARBOR, "needs harbor")
-    def test_openhands_sends_reasoning_back_only_when_asked(self):
-        from scripts.harbor import openhands_agent as oh
-
-        self.assertTrue(oh.IsolatedOpenHands.options_model.model_validate({"send_reasoning": "true"}).send_reasoning)
-        with tempfile.TemporaryDirectory() as tmp:
-            for kwargs, patches in (({}, [oh.PATCH]), ({"send_reasoning": "true"}, [oh.PATCH, oh.REASONING_PATCH])):
-                agent = oh.IsolatedOpenHands(logs_dir=Path(tmp), model_name="openai/m", version="1.2.0", **kwargs)
-                with mock.patch.object(oh.OpenHands, "install", new=mock.AsyncMock()), \
-                        mock.patch.object(agent, "exec_as_agent", new=mock.AsyncMock()) as run_in_sandbox:
-                    asyncio.run(agent.install(mock.Mock()))
-                commands = [call.kwargs["command"] for call in run_in_sandbox.await_args_list]
-                self.assertEqual(commands, [f"{oh.VENV_PYTHON} -I -c {shlex.quote(patch)}" for patch in patches])
-            # The patch itself, on a stand-in for the installed package.
-            package = Path(tmp) / "openhands"
-            package.mkdir()
-            (package / "__init__.py").write_text("")
-            for name, anchor, _ in oh.REASONING_EDITS:
-                (package / name).parent.mkdir(exist_ok=True)
-                with (package / name).open("a") as stand_in:
-                    stand_in.write(anchor)
-
-            def patch():
-                return subprocess.run([sys.executable, "-c", oh.REASONING_PATCH], cwd=tmp, capture_output=True, text=True)
-
-            self.assertEqual(patch().returncode, 0)
-            for name, anchor, added in oh.REASONING_EDITS:
-                self.assertIn(anchor + added, (package / name).read_text())
-            (package / "core" / "message.py").write_text("")  # an OpenHands without the lines fails the trial
-            changed = patch()
-            self.assertNotEqual(changed.returncode, 0)
-            self.assertIn("cannot send reasoning back", changed.stderr)
+        args = run.parse_args(["--benchmark", "swe_bench_openhands", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1",
+                               "--out-dir", "w", "--sandbox", "k8s", "--agent", "openhands-sdk", "--reasoning-effort", "high",
+                               "--enable-thinking", "--agent-kwarg", "version=1.67.0", "--agent-kwarg", "max_iterations=100",
+                               "--agent-kwarg", 'model_info={"max_input_tokens": 32768}'])
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, run.harbor_env(args)):
+            agent = OpenHandsSDK(logs_dir=Path(tmp), model_name="openai/m", **parse_kwargs(run.agent_kwargs(args)))
+            self.assertEqual(agent.model_connection.env["LLM_BASE_URL"], "http://10.0.0.5:8080/v1")
+            self.assertEqual((agent._version, agent.options.max_iterations, agent.options.reasoning_effort), ("1.67.0", 100, "high"))
+            self.assertEqual(agent.options.config["max_input_tokens"], 32768)
 
     def test_openhands_benchmarks_are_the_same_datasets_under_their_own_names(self):
         for name in ("swe_bench", "terminal_bench_2"):
@@ -542,45 +494,44 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(summary["errors_by_type"], {"RuntimeError": 1})
 
     def test_which_unsolved_trials_count(self):
-        def error(trial_dir, kind=None, message="", reward=0.0, tokens=None, agent="openhands", log=""):
+        def error(trial_dir, kind=None, message="", reward=0.0, tokens=None, agent="openhands-sdk", log=""):
             Path(trial_dir, "agent").mkdir(exist_ok=True)
-            Path(trial_dir, "agent", "openhands.txt").write_text(log)
+            Path(trial_dir, "agent", "openhands_sdk.txt").write_text(log)
             trial = {"verifier_result": {"rewards": {"reward": reward}}, "agent_result": {"n_output_tokens": tokens},
                      "agent_info": {"name": agent},
                      "exception_info": {"exception_type": kind, "exception_message": message} if kind else None}
             return run.evaluation_error(trial, False, Path(trial_dir))
 
         crashed, timeout = "NonZeroAgentExitCodeError", "AgentTimeoutError"
-        def stop(reason):
-            return f"\x1b[92m12:43:59 - openhands:ERROR\x1b[0m: loop.py:32 - {reason}\n"
 
-        gave_up = stop("STATUS$ERROR_LLM_INTERNAL_SERVER_ERROR")
-        retrying = "ERROR: retry_mixin.py:105 - litellm.InternalServerError: Connection error.. Attempt #1"
+        def failed(kind, attempt, will_retry):  # a line of its log, as LOG_JSON writes it
+            message = (f"LLM request failed: exception_type={kind} status_code=408 attempt={attempt} "
+                       f"max_attempts=5 retry_eligible=True will_retry={will_retry}")
+            return json.dumps({"asctime": "2026-12-09 17:17:05,120", "levelname": "WARNING",
+                               "filename": "retry_mixin.py", "lineno": 236, "message": message}) + "\n"
+
+        timed_out = "litellm.exceptions.Timeout"
+        server = "litellm.exceptions.InternalServerError"
+        never_ends = failed(timed_out, 1, True) + failed(timed_out, 2, False)
         overflow = "This model's maximum context length is 32768 tokens"
         with tempfile.TemporaryDirectory() as d:
+            # done, stuck or at its step limit: OpenHands exits 0, the reward is the model's
             self.assertIsNone(error(d))
+            self.assertIsNone(error(d, log=failed(server, 1, True)))  # retried, then went on
             self.assertIsNone(error(d, crashed, reward=1.0))
-            self.assertIsNone(error(d, log=gave_up, reward=1.0))
-            self.assertIsNone(error(d, timeout, tokens=9, log=retrying))
-            self.assertIsNone(error(d, timeout))  # a first reply that never ended
+            self.assertIsNone(error(d, timeout, tokens=9, log=failed(server, 1, True)))
+            self.assertIsNone(error(d, timeout))  # a reply that never ended
             self.assertIsNone(error(d, crashed, f"command\nstdout: {overflow}\nstderr: "))
+            self.assertIsNone(error(d, crashed, "command\nstdout: openhands.sdk.llm.exceptions.types.LLMContextWindowExceedError"))
             self.assertIsNone(error(d, "RuntimeError", "closing the sandbox failed"))
-            for models_own in ("AgentStuckInLoopError: Agent got stuck in a loop",
-                               "RuntimeError: Agent reached maximum iteration. Current iteration: 30",
-                               "LLMContextWindowExceedError: Conversation history longer than the window"):
-                self.assertIsNone(error(d, log=stop(models_own)))
-            never_ends = stop("Timeout: litellm.Timeout: APITimeoutError - Request timed out.")
-            self.assertIsNone(error(d, log=never_ends))
-            self.assertEqual(error(d, log=retrying + "\n" + never_ends), "Timeout")
-            self.assertEqual(error(d, log=gave_up), "STATUS$ERROR_LLM_INTERNAL_SERVER_ERROR")
-            bad_gateway = stop("RuntimeError: There was an unexpected error while running the agent: BadGatewayError")
-            self.assertEqual(error(d, log=bad_gateway), "RuntimeError")
-            self.assertEqual(error(d, log=stop("NotFoundError: no such model")), "NotFoundError")
-            limited = "Setting agent state from AgentState.RUNNING to AgentState.RATE_LIMITED"
-            self.assertEqual(error(d, timeout, tokens=9, log=limited), "RateLimited")
-            self.assertEqual(error(d, timeout, log=retrying), timeout)
-            self.assertEqual(error(d, timeout, agent="opencode"), timeout)  # no log to go by
+            # it gave up on a request: a reply that never ended is the model's, a failing server is not
+            self.assertIsNone(error(d, crashed, log=never_ends))
+            self.assertEqual(error(d, crashed, log=failed(server, 1, True) + never_ends), crashed)
+            self.assertEqual(error(d, crashed, log=failed(server, 5, False)), crashed)
+            self.assertEqual(error(d, crashed, log=failed(timed_out, 1, True)), crashed)  # then crashed otherwise
             self.assertEqual(error(d, crashed, "ConnectError"), crashed)
+            self.assertEqual(error(d, timeout, log=failed(server, 1, True)), timeout)
+            self.assertEqual(error(d, timeout, agent="opencode"), timeout)  # no log to go by
             # The words in the task, not in what the agent printed.
             self.assertEqual(error(d, crashed, f"fix '{overflow}'\nstdout: killed\nstderr: "), crashed)
 

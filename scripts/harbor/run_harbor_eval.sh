@@ -11,7 +11,7 @@
 #   terminal_bench_2_1 Terminal-Bench 2.1, 89 tasks (Artificial Analysis's protocol: --attempts 3)
 #   terminal_bench_4   Terminal-Bench 4.0.0, 66 tasks
 #   deep_swe           DeepSWE v1.1, 113 tasks
-#   multi_swe_bench_openhands, deep_swe_openhands   The two above, under their own names for --agent openhands
+#   multi_swe_bench_openhands, deep_swe_openhands   The two above, under their own names for --agent openhands-sdk
 #   slop_code_bench    SlopCodeBench, 36 problems
 #   senior_swe_bench   Senior SWE-bench v2026.06, 50 public tasks (--sandbox docker or opensandbox, not
 #                       k8s: wildcard-hostname network allowlists, which a NetworkPolicy cannot

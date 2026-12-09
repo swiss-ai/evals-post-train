@@ -15,10 +15,9 @@ A trial that ends without a verifier reward (the sandbox failed to start, a pod 
 OOM-killed, the build replay failed, the cluster API dropped out) is an evaluation error,
 not a wrong answer: it is listed under evaluation_errors and the run exits non-zero. Harbor
 also has the verifier grade what a failed agent left behind. A trial that did not pass is an
-evaluation error too if the agent exited with an error other than a context overflow, if
-OpenHands stopped on anything but a loop, its step limit, a context overflow or a request
-timeout without server errors, or if it timed out because the server failed (OpenHands:
-only without a reply) (infrastructure_failure). A rerun into the same work dir runs the evaluation errors
+evaluation error too if the agent exited with an error other than a context overflow or
+(OpenHands) a request timeout without server errors, or if it timed out because the server
+failed (OpenHands: only without a reply) (infrastructure_failure). A rerun into the same work dir runs the evaluation errors
 again; their folders are moved to <work-dir>/rerun/<benchmark>/<time>/.
 
 --gold runs Harbor's oracle agent (each task's reference solution) instead of a model: a
@@ -69,8 +68,13 @@ OPENSANDBOX_ENVIRONMENT = "scripts.harbor.opensandbox_environment:KataSandboxEnv
 ENVIRONMENTS = {"docker": DOCKER_ENVIRONMENT, "k8s": K8S_ENVIRONMENT, "opensandbox": OPENSANDBOX_ENVIRONMENT}
 # On OpenSandbox, `--agent opencode` runs the binary the server mounts instead of installing one in every trial.
 MOUNTED_OPENCODE_AGENT = "scripts.harbor.mounted_opencode:MountedOpenCode"
-# `--agent openhands` runs with OpenHands' own Python kept out of the task's shell.
-OPENHANDS_AGENT = "scripts.harbor.openhands_agent:IsolatedOpenHands"
+# OpenHands is Harbor's agent for the OpenHands SDK (openhands-ai 1.7.0 and later no longer have the agent
+# Harbor's `openhands` starts).
+OPENHANDS = "openhands-sdk"
+# Its environment: log records as one JSON line each (its console log wraps them at the terminal's width, and
+# infrastructure_failure reads them), and litellm's own price list instead of fetching one from GitHub, which
+# the sandbox may not reach.
+OPENHANDS_ENV = ("LOG_JSON=true", "LITELLM_LOCAL_MODEL_COST_MAP=True")
 # Breithorn's Kata endpoint (configs/endpoints.json); the default (gVisor) one cannot enforce network policies.
 OPENSANDBOX_KATA_DOMAIN = endpoint("opensandbox_kata")["domain"]
 # Its cluster's pull-through cache of Docker Hub, which rate limits the cluster's direct pulls, and its
@@ -207,8 +211,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         action="store_true",
         help="For an agent that runs inside the sandbox (OpenHands, ...): open a reverse tunnel from "
         "every sandbox to the model server at --api-base-url (scripts/harbor/model_tunnel.py), because "
-        "Breithorn's sandboxes cannot reach Clariden. The agent gets api_base=http://127.0.0.1:"
-        f"{DEFAULT_POD_PORT}/v1. Needs --sandbox opensandbox and the node's chisel client in --chisel-dir. "
+        "Breithorn's sandboxes cannot reach Clariden. The agent calls http://127.0.0.1:"
+        f"{DEFAULT_POD_PORT}/v1 (its api_base kwarg, or OPENAI_BASE_URL). Needs --sandbox opensandbox and the node's chisel client in --chisel-dir. "
         "Not for terminus-2, which calls the model from the node.",
     )
     p.add_argument(
@@ -224,6 +228,9 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         args.pass_at_k = [int(k) for k in ks]
     if args.sandbox_storage_request and args.sandbox != "opensandbox":
         p.error("--sandbox-storage-request needs --sandbox opensandbox")
+    if args.agent == "openhands":
+        # Harbor's agent for openhands-ai up to 1.6.0, whose packages leak into the task's shell.
+        p.error(f"run OpenHands with --agent {OPENHANDS}")
     if args.model_tunnel:
         if args.sandbox != "opensandbox" or args.gold or args.agent == "terminus-2":
             p.error("--model-tunnel is for a model run with an agent that runs inside the sandbox (not terminus-2), with --sandbox opensandbox")
@@ -350,7 +357,7 @@ def tunnel_base_url() -> str:
 
 # In-sandbox agents that take the endpoint from OPENAI_BASE_URL (harbor_env sets it) and reject an
 # api_base kwarg ("Unknown option 'api_base'").
-AGENTS_WITHOUT_API_BASE_KWARG = ("opencode",)
+AGENTS_WITHOUT_API_BASE_KWARG = ("opencode", OPENHANDS)
 
 
 def tunnel_agent_kwargs(args: argparse.Namespace, kwargs: List[str]) -> List[str]:
@@ -425,48 +432,36 @@ def merge_config(base: dict, over: dict) -> dict:
 
 
 def openhands_kwargs(args, kwargs, explicit, values, thinking_values, chosen) -> List[str]:
-    """OpenHands' --ak entries: the same sampling profile as terminus-2 gets, as the kwargs OpenHands
-    reads (temperature, top_p: its LLM_TEMPERATURE and LLM_TOP_P). The reasoning effort travels in its
-    environment instead (agent_envs). It has no way to carry the other samplers or a chat-template
-    switch, so those are refused. Over the sampling defaults the user's own --agent-kwarg wins; the
-    sampling flags win over both."""
-    from scripts.common import sampling
+    """OpenHands' --ak entries: the same sampling profile and thinking flags as terminus-2 gets. The
+    temperature and reasoning effort are options of Harbor's agent; top_p and top_k are settings of the
+    SDK's LLM, in its `config`, and the other samplers and the chat-template switches go in that config's
+    litellm_extra_body, which the server reads. The setup's model_info (the model's window) is put in the
+    config too. Its capability_overrides make the SDK send them whatever the model is called: it sends a
+    reasoning effort only to models it knows, and drops the samplers of a model with one. Over the sampling
+    defaults the user's own --agent-kwarg (their own config included) wins; the sampling flags win over both.
+    The user's config can also have the SDK send each earlier reply's reasoning back:
+    {"capability_overrides": {"send_reasoning_content": true}}."""
+    from scripts.common import sampling, thinking
 
-    unsupported = [n for n in sampling.SAMPLERS if n in values and n not in ("temperature", "top_p")]
-    unsupported += [k for k in thinking_values if k != "reasoning_effort"]
-    if unsupported:
-        raise ValueError(
-            f"the openhands agent takes only temperature, top_p and reasoning_effort, not {', '.join(unsupported)}"
-        )
-    for name in ("temperature", "top_p"):
+    config = {**json.loads(kwargs.pop("config", None) or "{}"), **json.loads(kwargs.pop("model_info", None) or "{}")}
+    body = dict(config.get("litellm_extra_body") or {})
+    for name in sampling.SAMPLERS:
+        target = kwargs if name == "temperature" else config if name in ("top_p", "top_k") else body
         if name in explicit:
-            kwargs.pop(name, None)
-        if name in values and name not in kwargs:
-            kwargs[name] = str(values[name])
+            target.pop(name, None)
+        if name in values and name not in target:
+            target[name] = str(values[name]) if target is kwargs else values[name]
+    overrides = dict(config.get("capability_overrides") or {})
+    overrides.setdefault("supports_sampling_params", True)
     if "reasoning_effort" in thinking_values:
-        kwargs.pop("reasoning_effort", None)  # the flag wins, through agent_envs
+        kwargs["reasoning_effort"] = thinking_values["reasoning_effort"]
+        overrides["supports_reasoning_effort"] = True
+    body = thinking.merge_extra_body(body, thinking_values)
+    config = {**config, "capability_overrides": overrides, **({"litellm_extra_body": body} if body else {})}
     if chosen and (warning := sampling.greedy_warning(values)):
         print(warning, file=sys.stderr)
+    kwargs["config"] = json.dumps(config, separators=(",", ":"))
     return tunnel_agent_kwargs(args, [f"{key}={value}" for key, value in kwargs.items()])
-
-
-def agent_envs(args: argparse.Namespace) -> List[str]:
-    """The --ae entries: the user's own --agent-env, plus OpenHands' reasoning effort. OpenHands puts
-    its own LLM_REASONING_EFFORT on a request only for model names it knows and silently drops it for
-    any other, so the --reasoning-effort flag goes in LLM_COMPLETION_KWARGS, which every request gets;
-    allowed_openai_params keeps litellm from dropping it in turn. Merged into the user's own
-    LLM_COMPLETION_KWARGS (a Python literal, which is how OpenHands reads it)."""
-    if args.agent != "openhands" or args.reasoning_effort is None:
-        return list(args.agent_env)
-    envs = dict(kv.partition("=")[::2] for kv in args.agent_env)
-    try:
-        completion = dict(ast.literal_eval(envs.get("LLM_COMPLETION_KWARGS") or "{}"))
-    except (ValueError, TypeError, SyntaxError):
-        raise SystemExit("--agent-env LLM_COMPLETION_KWARGS must be a Python dict literal")
-    completion["reasoning_effort"] = args.reasoning_effort
-    completion["allowed_openai_params"] = sorted({*completion.get("allowed_openai_params", []), "reasoning_effort"})
-    envs["LLM_COMPLETION_KWARGS"] = repr(completion)
-    return [f"{key}={value}" for key, value in envs.items()]
 
 
 def agent_kwargs(args: argparse.Namespace) -> List[str]:
@@ -474,7 +469,7 @@ def agent_kwargs(args: argparse.Namespace) -> List[str]:
 
     terminus-2 reads `temperature` and `llm_kwargs` (extra LLM call kwargs); everything but the
     temperature goes in llm_kwargs' extra_body, which the OpenAI-compatible server reads. Over the
-    sampling defaults the user's own --agent-kwarg wins; the sampling flags win over both. openhands gets the
+    sampling defaults the user's own --agent-kwarg wins; the sampling flags win over both. OpenHands gets the
     same profile through openhands_kwargs; other agents are not wired: they get no defaults, and refuse the flags.
 
     The thinking flags (scripts/common/thinking.py) add terminus-2's `reasoning_effort` kwarg and the
@@ -494,10 +489,10 @@ def agent_kwargs(args: argparse.Namespace) -> List[str]:
         }
         chosen = bool(explicit or args.sampling_profile or args.sampling_config)
         thinking_values = thinking.resolve(args.enable_thinking, args.reasoning_effort)
-        if args.gold or args.agent not in ("terminus-2", "openhands", "opencode"):
+        if args.gold or args.agent not in ("terminus-2", OPENHANDS, "opencode"):
             if chosen or thinking_values:
                 raise ValueError(
-                    "the sampling and thinking flags apply to a model run with the terminus-2, openhands or opencode agent; "
+                    f"the sampling and thinking flags apply to a model run with the terminus-2, {OPENHANDS} or opencode agent; "
                     "for another agent pass --agent-kwarg yourself"
                 )
             return tunnel_agent_kwargs(args, list(args.agent_kwarg))
@@ -509,7 +504,7 @@ def agent_kwargs(args: argparse.Namespace) -> List[str]:
             enable_thinking=args.enable_thinking,
             reasoning_effort=args.reasoning_effort,
         )
-        if args.agent == "openhands":
+        if args.agent == OPENHANDS:
             return openhands_kwargs(args, kwargs, explicit, values, thinking_values, chosen)
         if args.agent == "opencode":
             return tunnel_agent_kwargs(args, opencode_kwargs(args, list(args.agent_kwarg), values, thinking_values, chosen))
@@ -567,12 +562,11 @@ def harbor_command(args: argparse.Namespace, name: str, jobs_dir: Path) -> List[
     else:
         provider = OPENCODE_PROVIDER if args.agent == "opencode" else "openai"
         agent = MOUNTED_OPENCODE_AGENT if (args.agent, args.sandbox) == ("opencode", "opensandbox") else args.agent
-        agent = OPENHANDS_AGENT if agent == "openhands" else agent
         cmd += ["-a", agent, "-m", f"{provider}/{args.model}"]
     cmd += ["-n", str(args.max_concurrency), "-k", str(args.attempts), "--timeout-multiplier", str(args.timeout_multiplier)]
     for kv in agent_kwargs(args):
         cmd += ["--ak", kv]
-    for kv in agent_envs(args):
+    for kv in [*(OPENHANDS_ENV if args.agent == OPENHANDS and not args.gold else ()), *args.agent_env]:
         cmd += ["--ae", kv]
     cmd += ["--env", ENVIRONMENTS[args.sandbox]]
     return cmd
@@ -667,6 +661,7 @@ def pass_at_k_of(job_dir: Path, ks: List[int]) -> Dict[str, float]:
 
 CONTEXT_OVERFLOW = re.compile(
     "maximum context length|ContextWindowExceeded|ContextLengthExceeded|context_length_exceeded|reduce the length of the input"
+    "|LLMContextWindowExceedError"
 )
 # Harbor's exceptions for an agent that exited with an error (NonZeroAgentExitCodeError and its subclasses).
 AGENT_EXIT_ERRORS = (
@@ -675,14 +670,23 @@ AGENT_EXIT_ERRORS = (
     "ApiConnectionError", "AgentAuthenticationError", "ModelNotFoundError", "UnsupportedModelParametersError",
     "NetworkConnectionError", "UnknownApiError",
 )
-# OpenHands exits 0 after stopping on an error, so Harbor sees none. These stops are the model's; any other
-# (the model server, the sandbox's runtime, or one not met yet) is not counted.
-OPENHANDS_STOP = re.compile(r"openhands:ERROR(?:\x1b\[0m)?: loop\.py:\d+ - (.*)")
-OPENHANDS_MODEL_STOPS = (
-    "AgentStuckInLoopError:", "RuntimeError: Agent reached maximum iteration", "LLMContextWindowExceedError:"
-)
-# A failed request that OpenHands is retrying. Not a request timeout: a reply that never ends gives one.
-OPENHANDS_SERVER_ERROR = re.compile(r"retry_mixin\.py:\d+ - litellm\.(?!Timeout)\w+")
+# Each failed model request, as the OpenHands SDK logs it (a JSON line, OPENHANDS_ENV). It stops with exit code 0 only where the model
+# made it stop (done, stuck in a loop, its step limit); a request that still fails after its retries ends
+# the run with an error.
+OPENHANDS_FAILED_REQUEST = re.compile(r"LLM request failed: exception_type=(\S+) .*? will_retry=(\w+)")
+# A request timeout is a reply that never ended: the model's, unless the server was failing as well.
+OPENHANDS_TIMEOUT = "litellm.exceptions.Timeout"
+
+
+def openhands_server_failing(log: str) -> bool:
+    """Whether a model request OpenHands made failed other than by timing out."""
+    return any(kind != OPENHANDS_TIMEOUT for kind, _ in OPENHANDS_FAILED_REQUEST.findall(log))
+
+
+def openhands_reply_never_ended(log: str) -> bool:
+    """Whether OpenHands stopped on a request that timed out once more than it retries, with no other failures."""
+    failed = OPENHANDS_FAILED_REQUEST.findall(log)
+    return bool(failed) and failed[-1] == (OPENHANDS_TIMEOUT, "False") and not openhands_server_failing(log)
 
 
 def opencode_server_failing(trial: Dict[str, Any], trial_dir: Path) -> bool:
@@ -717,16 +721,8 @@ def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[s
     rewards = (trial.get("verifier_result") or {}).get("rewards")
     if not rewards or rewards.get("reward"):
         return None
-    log_file = trial_dir / "agent" / "openhands.txt"
+    log_file = trial_dir / "agent" / "openhands_sdk.txt"
     log = log_file.read_text(errors="replace") if log_file.exists() else ""
-    if stops := OPENHANDS_STOP.findall(log):
-        # A request timeout is a reply that never ended, unless the server was failing as well.
-        never_ended = stops[-1].startswith("Timeout:") and not OPENHANDS_SERVER_ERROR.search(log)
-        models = never_ended or stops[-1].startswith(OPENHANDS_MODEL_STOPS)
-        return None if models else stops[-1].split(":")[0].strip()
-    # Rate limited, OpenHands waits until its time is up.
-    if re.findall(r"to AgentState\.(\w+)", log)[-1:] == ["RATE_LIMITED"]:
-        return "RateLimited"
     error = trial.get("exception_info") or {}
     kind = error.get("exception_type")
     if kind == "AgentTimeoutError":
@@ -735,12 +731,14 @@ def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[s
         if (trial.get("agent_result") or {}).get("n_output_tokens"):
             return None
         # No finished reply: a model that never stops, unless the server was failing.
-        return kind if OPENHANDS_SERVER_ERROR.search(log) else None
+        return kind if openhands_server_failing(log) else None
     if kind not in AGENT_EXIT_ERRORS:  # none, or raised after the agent was done (e.g. closing the sandbox)
         return None
     # After the command, which quotes the task.
     output = (error.get("exception_message") or "").rsplit("\nstdout: ", 1)[-1]
-    return None if CONTEXT_OVERFLOW.search(f"{kind} {output}") else kind
+    if CONTEXT_OVERFLOW.search(f"{kind} {output}"):
+        return None
+    return None if openhands_reply_never_ended(log) else kind
 
 
 def evaluation_error(trial: Dict[str, Any], missing_reward_is_zero: bool, trial_dir: Path) -> Optional[str]:

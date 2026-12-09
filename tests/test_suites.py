@@ -159,7 +159,7 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual(common(oh["flags"]), common(row["flags"]), plain)
             self.assertEqual((oh["repeats"], oh["metric"]), (row["repeats"], row["metric"]), plain)
             flags = oh["flags"]
-            self.assertEqual(flags[flags.index("--agent") + 1], "openhands")
+            self.assertEqual(flags[flags.index("--agent") + 1], "openhands-sdk")
             self.assertIn("--model-tunnel", flags)
             self.assertRegex(flags[flags.index("--agent-env") + 1], r"^UV_EXCLUDE_NEWER=\d{4}-\d\d-\d\dT00:00:00Z$")
             self.assertRegex(flags[flags.index("--agent-kwarg") + 1], r"^version=\d+\.\d+\.\d+$")
