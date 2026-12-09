@@ -52,13 +52,15 @@ class LaunchSettingsTest(unittest.TestCase):
             task_file = Path(tmp, "tasks.txt")
             task_file.write_text("# group\nifeval\n\ngsm8k  # comment\n")
             env = {"JUDGE_API_BASE": "http://judge:8000/v1", "CSCS_SERVING_API": "secret", "JUDGE_MAX_WORKERS": ""}
-            argv = ["--agent-env", "OPENAI_API_KEY=sk-1", "--agent-env", "UV_EXCLUDE_NEWER=2026-01-20", "--limit", "2"]
+            argv = ["--agent-env", "OPENAI_API_KEY=sk-1", "--agent-env", "UV_EXCLUDE_NEWER=2026-01-20", "--limit", "2",
+                    "--agent-kwarg", "max_tokens=32768", "--agent-llm-args", '{"api_key": "sk-2", "max_tokens": 5}']
             path = launch_settings.save(tmp, "lm_eval", launch_settings.read_task_file(task_file), "scripts/x.sh", argv,
                                         environ=env)
             saved = json.loads(Path(path).read_text())
         self.assertEqual(saved["tasks"], ["ifeval", "gsm8k"])
         self.assertEqual(saved["argv"], ["--agent-env", "OPENAI_API_KEY=<redacted>", "--agent-env",
-                                         "UV_EXCLUDE_NEWER=2026-01-20", "--limit", "2"])
+                                         "UV_EXCLUDE_NEWER=2026-01-20", "--limit", "2", "--agent-kwarg", "max_tokens=32768",
+                                         "--agent-llm-args", '{"api_key": "<redacted>", "max_tokens": 5}'])
         self.assertEqual(saved["env"], {"JUDGE_API_BASE": "http://judge:8000/v1"})
         self.assertEqual((saved["framework"], saved["launcher"]), ("lm_eval", "scripts/x.sh"))
 

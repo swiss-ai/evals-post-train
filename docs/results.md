@@ -105,7 +105,8 @@ Every launcher saves what it was given in its output folder, before the run star
 `launch_settings/<time>.json` holds the framework, the tasks, the launcher and its command line, the judge settings
 it read from the environment (`JUDGE_API_BASE`, `HARMBENCH_JUDGE_MODEL`, ...; `RESULT_ENV` in
 `scripts/common/launch_settings.py`) and the repo's commit. Values on the command line that look like secrets
-(`KEY=VALUE` with `KEY`, `TOKEN`, `SECRET` or `PASSWORD` in the key) are replaced. lm-eval's output folder is
+are replaced: of `KEY=VALUE` and of JSON `"KEY": "VALUE"`, where the key ends in key, token, secret or password
+(`OPENAI_API_KEY`, `HF_TOKEN`, `api_key`; not `max_tokens`). lm-eval's output folder is
 `results/lm_eval/<entity>/<project>/<name>/`, shared by the runs of a model, so it holds every launch's settings.
 Harbor and EvalScope `--gold` runs and lm-eval `--debug` runs save none.
 

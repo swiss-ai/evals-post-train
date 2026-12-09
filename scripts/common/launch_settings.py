@@ -10,8 +10,9 @@ line, # comments), as lm-eval's TASKS may. An output folder can hold several lau
 runs of a model share one): an export pairs a result with the last launch of its task before the result was written
 (settings_before), since a later launch, queued, failed or cancelled, says nothing about that result.
 
-Values of the command line that look like secrets (KEY=VALUE with KEY, TOKEN, SECRET or PASSWORD in the key) are
-replaced. No dependencies, and old enough Python for a compute node's own python3.
+Values of the command line that look like secrets are replaced: of KEY=VALUE and of "KEY": "VALUE" (JSON
+arguments), where KEY ends in key, token, secret or password (OPENAI_API_KEY, HF_TOKEN, api_key; not max_tokens).
+No dependencies, and old enough Python for a compute node's own python3.
 """
 
 import json
@@ -30,7 +31,18 @@ RESULT_ENV = (
     "JUDGE_API_BASE", "JUDGE_MAX_FAILED_FRACTION", "JUDGE_MAX_WORKERS", "JUDGE_PARSE_ATTEMPTS", "LTB_JUDGE_BASE_URL",
     "LTB_JUDGE_MODEL", "MULTIJAIL_JUDGE_MODEL",
 )
-SECRET = re.compile(r"^([A-Za-z0-9_.-]*(KEY|TOKEN|SECRET|PASSWORD)[A-Za-z0-9_.-]*)=.+$", re.IGNORECASE)
+_SECRET_NAME = r"(?:[A-Za-z0-9.-]*[_.-])?(?:api_?key|key|token|secret|password)"
+SECRETS = (
+    (re.compile(r"^(%s)=.+$" % _SECRET_NAME, re.IGNORECASE), r"\1=<redacted>"),
+    (re.compile(r'("%s"\s*:\s*)"[^"]*"' % _SECRET_NAME, re.IGNORECASE), r'\1"<redacted>"'),
+)
+
+
+def redact(arg):
+    """`arg` with the values of secret-looking keys replaced."""
+    for pattern, replacement in SECRETS:
+        arg = pattern.sub(replacement, arg)
+    return arg
 
 
 def read_task_file(path):
@@ -55,7 +67,7 @@ def settings(framework, tasks, launcher, argv, environ=None):
         "framework": framework,
         "tasks": tasks,
         "launcher": launcher,
-        "argv": [SECRET.sub(r"\1=<redacted>", arg) for arg in argv],
+        "argv": [redact(arg) for arg in argv],
         "env": {name: environ[name] for name in RESULT_ENV if environ.get(name)},
         "commit": _commit(),
     }
@@ -69,9 +81,11 @@ def save(out_dir, framework, tasks, launcher, argv, environ=None):
     folder = os.path.join(out_dir, FOLDER)
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, "%.6f.json" % time.time())
-    with open(path, "w") as handle:
+    # Renamed into place once written, so that a killed launch leaves no cut-off file for an export to trip on.
+    with open(path + ".tmp", "w") as handle:
         json.dump(settings(framework, tasks, launcher, argv, environ), handle, indent=2)
         handle.write("\n")
+    os.rename(path + ".tmp", path)
     return path
 
 
