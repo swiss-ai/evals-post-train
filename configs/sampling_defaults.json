@@ -10,6 +10,7 @@
   },
   "frameworks": {
     "lm_eval": "thinking",
+    "lmms_eval": "greedy",
     "inspect": "thinking",
     "evalscope": "thinking",
     "harbor": "thinking",

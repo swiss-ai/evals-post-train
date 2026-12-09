@@ -9,6 +9,8 @@ Evaluation infrastructure for LLMs on CSCS Alps (Clariden), with results in W&B.
 | [Harbor](https://github.com/harbor-framework/harbor) | Agentic coding and terminal benchmarks (SWE-bench, Terminal-Bench, DeepSWE, Aider Polyglot, ...) | `scripts/harbor/run_harbor_eval.sh` | [docs/harbor.md](docs/harbor.md) |
 | [EvalScope](https://github.com/modelscope/evalscope) | SWE-bench Verified / Pro, LiveCodeBench | `scripts/evalscope/run_evalscope_eval.sh` | [docs/evalscope.md](docs/evalscope.md) |
 
+Multimodal benchmarks (MMStar, MMMU, ChartQA) run through lmms-eval against a served endpoint: [docs/lmms-eval.md](docs/lmms-eval.md) (no W&B upload yet).
+
 `scripts/aaii/` has Artificial Analysis's versions of some benchmarks ([docs/inspect-ai.md](docs/inspect-ai.md)). Results: [docs/results.md](docs/results.md) (W&B, tables, Every Eval Ever / Hugging Face exports). Every launcher takes the same sampling flags (`--temperature`, `--top-p`, `--top-k`, `--min-p`, `--repetition-penalty`) over one default policy: [docs/sampling.md](docs/sampling.md). The same goes for thinking and reasoning effort (`--enable-thinking`, `--no-enable-thinking`, `--reasoning-effort`): [docs/thinking.md](docs/thinking.md). A comparison's benchmarks, repeats and per-setup flags are written down in a suite file: [docs/suites.md](docs/suites.md). Its miniF2F (Lean) rows need a Lean server job of their own: [docs/kimina.md](docs/kimina.md).
 
 ### How a run can be set up
@@ -267,6 +269,7 @@ evals-post-train/
 │   ├── inspect_ai/        # run_inspect_eval.sh/.sbatch, sandbox_patches/, opensandbox_sandbox.py (the opensandbox sandbox provider)
 │   ├── harbor/            # run_harbor_eval.sh/.sbatch, run.py (benchmarks), k8s/docker/opensandbox environments, task_patches.py
 │   ├── evalscope/         # run_evalscope_eval.sh/.sbatch, run.py, SWE-bench scorer
+│   ├── lmms_eval/         # run_lmms_eval.sh/.sbatch: multimodal benchmarks against an endpoint, check_run.py (did it really succeed)
 │   ├── custom/            # run_bfcl.sh and run_tau2_bench.sh (+ .sbatch): BFCL v3/v4 and tau2-bench as upstream ships them, docs/custom-bfcl.md and docs/custom-tau2.md
 │   ├── megatron_convert/  # convert_megatron_checkpoint.sbatch: a Megatron checkpoint to an HF one
 │   ├── aaii/              # Artificial Analysis protocol: Inspect tasks (*.py) and standalone runners (run_*.sh)
