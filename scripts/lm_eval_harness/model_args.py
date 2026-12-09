@@ -155,6 +155,11 @@ def build_one(settings):
         api_model, url, get("API_NUM_CONCURRENT"), get("API_MAX_RETRIES"), get("API_REQUEST_TIMEOUT"))
     if get("API_REQUESTS_PER_MINUTE"):
         args += ",requests_per_minute=" + get("API_REQUESTS_PER_MINUTE")
+    if get("API_ADAPTIVE_CONCURRENCY") == "true":
+        # num_concurrent is then the maximum; an endpoint that is down pauses the run instead of using up max_retries
+        args += ",adaptive_concurrency=True"
+        if get("API_MAX_OUTAGE_MINUTES"):
+            args += ",max_outage_minutes=" + get("API_MAX_OUTAGE_MINUTES")
     explicit = get("ENABLE_THINKING_EXPLICIT", "0") not in ("0", "")
     if model == APERTUS2:
         # The model reads the effort itself (no chat template); the context goes in as max_model_len (below).
@@ -217,6 +222,8 @@ def notes(settings, built):
                      % (CHAT, built["CHAT_BASE_URL"]))
     if settings.get("API_REQUESTS_PER_MINUTE"):
         lines.append("rate limit: %s requests/minute" % settings["API_REQUESTS_PER_MINUTE"])
+    if settings.get("API_ADAPTIVE_CONCURRENCY") == "true":
+        lines.append("adaptive concurrency: at most %s requests at a time" % settings.get("API_NUM_CONCURRENT"))
     if built["CONTEXT_LEN"]:
         lines.append("Detected ruler context length: %s (context limit=%s and lm-eval metadata)"
                      % (built["CONTEXT_LEN"], built["CONTEXT_LIMIT"]))

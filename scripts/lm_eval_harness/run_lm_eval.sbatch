@@ -31,6 +31,8 @@ usage() {
     echo " API_CHAT_ENDPOINT: 'auto' (the launcher's default): generative tasks on /v1/chat/completions, the others on /v1/completions. 'true': every task on chat/completions (generative tasks ONLY). 'false' or unset: every task on /v1/completions."
     echo " API_MODEL_NAME: 'model' field sent in requests (default: the <model> positional argument)."
     echo " API_NUM_CONCURRENT: Concurrent requests (default: 8)."
+    echo " API_ADAPTIVE_CONCURRENCY: 'true': the concurrent requests follow the endpoint, with API_NUM_CONCURRENT as the maximum, and pause while it is down (default: unset)."
+    echo " API_MAX_OUTAGE_MINUTES: With API_ADAPTIVE_CONCURRENCY, minutes the endpoint may stay down before the run fails (default: lm-eval's 30)."
     echo " API_REQUESTS_PER_MINUTE: Optional endpoint-wide request limit for the benchmarked model."
     echo " API_MAX_RETRIES: Retries per request (default: 3)."
     echo " API_SERVER_TIMEOUT: Seconds the serving platform should allow for one request (X-Request-Timeout; default: unset)."
@@ -198,6 +200,8 @@ export EVAL_HARNESS_REF="$EVAL_RESOLVED_HARNESS_COMMIT"
 API_BASE_URL=${API_BASE_URL:-""}
 API_MODEL_NAME=${API_MODEL_NAME:-""}
 API_NUM_CONCURRENT=${API_NUM_CONCURRENT:-8}
+API_ADAPTIVE_CONCURRENCY=${API_ADAPTIVE_CONCURRENCY:-""}
+API_MAX_OUTAGE_MINUTES=${API_MAX_OUTAGE_MINUTES:-""}
 API_REQUESTS_PER_MINUTE=${API_REQUESTS_PER_MINUTE:-""}
 API_MAX_RETRIES=${API_MAX_RETRIES:-3}
 # Requests are not streamed, so nothing comes back until the whole generation is done:
