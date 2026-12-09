@@ -396,12 +396,13 @@ def _unchecked_judge(task: str) -> bool:
     return Path(task).stem in UNCHECKED_JUDGE
 
 
-
 def export_launch(settings: Path, model_id: str, model_name: str | None = None) -> tuple[Path, list[str], dict[str, str]]:
     """Export the complete results of one launch, named by its settings file (<out dir>/launch_settings/<time>.json),
     to <out dir>/eee_export/<time>/<framework>/<task>/: the results whose launch is this one, not an earlier one's.
 
     Returns (the output dir, the tasks exported, {task left out: why}), each task as <framework>/<task>."""
+    if not settings.is_file():
+        raise ExportError(f"No launch settings file: {settings}")
     out_dir = settings.parent.parent
     model_name, retrieved, output_dir = _start(out_dir, model_id, model_name)
     launched_at, saved = float(settings.stem), json.loads(settings.read_text())

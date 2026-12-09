@@ -154,6 +154,9 @@ source scripts/common/secrets.sh
 
 # --- Argument parsing ---
 LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
+# Only this launch's: its jobs inherit both (scripts/common/eee_export.sh), so none may come from the caller's shell.
+export EEE_MODEL_ID=""
+unset LAUNCH_SETTINGS
 EVAL_MODE=""
 if (( $# > 0 )) && [[ "$1" != --* ]]; then
     EVAL_MODE=$1
