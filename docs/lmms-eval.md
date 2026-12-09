@@ -64,7 +64,8 @@ Each run has its own folder under `<run folder>/results/lmms_eval/<task>/`:
 - `summary.json`: the scores, the settings, and how many answers hit the token limit.
 
 lmms-eval exits 0 when an evaluation fails and scores an unanswered request as wrong, so the runner fails the job
-if a file is missing or any request got no answer. Nothing is uploaded to W&B yet.
+if a file is missing or any request got no answer. Nothing is uploaded to W&B yet. A run without `--limit` that
+wrote its `summary.json` is exported to [Every Eval Ever](results.md#launched-runs).
 
 ## Datasets
 
