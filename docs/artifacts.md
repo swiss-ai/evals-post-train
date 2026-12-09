@@ -8,7 +8,7 @@ Everything of one served model is in one folder:
 │                                   its endpoint_url, the submitted job.sh and the eval image's file
 ├── logs/eee_export/                `suites run`'s export job: its script and the eval image's file
 ├── results/<framework>/<run>/      each framework's own output, which resuming reads
-├── suite_settings/<task>/<time>.json   a suite row's settings at each launch, for the EEE export (results.md)
+│   └── launch_settings/<time>.json what each launch there was given, for the EEE export (results.md)
 └── eee_export/<time>/<task>/       Every Eval Ever records, when exported (results.md)
 ```
 

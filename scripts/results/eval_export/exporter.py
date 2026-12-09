@@ -1960,17 +1960,16 @@ def _parser() -> argparse.ArgumentParser:
         help="Override record-creation epoch (mainly for reproducible rebuilds)",
     )
 
-    suite = subparsers.add_parser(
-        "suite", help="export every row of a suite run, with its suite settings"
+    launches = subparsers.add_parser(
+        "launches",
+        help="export every task launched in a folder that has a complete result, with its launch settings",
     )
-    suite.add_argument("suite", help="e.g. apertus2/chonk/posttrain/sft")
-    suite.add_argument("--setup", required=True)
-    suite.add_argument(
-        "--run-dir", type=Path, required=True,
-        help="the model's run folder: <artifacts dir>/<served name>",
+    launches.add_argument(
+        "directory", type=Path,
+        help="a run folder (<artifacts dir>/<served name>) or one launch's output folder",
     )
-    suite.add_argument("--model-id", required=True, help="owner/model")
-    suite.add_argument("--model-name")
+    launches.add_argument("--model-id", required=True, help="owner/model")
+    launches.add_argument("--model-name")
 
     validate = subparsers.add_parser(
         "validate", help="validate an existing export directory"
@@ -2036,17 +2035,15 @@ def main(argv: list[str] | None = None) -> None:
             for warning in manifest["warnings"]:
                 print(f"Warning: {warning}")
             print("No files were published.")
-        elif args.command == "suite":
-            from scripts.results.eval_export.suite_export import export_suite
+        elif args.command == "launches":
+            from scripts.results.eval_export.launch_export import export_launches
 
-            output_dir, exported, left_out = export_suite(
-                args.suite,
-                args.setup,
-                args.run_dir,
+            output_dir, exported, left_out = export_launches(
+                args.directory,
                 args.model_id,
                 args.model_name,
             )
-            print(f"Exported {len(exported)} suite row(s) to {output_dir}")
+            print(f"Exported {len(exported)} task(s) to {output_dir}")
             for task, reason in left_out.items():
                 print(f"Left out {task}: {reason}")
             print("No files were published.")

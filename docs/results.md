@@ -99,38 +99,42 @@ The binary metrics used for correctness classification are defined in `BINARY_ME
 
 ## Every Eval Ever and Hugging Face exports
 
-### A suite run
+### Launched runs
 
-[`suites run`, `serve` and `evaluate`](suites.md) run this themselves after a setup's rows, with the setup's `model_id`.
-By hand:
+Every launcher saves what it was given in its output folder, before the run starts:
+`launch_settings/<time>.json` holds the framework, the tasks, the launcher and its command line, the judge settings
+it read from the environment (`JUDGE_API_BASE`, `HARMBENCH_JUDGE_MODEL`, ...; `RESULT_ENV` in
+`scripts/common/launch_settings.py`) and the repo's commit. Values on the command line that look like secrets
+are replaced: of `KEY=VALUE` and of JSON `"KEY": "VALUE"`, where the key ends in key, token, secret or password
+(`OPENAI_API_KEY`, `HF_TOKEN`, `api_key`; not `max_tokens`). lm-eval's output folder is
+`results/lm_eval/<entity>/<project>/<name>/`, shared by the runs of a model, so it holds every launch's settings.
+Harbor and EvalScope `--gold` runs and lm-eval `--debug` runs save none.
+
+The export turns the complete results of every launch in a folder into EEE records, with what the launch was given:
 
 ```bash
-python scripts/results/export_eval_results.py suite apertus2/chonk/posttrain/sft \
-  --setup chonk-lc-131k-v0.3-iter_0017903 \
-  --run-dir <artifacts dir>/<served name> \
-  --model-id swiss-ai/<model>
+python scripts/results/export_eval_results.py launches <artifacts dir>/<served name> --model-id swiss-ai/<model>
 ```
 
-The records go to a new `eee_export/<time>/` in the run folder, so under the suite's `artifacts_dir`. Each [suite](suites.md) row with a complete result in the [run folder](artifacts.md) becomes an export of its own in
-`eee_export/<time>/<task>/` (lm-eval, Inspect, Harbor, BFCL and tau2 rows; reading Inspect logs needs `inspect_ai`).
-The row's suite settings are in `source_metadata.additional_details` (`suite_*`: setup, launcher flags, repeats,
-sampling profile, judge settings, serving). Rows without a complete result are listed and left out: no result, a
-`--limit` run, an unfinished one, one with unscored trials, tasks or samples, or one with failed requests (BFCL:
-a context overflow or a refused tool call is the model's failure and counts). Which Harbor trials are unscored is
+The folder is a run folder (every launch in it) or one launch's output folder. [`suites run`, `serve` and
+`evaluate`](suites.md) run this themselves after a setup's rows, with the setup's `model_id`.
+
+The records go to a new `eee_export/<time>/` in that folder, one export a task in `eee_export/<time>/<task>/`
+(lm-eval, Inspect, Harbor, BFCL and tau2 tasks; reading Inspect logs needs `inspect_ai`). The launch's settings are
+in `source_metadata.additional_details`: `launch_framework`, `launch_tasks`, `launch_command` (the launcher and its
+arguments), `launch_env` and `launch_commit`. Each result gets the settings of the last launch of its task in its
+output folder before the result was written; a result without one is left out, as are those of runs from before
+launch settings were saved. Tasks without a complete result are listed and left out: no result, a `--limit` run, an
+unfinished one, one with unscored trials, tasks or samples, or one with failed requests (BFCL: a context overflow or
+a refused tool call is the model's failure and counts). Which Harbor trials are unscored is
 [the runner's rule](harbor.md).
 LTB, MultiJail and SimpleQA are never exported: their scorers count a judge reply they cannot use against the model,
 and the results do not show it. A tau2 `--limit` run is recognised by the `<run name>.limit` file its launcher writes.
-Of several results of a row the newest is taken.
-An export holds every complete row of the run folder, not only a job's own, so publish from the newest one.
+Of several complete results of a task (also in several output folders) the newest is taken.
+An export holds every complete result of the folder, not only a job's own, so publish from the newest one.
 
 In every EEE record, paths on the cluster or a laptop are cut to their last part and internal hosts are replaced.
 Look a record over before publishing it all the same.
-
-The settings are those saved by the last launch before the result was written (`suite_settings/<task>/<time>.json`,
-written by `suites run`, `serve` and `evaluate` without `--limit`); a result without them is left out, so only runs
-launched from a suite are exported.
-
-Runs from before the [current layout](artifacts.md) (`<framework>/<served name>/`) are not found.
 
 ### One lm-eval run
 

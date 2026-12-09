@@ -793,15 +793,14 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         job = shlex.split(out.splitlines()[-1])
         export = shlex.split(job[job.index("--after") + 1])
-        self.assertEqual(export[1:], ["scripts/results/export_eval_results.py", "suite", SUITE, "--setup", THINK,
-                                      "--run-dir", f"/store/art/{THINK}",
+        self.assertEqual(export[1:], ["scripts/results/export_eval_results.py", "launches", f"/store/art/{THINK}",
                                       "--model-id", suites.setup(suites.load(SUITE), THINK)["model_id"]])
         _, out, _ = self._main("serve", SUITE, "--setup", THINK, "--limit", "2", *args)
         self.assertNotIn("--after", shlex.split(out.splitlines()[-1]))
         _, out, err = self._main("evaluate", SUITE, "--server", f"{THINK}=41", *args)
         job = shlex.split(out.splitlines()[-1])
         self.assertEqual(job[job.index("--after") + 1], "41", err)
-        self.assertIn(f"--run-dir /store/art/{THINK}", job[job.index("--after") + 2])
+        self.assertIn(f"launches /store/art/{THINK} ", job[job.index("--after") + 2])
 
     def test_run_submits_one_export_job_a_model_after_its_rows_also_when_a_later_launch_fails(self):
         from scripts.common.suites import export_job
@@ -816,11 +815,10 @@ class SuiteTests(unittest.TestCase):
             for launches, exported, code in (([done] * 2 * count, ["m", "q"], 0), ([done] * count + [failed], ["m"], 1)):
                 with mock.patch.object(subprocess, "run", side_effect=launches), \
                         mock.patch("scripts.common.suites.runners.flags_for", return_value=[]), \
-                        mock.patch("scripts.common.suites.runners.save_settings"), \
                         mock.patch.object(export_job, "submit", return_value="7") as submit:
                     self.assertEqual(self._main(*argv)[0], code)
                 self.assertEqual([call.args[0] for call in submit.call_args_list], [f"{tmp}/{served}" for served in exported])
-                self.assertIn(f"--run-dir {tmp}/m ", submit.call_args_list[0].args[1])
+                self.assertIn(f"launches {tmp}/m ", submit.call_args_list[0].args[1])
                 self.assertEqual(submit.call_args_list[0].args[2:], (None, "highprio2"))
         with mock.patch.object(export_job, "submit", side_effect=AssertionError("submitted")):
             code, _, err = self._main("run", SUITE, "--model", f"{THINK}=m", "--helper-url", JUDGE_BASE, "--judge-url", JUDGE_SERVER)

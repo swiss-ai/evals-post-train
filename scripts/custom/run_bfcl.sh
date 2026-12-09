@@ -73,6 +73,7 @@ SAMPLING_ARGS=(--framework bfcl --format litellm)
 THINKING_ARGS=(--format json)
 NAME=""
 NO_WANDB=0
+LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
     case "$1" in
@@ -122,6 +123,8 @@ export TARGET_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
 # shellcheck source=scripts/common/preflight.sh
 source scripts/common/preflight.sh
 preflight_done
+python3 -m scripts.common.launch_settings --out-dir "$WORKDIR" --framework bfcl --tasks "bfcl_$VERSION" \
+    --launcher scripts/custom/run_bfcl.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"} || exit 1
 
 # Sampling (scripts/common/sampling.py), then thinking and reasoning effort (scripts/common/thinking.py), as the
 # keyword arguments of every request: temperature goes to the handler, the rest to chat.completions.create.

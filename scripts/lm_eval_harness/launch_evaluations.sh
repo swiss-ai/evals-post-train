@@ -151,6 +151,7 @@ source scripts/common/secrets.sh
 [[ -n "${CSCS_SERVING_API:-}" ]] && export CSCS_SERVING_API
 
 # --- Argument parsing ---
+LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 EVAL_MODE=""
 if (( $# > 0 )) && [[ "$1" != --* ]]; then
     EVAL_MODE=$1

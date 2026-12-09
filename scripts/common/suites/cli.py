@@ -59,7 +59,7 @@ def _rows(suite, args, setup_name, served, exclusive=()):
 
 def _export(suite, args, setup_name, served):
     """The setup's export_command, saying so when a full run will have none."""
-    command = export_command(suite, args.suite, setup_name, served, args.limit, args.artifacts_dir)
+    command = export_command(suite, setup_name, served, args.limit, args.artifacts_dir)
     if not command and not args.limit:
         print(f"{setup_name} has no model_id: no EEE export after its rows", file=sys.stderr)
     return command
