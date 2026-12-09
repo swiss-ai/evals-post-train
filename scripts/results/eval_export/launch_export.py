@@ -3,9 +3,9 @@
 Every launcher saves what it was given in its output folder (scripts/common/launch_settings.py); those settings are
 what a record says about the run, and they name the folder's framework and tasks. lm_eval tasks go through
 exporter.export_results; the other frameworks' results become one record per task here. A task without a complete
-result is left out and reported, never exported as a score. Of several complete results of a task (in several
-output folders) the newest is taken. A result without the settings of its launch is left out. Local only, like the
-exporter.
+result is left out and reported, never exported as a score. A task is a framework's: Harbor's swe_bench is not
+EvalScope's. Of several complete results of a task (in several output folders) the newest is taken. A result without
+the settings of its launch is left out. Local only, like the exporter.
 """
 
 from __future__ import annotations
@@ -31,6 +31,9 @@ FAILURES = ("generation_request_failed", "sample_server_error")
 # Tasks whose scorer counts a judge reply it cannot use against the model, without a trace in the results: not
 # publishable until the scorer reports it.
 UNCHECKED_JUDGE = ("ltb_v1", "multijail", "simpleqa_verified_gateway")
+# Prefixed to a framework's task names in its records, where they alone do not say what was run: tau2's domains,
+# EvalScope's benchmarks that Harbor runs too, with another agent.
+NAME_PREFIX = {"tau2": "tau2_", "evalscope": "evalscope_"}
 # Not output folders, nor holding any (jobs: the Harbor trials of a run from before launch settings were saved).
 SKIP = ("eee_export", "logs", "jobs")
 
@@ -110,6 +113,9 @@ def _harbor(out_dir: Path, task: str):
         raise ExportError(f"{path} has no {task}")
     if summary.get("limit") is not None:
         raise ExportError("a --limit run")
+    # A --gold run (saving no settings) in a model run's folder, given the same --out-dir.
+    if summary.get("agent") == "oracle":
+        raise ExportError("a --gold run: the reference solutions")
     if result.get("interrupted") or result.get("harbor_exit_code") or result.get("evaluation_errors"):
         raise ExportError(f"incomplete: {len(result.get('evaluation_errors', []))} unscored trials, "
                           f"interrupted={bool(result.get('interrupted'))}, exit code {result.get('harbor_exit_code', 0)}")
@@ -176,6 +182,62 @@ def _tau2(out_dir: Path, task: str):
     return path, "tau2", info.get("git_commit"), values, counts.get("n_tasks"), counts
 
 
+def _evalscope_metric(metric: dict) -> str:
+    """An EvalScope metric's name: its identity's name, aggregation unless the mean, and dimensions (LiveCodeBench
+    reports accuracy twice, as the mean and as pass_at_k with k=1)."""
+    identity = metric["identity"]
+    parts = [identity["name"]]
+    if identity.get("aggregation", "mean") != "mean":
+        parts.append(identity["aggregation"])
+    parts += [f"{key}={value}" for key, value in sorted((identity.get("dimensions") or {}).items())]
+    return "/".join(parts)
+
+
+def _evalscope(out_dir: Path, task: str):
+    path = _newest(out_dir.glob("summary.json"), "summary.json")
+    summary = exporter._read_json(path)
+    dataset = summary.get("benchmarks", {}).get(task)
+    if dataset is None:
+        raise ExportError(f"{path} has no {task}")
+    if summary.get("limit") is not None:
+        raise ExportError("a --limit run")
+    if str(summary.get("model")).startswith("gold"):  # as Harbor's
+        raise ExportError("a --gold run: the reference patches")
+    errors = sum(error["count"] for error in (summary.get("evaluation_errors") or {}).values())
+    if errors:
+        raise ExportError(f"incomplete: {errors} samples whose evaluation failed")
+    report = next((report for report in summary.get("reports") or [] if report["dataset_name"] == dataset), None)
+    if report is None:
+        raise ExportError(f"{path} has no EvalScope report of {task}")
+    metrics = {_evalscope_metric(metric): metric for metric in report.get("metrics") or []}
+    counts = {"sandbox": summary.get("sandbox"), "completions": summary.get("completions"),
+              "subsets": ",".join((summary.get("subsets") or {}).get(task, [])) or None}
+    return (path, "evalscope", summary.get("evalscope_version"),
+            {name: metric["score"] for name, metric in metrics.items()},
+            {name: metric.get("num") for name, metric in metrics.items()}, counts)
+
+
+def _lmms_eval(out_dir: Path, task: str):
+    # Each run's folder gets a summary.json only when the run succeeded (scripts/lmms_eval/check_run.py).
+    full = []
+    for path in out_dir.rglob("summary.json"):
+        try:
+            summary = exporter._read_json(path)
+        except ExportError:  # cut off by a killed job: not a succeeded run
+            continue
+        if summary.get("task") == task and summary.get("settings", {}).get("limit") == "none":
+            full.append((path, summary))
+    if not full:
+        raise ExportError("no summary.json of a succeeded run without --limit")
+    path, summary = max(full, key=lambda found: found[0].stat().st_mtime)
+    # lmms-eval's metric names end in their filter, "none" when there is none.
+    values = {name.removesuffix(",none").replace(",", "/"): score for name, score in summary["scores"].items()}
+    counts = {"examples": summary["examples"], "at_max_new_tokens": summary.get("at_max_new_tokens")}
+    # Only the number of all examples is known, while metrics such as MMStar's categories cover a part of them: no
+    # metric gets a number of samples.
+    return path, "lmms-eval", summary["settings"].get("lmms_eval_commit"), values, None, counts
+
+
 def _inspect(out_dir: Path, task: str):
     try:
         from inspect_ai.log import read_eval_log
@@ -206,16 +268,15 @@ def _inspect(out_dir: Path, task: str):
     return path, "inspect_ai", version, values, log.results.completed_samples, {}
 
 
-READERS = {"harbor": _harbor, "bfcl": _bfcl, "tau2": _tau2, "inspect": _inspect}
+READERS = {"harbor": _harbor, "bfcl": _bfcl, "tau2": _tau2, "inspect": _inspect, "evalscope": _evalscope,
+           "lmms_eval": _lmms_eval}
 
 
 def _record(task: str, framework: str, found, details: dict, model_id: str, model_name: str,
             retrieved: str) -> tuple[str, dict[str, Any]]:
     """(benchmark name, EEE record) of what a reader found."""
     path, library, version, metrics, samples, counts = found
-    name = Path(task).stem.replace(".", "_")
-    if framework == "tau2":
-        name = f"tau2_{name}"
+    name = NAME_PREFIX.get(framework, "") + Path(task).stem.replace(".", "_")
     timestamp = exporter._epoch_string(None, path.stat().st_mtime)
     results = []
     for metric, score in metrics.items():
@@ -316,10 +377,10 @@ def export_launches(
     model_name: str | None = None,
 ) -> tuple[Path, list[str], dict[str, str]]:
     """Export every task launched in `directory` (a run folder, or one launch's output folder) that has a complete
-    result to <output dir>/<task>/.
+    result to <output dir>/<framework>/<task>/.
 
     The output dir is a new <directory>/eee_export/<time>/, so no earlier export's records are in it.
-    Returns (the output dir, the tasks exported, {task left out: why})."""
+    Returns (the output dir, the tasks exported, {task left out: why}), each task as <framework>/<task>."""
     if not directory.is_dir():
         raise ExportError(f"Folder does not exist: {directory}")
     if not exporter._looks_like_hf_id(model_id):
@@ -327,31 +388,32 @@ def export_launches(
     model_name = model_name or model_id.split("/", 1)[1]
     retrieved = exporter._epoch_string(None, time.time())
     output_dir = directory / "eee_export" / time.strftime("%Y%m%d-%H%M%S")
-    launched: dict[str, set[tuple[str, Path]]] = {}
+    launched: dict[tuple[str, str], set[Path]] = {}
     for out_dir in out_dirs(directory):
         for _, saved in launch_settings.launches(out_dir):
             for task in saved["tasks"]:
-                launched.setdefault(task, set()).add((saved["framework"], out_dir))
+                launched.setdefault((saved["framework"], task), set()).add(out_dir)
     exported, left_out = [], {}
-    for task, places in sorted(launched.items()):
+    for (framework, task), places in sorted(launched.items()):
+        key = f"{framework}/{Path(task).stem}"
         if Path(task).stem in UNCHECKED_JUDGE:
-            left_out[task] = "its judge's failures count against the model and cannot be detected"
+            left_out[key] = "its judge's failures count against the model and cannot be detected"
             continue
         complete, errors = [], []
-        for framework, out_dir in sorted(places):
+        for out_dir in sorted(places):
             try:
                 complete.append(_complete_result(task, framework, out_dir, model_id, model_name, retrieved))
             except ExportError as error:
                 where = f"{out_dir.relative_to(directory)}: " if len(places) > 1 else ""
                 errors.append(f"{where}{error}")
         if not complete:
-            left_out[task] = "; ".join(errors)
+            left_out[key] = "; ".join(errors)
             continue
         _, write = max(complete, key=lambda result: result[0].stat().st_mtime)
         try:
-            write(output_dir / Path(task).stem)
+            write(output_dir / key)
         except ExportError as error:
-            left_out[task] = str(error)
+            left_out[key] = str(error)
         else:
-            exported.append(task)
+            exported.append(key)
     return output_dir, exported, left_out

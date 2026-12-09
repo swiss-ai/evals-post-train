@@ -119,15 +119,19 @@ python scripts/results/export_eval_results.py launches <artifacts dir>/<served n
 The folder is a run folder (every launch in it) or one launch's output folder. [`suites run`, `serve` and
 `evaluate`](suites.md) run this themselves after a setup's rows, with the setup's `model_id`.
 
-The records go to a new `eee_export/<time>/` in that folder, one export a task in `eee_export/<time>/<task>/`
-(lm-eval, Inspect, Harbor, BFCL and tau2 tasks; reading Inspect logs needs `inspect_ai`). The launch's settings are
+The records go to a new `eee_export/<time>/` in that folder, one export a task in
+`eee_export/<time>/<framework>/<task>/` (lm-eval, Inspect, Harbor, BFCL, tau2, EvalScope and lmms-eval tasks; reading
+Inspect logs needs `inspect_ai`). A task is its framework's: Harbor's and EvalScope's `swe_bench` are exported apart,
+EvalScope's records named `evalscope_<task>` (tau2's `tau2_<domain>`). The launch's settings are
 in `source_metadata.additional_details`: `launch_framework`, `launch_tasks`, `launch_command` (the launcher and its
 arguments), `launch_env` and `launch_commit`. Each result gets the settings of the last launch of its task in its
 output folder before the result was written; a result without one is left out, as are those of runs from before
 launch settings were saved. Tasks without a complete result are listed and left out: no result, a `--limit` run, an
 unfinished one, one with unscored trials, tasks or samples, or one with failed requests (BFCL: a context overflow or
 a refused tool call is the model's failure and counts). Which Harbor trials are unscored is
-[the runner's rule](harbor.md).
+[the runner's rule](harbor.md); an EvalScope run counts with no `evaluation_errors` ([evalscope.md](evalscope.md)), an
+lmms-eval run when its `summary.json` was written, which the runner does only for a run with every request answered
+([lmms-eval.md](lmms-eval.md)).
 LTB, MultiJail and SimpleQA are never exported: their scorers count a judge reply they cannot use against the model,
 and the results do not show it. A tau2 `--limit` run is recognised by the `<run name>.limit` file its launcher writes.
 Of several complete results of a task (also in several output folders) the newest is taken.

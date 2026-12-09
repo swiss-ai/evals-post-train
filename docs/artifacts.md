@@ -9,7 +9,7 @@ Everything of one served model is in one folder:
 ├── logs/eee_export/                `suites run`'s export job: its script and the eval image's file
 ├── results/<framework>/<run>/      each framework's own output, which resuming reads
 │   └── launch_settings/<time>.json what each launch there was given, for the EEE export (results.md)
-└── eee_export/<time>/<task>/       Every Eval Ever records, when exported (results.md)
+└── eee_export/<time>/<framework>/<task>/   Every Eval Ever records, when exported (results.md)
 ```
 
 | | Chosen by, first match wins |

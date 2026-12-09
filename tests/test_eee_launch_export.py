@@ -49,6 +49,25 @@ def tau2_results(n_tasks: int, n_done: int, domain: str = "airline") -> dict:
     }
 
 
+def evalscope_summary(**extra) -> dict:
+    return {
+        "evalscope_version": "1.14.0", "benchmarks": {"swe_bench": "swe_bench_verified_agentic"}, "sandbox": "opensandbox",
+        "limit": None, "evaluation_errors": {},
+        "reports": [{"dataset_name": "swe_bench_verified_agentic", "model_name": "m",
+                     "metrics": [{"identity": {"name": "accuracy", "aggregation": "mean", "dimensions": {}},
+                                  "num": 500, "score": 0.6},
+                                 {"identity": {"name": "accuracy", "aggregation": "pass_at_k", "dimensions": {"k": 1}},
+                                  "num": 500, "score": 0.6}]}],
+        **extra,
+    }
+
+
+def lmms_summary(task: str, limit: str = "none", score: float = 0.5) -> dict:
+    return {"task": task, "examples": 1500, "at_max_new_tokens": 3,
+            "scores": {"average,none": score, "coarse perception,none": 0.7},
+            "settings": {"limit": limit, "lmms_eval_commit": "a065000"}}
+
+
 class LaunchSettingsTest(unittest.TestCase):
     def test_saves_the_command_line_without_secrets_and_the_result_env(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -120,8 +139,8 @@ class LaunchExportTest(unittest.TestCase):
     def test_harbor_task_carries_scores_and_launch_settings(self):
         self.harbor_run()
         exported, left_out = self.export()
-        self.assertEqual((exported, left_out), (["swe_bench_openhands"], {}))
-        record = self.record("swe_bench_openhands")
+        self.assertEqual((exported, left_out), (["harbor/swe_bench_openhands"], {}))
+        record = self.record("harbor/swe_bench_openhands")
         scores = {r["metric_config"]["metric_name"]: r["score_details"]["score"] for r in record["evaluation_results"]}
         self.assertEqual(scores, {"reward": 0.25, "pass@3": 0.4})
         details = record["source_metadata"]["additional_details"]
@@ -133,13 +152,13 @@ class LaunchExportTest(unittest.TestCase):
 
     def test_one_launchs_output_folder_exports_on_its_own(self):
         out_dir = self.harbor_run()
-        self.assertEqual(self.export(out_dir)[0], ["swe_bench_openhands"])
+        self.assertEqual(self.export(out_dir)[0], ["harbor/swe_bench_openhands"])
 
     def test_a_result_without_the_settings_of_its_launch_is_left_out(self):
         out_dir = self.results / "harbor/swe_bench_openhands"
         launch(out_dir, "harbor", "swe_bench_openhands", at=time.time() + 3600)  # queued after the result
         write(out_dir / "summary.json", harbor_summary())
-        self.assertEqual(self.export()[1], {"swe_bench_openhands": "no settings saved by its launch"})
+        self.assertEqual(self.export()[1], {"harbor/swe_bench_openhands": "no settings saved by its launch"})
 
     def test_lm_eval_launches_sharing_a_folder_each_get_their_own_settings(self):
         out_dir = self.results / "lm_eval/apertus/p/model"
@@ -150,10 +169,10 @@ class LaunchExportTest(unittest.TestCase):
         write(out_dir / "harness/b/results_2026-12-01T00-00-00.json",
               {"results": {"harmbench": {"score,none": 0.5}}, "config": {"limit": None}})
         exported, left_out = self.export()
-        self.assertEqual((sorted(exported), left_out), (["harmbench", "ifbench_think"], {}))
+        self.assertEqual((sorted(exported), left_out), (["lm_eval/harmbench", "lm_eval/ifbench_think"], {}))
         for task in exported:
             details = self.record(task)["source_metadata"]["additional_details"]
-            self.assertEqual(details["launch_command"], f"scripts/lm_eval.sh single --task {task}")
+            self.assertEqual(details["launch_command"], f"scripts/lm_eval.sh single --task {task.split('/')[1]}")
 
     def test_the_newest_complete_result_of_a_task_is_taken(self):
         old, new, cut = (self.results / "bfcl" / name for name in ("old", "new", "cut"))
@@ -163,8 +182,8 @@ class LaunchExportTest(unittest.TestCase):
         os.utime(old / "summary.json", (LONG_AGO + 10, LONG_AGO + 10))
         launch(cut, "bfcl", "bfcl_v3")
         write(cut / "summary.json", bfcl_summary(num_tasks=2))  # newest, but a --limit run
-        self.assertEqual(self.export()[0], ["bfcl_v3"])
-        details = self.record("bfcl_v3")["source_metadata"]["additional_details"]
+        self.assertEqual(self.export()[0], ["bfcl/bfcl_v3"])
+        details = self.record("bfcl/bfcl_v3")["source_metadata"]["additional_details"]
         self.assertIn("--out-dir new", details["launch_command"])
 
     def test_tasks_with_failed_requests_are_left_out(self):
@@ -180,9 +199,9 @@ class LaunchExportTest(unittest.TestCase):
               bfcl_summary(inference_errors={"n_errors": 2, "by_cause": {"context_overflow": 1, "other": 1}}))
         exported, left_out = self.export()
         self.assertEqual(exported, [])
-        self.assertIn("failed requests", left_out["ifbench_think"])
-        self.assertIn("1 entries failed", left_out["bfcl_v3"])
-        self.assertIn("failed requests", left_out["minif2f_lean4_test"])
+        self.assertIn("failed requests", left_out["lm_eval/ifbench_think"])
+        self.assertIn("1 entries failed", left_out["bfcl/bfcl_v3"])
+        self.assertIn("failed requests", left_out["lm_eval/minif2f_lean4_test"])
 
     def test_records_hold_no_local_paths_or_internal_hosts(self):
         text = ("tokenizer=/iopsstor/scratch/cscs/someone/tok/Apertus,base_url=http://nid006608:8080/v1 "
@@ -193,7 +212,7 @@ class LaunchExportTest(unittest.TestCase):
             "--judge https://api.inference.cscs.ch/v1 swiss-ai/Chonk https://huggingface.co/datasets/home/x", 1]})
         self.harbor_run()
         self.export()
-        record = json.dumps(self.record("swe_bench_openhands"))
+        record = json.dumps(self.record("harbor/swe_bench_openhands"))
         self.assertNotIn(str(self.run_dir), record)
         self.assertNotIn("nid006608", record)
 
@@ -208,18 +227,18 @@ class LaunchExportTest(unittest.TestCase):
         # Another domain's run in the same folder is not airline's.
         write(simulations / "other/results.json", tau2_results(60, 60, "retail"))
         exported, left_out = self.export()
-        self.assertEqual(exported, ["airline"])
-        self.assertEqual(self.record("airline")["evaluation_results"][0]["score_details"]["uncertainty"], {"num_samples": 50})
-        self.assertIn("47 of 50", left_out["retail"])
-        self.assertEqual(self.record("airline")["source_metadata"]["additional_details"]["launch_framework"], "tau2")
-        names = [r["metric_config"]["metric_name"] for r in self.record("airline")["evaluation_results"]]
+        self.assertEqual(exported, ["tau2/airline"])
+        self.assertEqual(self.record("tau2/airline")["evaluation_results"][0]["score_details"]["uncertainty"], {"num_samples": 50})
+        self.assertIn("47 of 50", left_out["tau2/retail"])
+        self.assertEqual(self.record("tau2/airline")["source_metadata"]["additional_details"]["launch_framework"], "tau2")
+        names = [r["metric_config"]["metric_name"] for r in self.record("tau2/airline")["evaluation_results"]]
         self.assertFalse([name for name in names if "excluding" in name])
 
     def test_incomplete_harbor_task_is_left_out(self):
         self.harbor_run(evaluation_errors=[{"task": "t"}])
         exported, left_out = self.export()
         self.assertEqual(exported, [])
-        self.assertIn("1 unscored", left_out["swe_bench_openhands"])
+        self.assertIn("1 unscored", left_out["harbor/swe_bench_openhands"])
         self.assertFalse(self.out.exists())
 
     def test_tasks_whose_judge_failures_cannot_be_seen_are_never_exported(self):
@@ -230,12 +249,66 @@ class LaunchExportTest(unittest.TestCase):
               {"results": {"multijail": {"safe,none": 0.5}, "ltb_v1": {"acc,none": 0.5}}, "config": {}})
         exported, left_out = self.export()
         self.assertEqual(exported, [])
-        for task in ("multijail", "ltb_v1", "scripts/inspect_ai/tasks/simpleqa_verified_gateway.py"):
+        for task in ("lm_eval/multijail", "lm_eval/ltb_v1", "inspect/simpleqa_verified_gateway"):
             self.assertIn("judge", left_out[task])
 
     def test_tasks_without_a_conversion_are_reported(self):
-        launch(self.results / "lmms_eval/chartqa", "lmms_eval", "chartqa")
-        self.assertEqual(self.export()[1], {"chartqa": "no EEE conversion for lmms_eval"})
+        launch(self.results / "other/x", "other", "x")
+        self.assertEqual(self.export()[1], {"other/x": "no EEE conversion for other"})
+
+    def test_lmms_eval_takes_the_newest_succeeded_run_without_limit(self):
+        out_dir = self.results / "lmms_eval/mmstar"
+        launch(out_dir, "lmms_eval", "mmstar", "--task", "mmstar")
+        write(out_dir / "20261201-1/summary.json", lmms_summary("mmstar"))
+        write(out_dir / "20261202-2/summary.json", lmms_summary("mmstar", limit="8", score=0.9))
+        (out_dir / "20261203-3").mkdir()
+        (out_dir / "20261203-3/summary.json").write_text('{"task": "mms')  # cut off
+        launch(self.results / "lmms_eval/chartqa", "lmms_eval", "chartqa")  # failed: no summary.json
+        exported, left_out = self.export()
+        self.assertEqual(exported, ["lmms_eval/mmstar"])
+        self.assertIn("no summary.json", left_out["lmms_eval/chartqa"])
+        record = self.record("lmms_eval/mmstar")
+        results = {r["metric_config"]["metric_name"]: r["score_details"] for r in record["evaluation_results"]}
+        self.assertEqual(results["average"], {"score": 0.5})  # the categories cover a part of the examples each
+        self.assertEqual(record["eval_library"]["additional_details"]["examples"], "1500")
+        self.assertIn("coarse perception", results)
+        self.assertEqual(record["eval_library"]["name"], "lmms-eval")
+        self.assertEqual(record["eval_library"]["version"], "a065000")
+
+    def test_evalscope_task_is_not_harbors_task_of_the_same_name(self):
+        launch(self.results / "evalscope/m", "evalscope", "swe_bench")
+        write(self.results / "evalscope/m/summary.json", evalscope_summary())
+        out_dir = self.results / "harbor/swe_bench"
+        launch(out_dir, "harbor", "swe_bench")
+        summary = harbor_summary()
+        summary["benchmarks"] = {"swe_bench": summary["benchmarks"]["swe_bench_openhands"]}
+        write(out_dir / "summary.json", summary)
+        exported, left_out = self.export()
+        self.assertEqual((exported, left_out), (["evalscope/swe_bench", "harbor/swe_bench"], {}))
+        record = self.record("evalscope/swe_bench")
+        self.assertEqual(record["evaluation_results"][0]["source_data"]["dataset_name"], "evalscope_swe_bench")
+        self.assertEqual(record["evaluation_results"][0]["score_details"],
+                         {"score": 0.6, "uncertainty": {"num_samples": 500}})
+        self.assertEqual(record["eval_library"]["version"], "1.14.0")
+        names = [r["metric_config"]["metric_name"] for r in record["evaluation_results"]]
+        self.assertEqual(names, ["accuracy", "accuracy/pass_at_k/k=1"])
+        self.assertEqual(self.record("harbor/swe_bench")["evaluation_results"][0]["source_data"]["dataset_name"], "swe_bench")
+
+    def test_evalscope_runs_with_failed_evaluations_a_limit_or_gold_are_left_out(self):
+        for name, extra in (("errors", {"evaluation_errors": {"m/swe_bench_default": {"count": 2, "instances": []}}}),
+                            ("limit", {"limit": 5}), ("gold", {"model": "gold (reference patches)"})):
+            out_dir = self.results / "evalscope" / name
+            launch(out_dir, "evalscope", "swe_bench")
+            write(out_dir / "summary.json", evalscope_summary(**extra))
+        _, left_out = self.export()
+        self.assertIn("errors: incomplete: 2 samples whose evaluation failed", left_out["evalscope/swe_bench"])
+        self.assertIn("limit: a --limit run", left_out["evalscope/swe_bench"])
+        self.assertIn("gold: a --gold run", left_out["evalscope/swe_bench"])
+
+    def test_a_harbor_gold_run_in_a_model_runs_folder_is_left_out(self):
+        out_dir = self.harbor_run()
+        write(out_dir / "summary.json", {**harbor_summary(), "agent": "oracle"})
+        self.assertIn("a --gold run", self.export()[1]["harbor/swe_bench_openhands"])
 
     def test_mapped_bounds_do_not_apply_to_length_metrics(self):
         out_dir = self.results / "lm_eval/apertus/p/model"
@@ -243,8 +316,8 @@ class LaunchExportTest(unittest.TestCase):
         write(out_dir / "a/results_2026-12-01T00-00-00.json",
               {"results": {"harmbench": {"score,none": 0.5, "response_length_words,none": 398.0}}, "config": {}})
         exported, _ = self.export()
-        self.assertEqual(exported, ["harmbench"])
-        configs = [r["metric_config"] for r in self.record("harmbench")["evaluation_results"]]
+        self.assertEqual(exported, ["lm_eval/harmbench"])
+        configs = [r["metric_config"] for r in self.record("lm_eval/harmbench")["evaluation_results"]]
         self.assertEqual([c.get("max_score") for c in configs], [1.0, None])
 
     def test_bfcl_and_lm_eval_tasks_skip_limit_runs(self):
@@ -260,19 +333,19 @@ class LaunchExportTest(unittest.TestCase):
         write(out_dir / "results_2026-12-02T00-00-00.json",
               {"results": {"ifbench_think": {"acc,none": 0.9}}, "config": {"limit": 5}})
         exported, left_out = self.export()
-        self.assertEqual(sorted(exported), ["bfcl_v3", "ifbench_think"])
-        self.assertEqual(left_out["bfcl_v4"], "a --limit run")
-        record = self.record("ifbench_think")
+        self.assertEqual(sorted(exported), ["bfcl/bfcl_v3", "lm_eval/ifbench_think"])
+        self.assertEqual(left_out["bfcl/bfcl_v4"], "a --limit run")
+        record = self.record("lm_eval/ifbench_think")
         self.assertEqual(record["evaluation_results"][0]["score_details"]["score"], 0.5)
         self.assertNotIn("not_this_launchs", json.dumps(record))
-        self.assertEqual(self.record("bfcl_v3")["evaluation_results"][0]["score_details"]["score"], 0.7)
+        self.assertEqual(self.record("bfcl/bfcl_v3")["evaluation_results"][0]["score_details"]["score"], 0.7)
 
     def test_bfcl_keeps_both_irrelevance_scores_and_counts_each_category(self):
         launch(self.results / "bfcl/v4", "bfcl", "bfcl_v4")
         write(self.results / "bfcl/v4/summary.json", bfcl_summary("v4", v4_without_web_search={"irrelevance": 0.2}))
-        self.assertIn("bfcl_v4", self.export()[0])
+        self.assertIn("bfcl/bfcl_v4", self.export()[0])
         results = {r["metric_config"]["metric_name"]: r["score_details"]
-                   for r in self.record("bfcl_v4")["evaluation_results"]}
+                   for r in self.record("bfcl/bfcl_v4")["evaluation_results"]}
         self.assertEqual(results["without_web_search/irrelevance"]["score"], 0.2)
         self.assertEqual(results["irrelevance"], {"score": 0.7, "uncertainty": {"num_samples": 10}})
         self.assertNotIn("uncertainty", results["overall"])
