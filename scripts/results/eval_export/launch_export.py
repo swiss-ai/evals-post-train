@@ -179,26 +179,37 @@ def _tau2(out_dir: Path, task: str):
     return path, "tau2", info.get("git_commit"), values, counts.get("n_tasks"), counts
 
 
-def _evalscope(out_dir: Path, task: str):
-    from scripts.results.evalscope_wandb_utils import create_model_evaluation_from_evalscope_run
+def _evalscope_metric(metric: dict) -> str:
+    """An EvalScope metric's name: its identity's name, aggregation unless the mean, and dimensions (LiveCodeBench
+    reports accuracy twice, as the mean and as pass_at_k with k=1)."""
+    identity = metric["identity"]
+    parts = [identity["name"]]
+    if identity.get("aggregation", "mean") != "mean":
+        parts.append(identity["aggregation"])
+    parts += [f"{key}={value}" for key, value in sorted((identity.get("dimensions") or {}).items())]
+    return "/".join(parts)
 
+
+def _evalscope(out_dir: Path, task: str):
     path = _newest(out_dir.glob("summary.json"), "summary.json")
     summary = exporter._read_json(path)
-    if task not in summary.get("benchmarks", {}):
+    dataset = summary.get("benchmarks", {}).get(task)
+    if dataset is None:
         raise ExportError(f"{path} has no {task}")
     if summary.get("limit") is not None:
         raise ExportError("a --limit run")
     errors = sum(error["count"] for error in (summary.get("evaluation_errors") or {}).values())
     if errors:
         raise ExportError(f"incomplete: {errors} samples whose evaluation failed")
-    evaluation, _ = create_model_evaluation_from_evalscope_run("", out_dir)
-    found = next((found for found in evaluation.tasks if found.task_name == task), None)
-    if found is None:
+    report = next((report for report in summary.get("reports") or [] if report["dataset_name"] == dataset), None)
+    if report is None:
         raise ExportError(f"{path} has no EvalScope report of {task}")
-    values = {metric.name: metric.score for metric in found.metrics}
-    counts = {name: values.pop(name) for name in list(values) if name.startswith("n_")}
-    counts.update(sandbox=summary.get("sandbox"), subsets=",".join((summary.get("subsets") or {}).get(task, [])) or None)
-    return path, "evalscope", summary.get("evalscope_version"), values, counts.get("n_samples"), counts
+    metrics = {_evalscope_metric(metric): metric for metric in report.get("metrics") or []}
+    counts = {"sandbox": summary.get("sandbox"), "completions": summary.get("completions"),
+              "subsets": ",".join((summary.get("subsets") or {}).get(task, [])) or None}
+    return (path, "evalscope", summary.get("evalscope_version"),
+            {name: metric["score"] for name, metric in metrics.items()},
+            {name: metric.get("num") for name, metric in metrics.items()}, counts)
 
 
 def _lmms_eval(out_dir: Path, task: str):

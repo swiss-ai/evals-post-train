@@ -54,7 +54,10 @@ def evalscope_summary(**extra) -> dict:
         "evalscope_version": "1.14.0", "benchmarks": {"swe_bench": "swe_bench_verified_agentic"}, "sandbox": "opensandbox",
         "limit": None, "evaluation_errors": {},
         "reports": [{"dataset_name": "swe_bench_verified_agentic", "model_name": "m",
-                     "metrics": [{"identity": {"name": "accuracy"}, "num": 500, "score": 0.6}]}],
+                     "metrics": [{"identity": {"name": "accuracy", "aggregation": "mean", "dimensions": {}},
+                                  "num": 500, "score": 0.6},
+                                 {"identity": {"name": "accuracy", "aggregation": "pass_at_k", "dimensions": {"k": 1}},
+                                  "num": 500, "score": 0.6}]}],
         **extra,
     }
 
@@ -285,6 +288,8 @@ class LaunchExportTest(unittest.TestCase):
         self.assertEqual(record["evaluation_results"][0]["score_details"],
                          {"score": 0.6, "uncertainty": {"num_samples": 500}})
         self.assertEqual(record["eval_library"]["version"], "1.14.0")
+        names = [r["metric_config"]["metric_name"] for r in record["evaluation_results"]]
+        self.assertEqual(names, ["accuracy", "accuracy/pass_at_k/k=1"])
         self.assertEqual(self.record("harbor/swe_bench")["evaluation_results"][0]["source_data"]["dataset_name"], "swe_bench")
 
     def test_evalscope_runs_with_failed_evaluations_or_a_limit_are_left_out(self):
