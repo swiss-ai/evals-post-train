@@ -61,7 +61,7 @@ python -m scripts.common.suites serve apertus2/chonk/posttrain/sft --setup chonk
 
 Without `--submit` it prints the `job.sh` command. The rows' output directories are the ones `run` gives them (one per row, so rows in parallel do not share one). A tau2 row needs `--helper-url` and a judged row `--judge-url`, as under `run`. The Swiss AI judge API is shared and rate-limited (15 requests a minute), so judged rows in parallel mostly queue. `--time` overrides the launch block's (24 hours, longer than the normal partition allows).
 
-A setup's `model_id` (`owner/model`) makes the job write [Every Eval Ever records](results.md#launched-runs) of the run folder once the rows are over, in its `eee_export/<time>/`. Only complete results get one; a failed export is a warning and leaves the job's status. `--limit` runs export nothing. `run` has no job that outlives its rows, so it submits one more per model (`eee-export`, its script in the run folder's `logs/eee_export/`): it waits for the row jobs writing to that folder, lm-eval's retries included, and then exports.
+A setup's `model_id` (`owner/model`) goes to each of its rows as `--model-id`, so that every row writes the [Every Eval Ever records](results.md#launched-runs) of its complete results when it is over, in its output folder's `eee_export/<time>/`, under `run`, `serve` and `evaluate` alike. A failed export is a warning and leaves the row's status. `--limit` runs export nothing.
 
 ### Serving first: `serve --serve-only` and `evaluate`
 

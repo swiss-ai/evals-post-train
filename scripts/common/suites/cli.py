@@ -7,10 +7,9 @@ import subprocess
 import sys
 
 from scripts.common import artifacts
-from scripts.common.suites import export_job
 from scripts.common.suites.flags import flags_for, sampling_for
 from scripts.common.suites.runners import HELPER_URL, JUDGE_URL, commands
-from scripts.common.suites.serve import check_frameworks, eval_commands, evaluate_argv, export_command, job_argv
+from scripts.common.suites.serve import check_frameworks, eval_commands, evaluate_argv, job_argv
 from scripts.common.suites.schema import REPO_ROOT, launch_for, load, served_name, setup, suite_names
 
 
@@ -57,14 +56,6 @@ def _rows(suite, args, setup_name, served, exclusive=()):
                          judge_url=args.judge_url)
 
 
-def _export(suite, args, setup_name, served):
-    """The setup's export_command, saying so when a full run will have none."""
-    command = export_command(suite, setup_name, served, args.limit, args.artifacts_dir)
-    if not command and not args.limit:
-        print(f"{setup_name} has no model_id: no EEE export after its rows", file=sys.stderr)
-    return command
-
-
 def _run(what, argv, **kwargs):
     """Run a job command from the checkout; ValueError naming `what` when it fails."""
     done = subprocess.run(argv, cwd=REPO_ROOT, text=True, **kwargs)
@@ -73,38 +64,15 @@ def _run(what, argv, **kwargs):
     return done
 
 
-def _export_job(suite, args, setup_name, served, run_dir):
-    """The job that exports a setup's `run` rows once they are over. A failure is only a warning: the rows are out."""
-    command = _export(suite, args, setup_name, served)
-    if not command:
-        return
-    if not args.submit:
-        print(f"then 1 export job for {setup_name}, once its rows' jobs are over", file=sys.stderr)
-        return
-    try:
-        job_id = export_job.submit(run_dir, command, args.partition, args.qos)
-    except (OSError, subprocess.CalledProcessError, SystemExit) as error:  # SystemExit: no eval image
-        print(f"warning: no EEE export job for {setup_name} ({error}); export by hand: {command}", file=sys.stderr)
-        return
-    print(f"EEE export of {setup_name}: job {job_id}", file=sys.stderr)
-
-
-def _launch(suite, args, models, rows):
-    """Print `suites run`'s rows, start them with --submit, and then each model's export job, also for the rows
-    started before one that failed."""
-    started = {}
-    try:
-        for row in rows:
-            print(shlex.join(row["argv"]), flush=True)
-            if args.submit:
-                os.makedirs(os.path.join(row["run_dir"], "logs"), exist_ok=True)
-                done = subprocess.run(row["argv"], cwd=REPO_ROOT)
-                if done.returncode:
-                    raise ValueError(f"{row['setup']} / {row['label']} failed ({done.returncode}); the later launches were not started")
-            started[row["setup"]] = row["run_dir"]
-    finally:
-        for name, run_dir in started.items():
-            _export_job(suite, args, name, models[name], run_dir)
+def _launch(args, rows):
+    """Print `suites run`'s rows, and start them with --submit."""
+    for row in rows:
+        print(shlex.join(row["argv"]), flush=True)
+        if args.submit:
+            os.makedirs(os.path.join(row["run_dir"], "logs"), exist_ok=True)
+            done = subprocess.run(row["argv"], cwd=REPO_ROOT)
+            if done.returncode:
+                raise ValueError(f"{row['setup']} / {row['label']} failed ({done.returncode}); the later launches were not started")
 
 
 def _serving_job(suite, args, name):
@@ -113,9 +81,8 @@ def _serving_job(suite, args, name):
     parallel = None if args.serve_only else args.parallel or setup(suite, name).get("launch", {}).get("parallel", 1)
     evals, serial, _ = ([], [], []) if args.serve_only else _rows(suite, args, name, served)
     what = "only serving" if args.serve_only else f"{len(evals)} evals up to {parallel} at a time, then {len(serial)} one at a time"
-    after = None if args.serve_only else _export(suite, args, name, served)
     return what, job_argv(args.suite, name, served, evals, parallel, args.partition, args.qos, args.time,
-                          args.job_name, args.submit, serial, args.serve_only, args.artifacts_dir, after)
+                          args.job_name, args.submit, serial, args.serve_only, args.artifacts_dir)
 
 
 def _serve(args):
@@ -186,9 +153,8 @@ def _evaluate(args):
     servers = [(job_id, *_rows(suite, args, name, name, exclusive)) for name, job_id in attached.items()]
     root = artifacts.artifacts_dir(args.artifacts_dir or suite.get("artifacts_dir"), below=suite["name"])
     mounts = [launch["model_path"] for launch in launches.values()]
-    exports = {job_id: _export(suite, args, name, name) for name, job_id in attached.items()}
     argv = evaluate_argv(servers, parallel, mounts, args.partition, args.qos, args.time, args.job_name,
-                         args.cancel_servers, args.submit, root, {job: command for job, command in exports.items() if command})
+                         args.cancel_servers, args.submit, root)
     count = sum(len(rows) for _, *kinds in servers for rows in kinds)
     print(f"1 eval job for {len(servers)} server{'s' * (len(servers) != 1)}: {count} evals, up to {parallel} "
           "at a time against each", file=sys.stderr)
@@ -280,7 +246,7 @@ def main(argv=None):
                             artifacts_dir=args.artifacts_dir)
             print(f"{len(rows)} launches: {len(models)} model{'s' * (len(models) != 1)} x "
                   f"{len(suite['benchmarks'])} benchmarks", file=sys.stderr)
-            _launch(suite, args, models, rows)
+            _launch(args, rows)
         elif args.command == "serve":
             _serve(args)
         elif args.command == "evaluate":

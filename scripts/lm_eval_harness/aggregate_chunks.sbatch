@@ -10,7 +10,7 @@
 #SBATCH --partition=normal
 #SBATCH --time=00:30:00
 
-# aggregate_chunks.sbatch - Merge completed chunk outputs and upload to W&B
+# aggregate_chunks.sbatch - Merge completed chunk outputs, upload to W&B and write Every Eval Ever records
 # Usage: EVAL_DIRS_FILE=<file> sbatch aggregate_chunks.sbatch <model> <name>
 
 set -e
@@ -108,6 +108,11 @@ else
         $WANDB_CMD
     "
 fi
+
+# This launch's Every Eval Ever records (LAUNCH_SETTINGS and EEE_MODEL_ID come from the launcher), in the image like the
+# merge: its python has the export's standard library.
+srun -ul --mpi=pmix --environment="${EVAL_PREBUILT_CONTAINER_CONFIG:-./containers/env.toml}" bash -c \
+    "cd $PWD && source scripts/common/eee_export.sh && eee_export python"
 
 echo "Aggregation complete"
 echo "END TIME: $(date)"

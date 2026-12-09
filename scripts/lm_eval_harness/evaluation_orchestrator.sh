@@ -460,10 +460,12 @@ submit_evaluation() {
     python3 -m scripts.lm_eval_harness.eval_state normalize --tasks "$TASKS" \
         --output "$state_dir/expected_tasks.txt"
     # What launch_evaluations.sh was given (its LAUNCH_ARGV), saved with the results (scripts/common/launch_settings.py).
+    # The jobs inherit the environment: the aggregation job exports this launch's results (scripts/common/eee_export.sh).
     if [[ "${EVAL_DRY_RUN:-false}" != "true" ]]; then
-        python3 -m scripts.common.launch_settings --out-dir "$run_root" --framework lm_eval \
+        LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$run_root" --framework lm_eval \
             --task-file "$state_dir/expected_tasks.txt" --launcher scripts/lm_eval_harness/launch_evaluations.sh \
-            -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"} || return 1
+            -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || return 1
+        export LAUNCH_SETTINGS
     fi
 
     # --harness-repo: a fork of the harness (with --harness-branch, or pinned

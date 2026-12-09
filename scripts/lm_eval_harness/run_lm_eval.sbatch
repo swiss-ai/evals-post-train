@@ -630,4 +630,10 @@ else
         $WANDB_CMD
     "
 fi
+# A run that is not a chunk ends here, with no aggregation job: this launch's Every Eval Ever records
+# (scripts/common/eee_export.sh; LAUNCH_SETTINGS and EEE_MODEL_ID come from the launcher).
+if [[ "$EVAL_CHUNKED" != "true" ]]; then
+    srun -ul --mpi=pmix --environment="$BASE_CONTAINER_ENV" bash -c \
+        "cd $PWD && source scripts/common/eee_export.sh && eee_export python"
+fi
 echo "END TIME: $(date)"

@@ -63,6 +63,8 @@
 #                               its reasoning_effort kwarg; they win over your own --agent-kwarg of the same name.
 #                               so terminus-2 knows a served model's context window.
 #   --name <name>              Run name (default: derived from --model).
+#   --model-id <owner/model>   Write Every Eval Ever records of the complete results when the run is over
+#                              (docs/results.md); without it, a notice and no records.
 #   --artifacts-dir <path>, --model-serve-id <id>  The run folder is <path>/<id> (scripts/common/artifacts.py).
 #   --out-dir <path>          Output dir (default: <run folder>/results/harbor/<name>): jobs/<benchmark>/ (Harbor's
 #                               trials) and summary.json.
@@ -141,12 +143,15 @@ API_BASE_URL=${API_BASE_URL:-""}
 NO_WANDB=0
 RUN_ARGS=()
 BENCHMARKS=""
+EEE_MODEL_ID=""
+LAUNCH_SETTINGS=""
 LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
     case "$1" in
         --model) MODEL=$2; shift 2 ;;
         --name) NAME=$2; shift 2 ;;
+        --model-id) EEE_MODEL_ID=$2; shift 2 ;;
         --out-dir) WORK_DIR=$2; shift 2 ;;
         --artifacts-dir) export ARTIFACTS_DIR=$2; shift 2 ;;
         --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
@@ -240,8 +245,8 @@ fi
 
 mkdir -p "$WORK_DIR"
 # Not for --gold: the reference solutions are no model's result.
-(( GOLD )) || python3 -m scripts.common.launch_settings --out-dir "$WORK_DIR" --framework harbor --tasks "$BENCHMARKS" \
-    --launcher scripts/harbor/run_harbor_eval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"} || exit 1
+(( GOLD )) || LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$WORK_DIR" --framework harbor \
+    --tasks "$BENCHMARKS" --launcher scripts/harbor/run_harbor_eval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || exit 1
 CMD=("$PY" -m scripts.harbor.run "${MODEL_ARGS[@]}" --out-dir "$WORK_DIR" --sandbox "$SANDBOX"
      ${RUN_ARGS[@]+"${RUN_ARGS[@]}"})
 echo "Running: ${CMD[*]}"
@@ -271,4 +276,7 @@ if (( WANDB_UPLOAD )) && [[ -f "$WORK_DIR/summary.json" ]]; then
     echo "Running: ${UPLOAD_CMD[*]}"
     "${UPLOAD_CMD[@]}"
 fi
+# shellcheck source=scripts/common/eee_export.sh
+source scripts/common/eee_export.sh
+eee_export "$PY"
 exit $STATUS

@@ -78,6 +78,8 @@
 #                               run each time). Giving the name of an earlier run resumes it (--auto-resume):
 #                               only with the same domain, model and options, else tau2 refuses.
 #   --artifacts-dir <path>, --model-serve-id <id>  The run folder is <path>/<id> (scripts/common/artifacts.py).
+#   --model-id <owner/model>                       Write Every Eval Ever records of the complete results when the run is over
+#                                                  (docs/results.md); without it, a notice and no records.
 #   --out-dir <path>           Where the run's data view and results go (default:
 #                               <run folder>/results/tau2/<job id, or the date and time>).
 #   --cache-dir <path>         Outside the image: where checkouts live (default:
@@ -132,6 +134,7 @@ WORKDIR=""
 SAMPLING_ARGS=(--framework tau2 --format litellm --warn-greedy)
 THINKING_ARGS=(--format json)
 EXTRA_ARGS=()
+EEE_MODEL_ID=""
 LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
@@ -167,6 +170,7 @@ while (( $# > 0 )); do
         --out-dir) WORKDIR=$2; shift 2 ;;
         --artifacts-dir) export ARTIFACTS_DIR=$2; shift 2 ;;
         --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
+        --model-id) EEE_MODEL_ID=$2; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         --) shift; EXTRA_ARGS+=("$@"); break ;;
         *) die "Unknown argument: $1 (see --help)" ;;
@@ -330,8 +334,8 @@ eval "$ARTIFACTS_OUT"
 WORKDIR=${WORKDIR:-"$RUN_DIR/results/tau2/${SLURM_JOB_ID:-$(date +%Y%m%d-%H%M%S)}"}
 VIEW="$WORKDIR/tau2-data"
 mkdir -p "$VIEW"
-python3 -m scripts.common.launch_settings --out-dir "$WORKDIR" --framework tau2 --tasks "$DOMAIN" \
-    --launcher scripts/custom/run_tau2_bench.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"} || exit 1
+LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$WORKDIR" --framework tau2 --tasks "$DOMAIN" \
+    --launcher scripts/custom/run_tau2_bench.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || exit 1
 VIEW=$(cd "$VIEW" && pwd)  # absolute: tau2 runs from the checkout, so a relative --out-dir would point elsewhere
 for entry in "$CHECKOUT"/data/* "$CHECKOUT"/data/.[!.]*; do
     [[ -e "$entry" && "$(basename "$entry")" != simulations ]] && ln -sfn "$entry" "$VIEW/"
@@ -420,3 +424,7 @@ echo "results: $RESULTS_FILE"
 EXPECTED=""
 [[ -z "$NUM_TASKS" ]] || EXPECTED=$((NUM_TASKS * NUM_TRIALS))
 python3 -m scripts.custom.tau2_summary "$RESULTS_FILE" "$NUM_TRIALS" "$EXPECTED"
+
+# shellcheck source=scripts/common/eee_export.sh
+source scripts/common/eee_export.sh
+eee_export "$CHECKOUT/.venv/bin/python"

@@ -24,6 +24,8 @@
 #   --limit <n>                The FIRST n examples (lmms-eval's --limit, not a random subset): a smoke test.
 #   --num-concurrent <n>       Parallel requests (default: 64).
 #   --artifacts-dir <path>, --model-serve-id <id>  The run folder is <path>/<id> (scripts/common/artifacts.py).
+#   --model-id <owner/model>                       Write Every Eval Ever records of the complete results when the run is over
+#                                                  (docs/results.md); without it, a notice and no records.
 #   --out-dir <path>           Where this benchmark's runs go (default: <run folder>/results/lmms_eval/<task>).
 #                               Every run gets a folder of its own below it.
 #   --cache-dir <path>         Where lmms-eval is fetched to (default: ${EVAL_ENV_CACHE_ROOT:-$SCRATCH/eval-envs}).
@@ -53,6 +55,7 @@ NUM_CONCURRENT=64
 MAX_NEW_TOKENS=16384
 SEED=1234
 SAMPLING_ARGS=(--framework lmms_eval --format json)
+EEE_MODEL_ID=""
 LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
@@ -63,6 +66,7 @@ while (( $# > 0 )); do
         --out-dir) WORKDIR=$2; shift 2 ;;
         --artifacts-dir) export ARTIFACTS_DIR=$2; shift 2 ;;
         --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
+        --model-id) EEE_MODEL_ID=$2; shift 2 ;;
         --limit) LIMIT=$2; shift 2 ;;
         --num-concurrent) NUM_CONCURRENT=$2; shift 2 ;;
         --max-new-tokens) MAX_NEW_TOKENS=$2; shift 2 ;;
@@ -116,8 +120,8 @@ export HF_TOKEN
 # shellcheck source=scripts/common/preflight.sh
 source scripts/common/preflight.sh
 preflight_done
-python3 -m scripts.common.launch_settings --out-dir "$WORKDIR" --framework lmms_eval --tasks "$TASK" \
-    --launcher scripts/lmms_eval/run_lmms_eval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"} || exit 1
+LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$WORKDIR" --framework lmms_eval --tasks "$TASK" \
+    --launcher scripts/lmms_eval/run_lmms_eval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || exit 1
 
 # shellcheck source=scripts/lmms_eval/fetch_lmms_eval.sh
 source scripts/lmms_eval/fetch_lmms_eval.sh
@@ -140,3 +144,7 @@ echo "+ python -m lmms_eval ${ARGS[*]}"
 "$PYTHON" scripts/lmms_eval/check_run.py "$RUN_OUT" --task "$TASK" --max-new-tokens "$MAX_NEW_TOKENS" \
     --setting "model=$MODEL" --setting "api_base_url=$API_BASE_URL" --setting "gen_kwargs=$GEN_KWARGS" \
     --setting "seed=$SEED" --setting "limit=${LIMIT:-none}" --setting "lmms_eval_commit=$LMMS_EVAL_COMMIT"
+
+# shellcheck source=scripts/common/eee_export.sh
+source scripts/common/eee_export.sh
+eee_export "$PYTHON"

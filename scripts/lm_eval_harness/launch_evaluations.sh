@@ -16,6 +16,8 @@
 #
 # Options:
 #   --name <name>        - Override the eval run name (default: auto-derived from model path)
+#   --model-id <owner/model> - Write Every Eval Ever records of the complete results once the run's
+#                          aggregation job is done (docs/results.md); without it, a notice and no records.
 #   --task <task>         - Task name for 'single' mode (e.g. hellaswag, gsm8k_cot)
 #   --wandb-project <name> - Override the W&B project name (default: e-p-t-pool)
 #   --no-wandb           - Don't upload the results to W&B (exports WANDB_MODE=disabled)
@@ -221,6 +223,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --model)        MODEL_PATH="$2";              shift 2 ;;
         --name)         MODEL_NAME="$2";              shift 2 ;;
+        --model-id)     export EEE_MODEL_ID="$2";     shift 2 ;;
         --chunk-size)   EVAL_CHUNK_SIZE="$2";         shift 2 ;;
         --max-parallel) EVAL_MAX_PARALLEL="$2";       shift 2 ;;
         --max-retries)  EVAL_MAX_RETRIES="$2";        shift 2 ;;

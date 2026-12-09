@@ -5,7 +5,8 @@ Every launcher calls this once its output folder is known, with the command line
     python3 -m scripts.common.launch_settings --out-dir <dir> --framework <framework> --tasks <a,b> \
         --launcher <script> -- "${LAUNCH_ARGV[@]}"
 
-which writes <dir>/launch_settings/<launch time>.json. Instead of --tasks, --task-file names a file of tasks (one a
+which writes <dir>/launch_settings/<launch time>.json and prints its path: the launcher passes it to the EEE export
+of its result (scripts/common/eee_export.sh). Instead of --tasks, --task-file names a file of tasks (one a
 line, # comments), as lm-eval's TASKS may. An output folder can hold several launches, also of other tasks (lm-eval's
 runs of a model share one): an export pairs a result with the last launch of its task before the result was written
 (settings_before), since a later launch, queued, failed or cancelled, says nothing about that result.
@@ -95,10 +96,11 @@ def launches(out_dir):
     return found
 
 
-def settings_before(out_dir, task, written):
-    """The settings of the last launch of `task` in `out_dir` before `written` (when a result was written), or None."""
+def launch_before(out_dir, task, written):
+    """(launch time, settings) of the last launch of `task` in `out_dir` before `written` (when a result was written),
+    or None."""
     earlier = [(at, saved) for at, saved in launches(out_dir) if task in saved["tasks"] and at <= written]
-    return max(earlier, key=lambda found: found[0])[1] if earlier else None
+    return max(earlier, key=lambda found: found[0]) if earlier else None
 
 
 def main(argv):
@@ -113,7 +115,7 @@ def main(argv):
     parser.add_argument("argv", nargs="*", help="after --")
     args = parser.parse_args(argv)
     names = args.tasks.split(",") if args.tasks is not None else read_task_file(args.task_file)
-    save(args.out_dir, args.framework, [name.strip() for name in names if name.strip()], args.launcher, args.argv)
+    print(save(args.out_dir, args.framework, [name.strip() for name in names if name.strip()], args.launcher, args.argv))
     return 0
 
 

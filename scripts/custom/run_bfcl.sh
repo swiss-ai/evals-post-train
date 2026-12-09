@@ -38,6 +38,8 @@
 #   --enable-thinking, --no-enable-thinking, --reasoning-effort <level>
 #                              Thinking and reasoning effort (scripts/common/thinking.py).
 #   --name <name>              The run's name in W&B (default: the model name, "/" and ":" as "-").
+#   --model-id <owner/model>   Write Every Eval Ever records of the complete results when the run is over
+#                              (docs/results.md); without it, a notice and no records.
 #   --wandb-entity <entity>    W&B entity and project to upload summary.json to (also WANDB_ENTITY, WANDB_PROJECT;
 #   --wandb-project <project>   default apertus/e-p-t-pool), when WANDB_API_KEY is set (scripts/common/wandb.sh).
 #   --no-wandb                 Don't upload (also WANDB_MODE=disabled).
@@ -73,6 +75,7 @@ SAMPLING_ARGS=(--framework bfcl --format litellm)
 THINKING_ARGS=(--format json)
 NAME=""
 NO_WANDB=0
+EEE_MODEL_ID=""
 LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
@@ -96,6 +99,7 @@ while (( $# > 0 )); do
         --reasoning-effort)
             SAMPLING_ARGS+=("$1" "$2"); THINKING_ARGS+=("$1" "$2"); shift 2 ;;
         --name) NAME=$2; shift 2 ;;
+        --model-id) EEE_MODEL_ID=$2; shift 2 ;;
         --wandb-entity) WANDB_ENTITY=$2; shift 2 ;;
         --wandb-project) WANDB_PROJECT=$2; shift 2 ;;
         --no-wandb) NO_WANDB=1; shift ;;
@@ -123,8 +127,8 @@ export TARGET_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
 # shellcheck source=scripts/common/preflight.sh
 source scripts/common/preflight.sh
 preflight_done
-python3 -m scripts.common.launch_settings --out-dir "$WORKDIR" --framework bfcl --tasks "bfcl_$VERSION" \
-    --launcher scripts/custom/run_bfcl.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"} || exit 1
+LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$WORKDIR" --framework bfcl --tasks "bfcl_$VERSION" \
+    --launcher scripts/custom/run_bfcl.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || exit 1
 
 # Sampling (scripts/common/sampling.py), then thinking and reasoning effort (scripts/common/thinking.py), as the
 # keyword arguments of every request: temperature goes to the handler, the rest to chat.completions.create.
@@ -170,3 +174,7 @@ if (( WANDB_UPLOAD )); then
     PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" "$LOCKED_VENV/bin/python" -m scripts.results.update_wandb_bfcl \
         --entity "$WANDB_ENTITY" --project "$WANDB_PROJECT" --name "$NAME" --out-dir "$WORKDIR"
 fi
+
+# shellcheck source=scripts/common/eee_export.sh
+source scripts/common/eee_export.sh
+eee_export "$LOCKED_VENV/bin/python"

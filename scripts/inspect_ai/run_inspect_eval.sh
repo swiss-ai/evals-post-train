@@ -59,6 +59,8 @@
 #                              .out/.err logs read like lm-eval-harness's; pass `-- --display
 #                              <mode>` to override (e.g. --display none).
 #   --name <name>              Run name, used for the log directory (default: derived from --model).
+#   --model-id <owner/model>   Write Every Eval Ever records of the complete results when the run is over
+#                              (docs/results.md); without it, a notice and no records.
 #   --out-dir <path>          Where Inspect writes .eval log files (default: <run folder>/results/inspect/<name>).
 #   --artifacts-dir <path>, --model-serve-id <id>  The run folder is <path>/<id> (scripts/common/artifacts.py).
 #   --sandbox <type>           Override the tasks' sandbox (Inspect's --sandbox): docker, local or
@@ -147,12 +149,14 @@ SAMPLING_MIN_P_FLAG=""; SAMPLING_REPETITION_PENALTY_FLAG=""
 SAMPLING_PROFILE_FLAG=""; SAMPLING_CONFIG_FLAG=""
 THINKING_ENABLE_FLAG=""; THINKING_EFFORT_FLAG=""
 LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
+EEE_MODEL_ID=""
 
 while (( $# > 0 )); do
     case "$1" in
         --task) TASKS=$2; shift 2 ;;
         --model) MODEL=$2; shift 2 ;;
         --name) NAME=$2; shift 2 ;;
+        --model-id) EEE_MODEL_ID=$2; shift 2 ;;
         --provider-name) PROVIDER_NAME=$2; shift 2 ;;
         --model-role) MODEL_ROLES+=("$2"); shift 2 ;;
         --task-arg) TASK_ARGS+=("$2"); shift 2 ;;
@@ -246,8 +250,8 @@ source scripts/common/preflight.sh
 preflight_done
 
 mkdir -p "$LOGS_DIR"
-python3 -m scripts.common.launch_settings --out-dir "$LOGS_DIR" --framework inspect --tasks "$TASKS" \
-    --launcher scripts/inspect_ai/run_inspect_eval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"} || exit 1
+LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$LOGS_DIR" --framework inspect --tasks "$TASKS" \
+    --launcher scripts/inspect_ai/run_inspect_eval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || exit 1
 
 # Snapshot existing .eval logs so the W&B upload below (if requested) only picks up logs this
 # run produces, not ones already sitting in $LOGS_DIR from a previous run against the same name.
@@ -426,3 +430,7 @@ if (( WANDB_UPLOAD )); then
         "${UPLOAD_CMD[@]}"
     fi
 fi
+
+# shellcheck source=scripts/common/eee_export.sh
+source scripts/common/eee_export.sh
+eee_export python
