@@ -51,6 +51,26 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(text, "[1] A - https://example.org/a\n" + "x" * bcs.MAX_RESULT_CHARS)
         self.assertEqual(tavily.call_args.args[1]["exclude_domains"], bcs.EXCLUDED)
 
+    def test_a_result_or_a_page_with_a_sentence_of_the_question_is_hidden(self):
+        question = "A museum was renamed in 1999 and is 602 miles away from an aquarium in Texas. Which museum is it?"
+        copy = "Case study 3: a Museum was renamed in 1999 and is 602 miles\naway from an aquarium in Texas. Answer: X"
+        source = "The museum, renamed in 1999, is 602 miles away from an aquarium in Texas."
+        results = {
+            "results": [
+                {"title": "Agents", "url": "https://arxiv.org/x", "content": copy},
+                {"title": "Museum", "url": "https://example.org/m", "content": source},
+            ]
+        }
+        counts = Store()
+        counts.set("question", question)
+        with mock.patch.object(bcs, "store", return_value=counts):
+            with mock.patch.object(bcs, "_tavily", mock.AsyncMock(return_value=results)):
+                text = asyncio.run(bcs.search()(query="q"))
+            page = {"results": [{"url": "https://arxiv.org/x", "raw_content": copy}]}
+            with mock.patch.object(bcs, "_tavily", mock.AsyncMock(return_value=page)), self.assertRaises(ToolError):
+                asyncio.run(bcs.fetch()(url="https://arxiv.org/x", goal="g"))
+        self.assertEqual(text, f"[1] Museum - https://example.org/m\n{source}")
+
     def test_fetch_refuses_a_blocked_site_without_a_request_and_a_page_with_the_canary(self):
         page = {"results": [{"url": "https://a.org", "raw_content": f"problem,answer,canary\n{bcs.CANARY_GUID}"}]}
         with mock.patch.object(bcs, "_tavily", mock.AsyncMock(return_value=page)) as tavily:
@@ -146,6 +166,7 @@ class EpisodeTests(unittest.TestCase):
         judge = next(e for e in sample.events if e.event == "model" and e.model == "mockllm/grader")
         self.assertEqual([m.role for m in first.input], ["system", "user"])
         self.assertEqual(first.input[1].text, bcs.QUERY_TEMPLATE.format(Question="Who?"))
+        self.assertEqual(sample.store["question"], "Who?")
         prompt = bcs.GRADER_TEMPLATE.format(question="Who?", response="Exact Answer: X", correct_answer="X")
         self.assertEqual(judge.input[0].text, prompt)
         score = sample.scores["judge"]
