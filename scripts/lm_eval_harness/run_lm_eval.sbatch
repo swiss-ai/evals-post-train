@@ -634,6 +634,7 @@ fi
 # (scripts/common/eee_export.sh; LAUNCH_SETTINGS and EEE_MODEL_ID come from the launcher).
 if [[ "$EVAL_CHUNKED" != "true" ]]; then
     srun -ul --mpi=pmix --environment="$BASE_CONTAINER_ENV" bash -c \
-        "cd $PWD && source scripts/common/eee_export.sh && eee_export python"
+        "cd $PWD && source scripts/common/eee_export.sh && eee_export python" ||
+        echo "WARNING: the Every Eval Ever export did not run; the results are not affected." >&2
 fi
 echo "END TIME: $(date)"

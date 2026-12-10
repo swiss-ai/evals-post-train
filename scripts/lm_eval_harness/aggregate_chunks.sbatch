@@ -112,7 +112,8 @@ fi
 # This launch's Every Eval Ever records (LAUNCH_SETTINGS and EEE_MODEL_ID come from the launcher), in the image like the
 # merge: its python has the export's standard library.
 srun -ul --mpi=pmix --environment="${EVAL_PREBUILT_CONTAINER_CONFIG:-./containers/env.toml}" bash -c \
-    "cd $PWD && source scripts/common/eee_export.sh && eee_export python"
+    "cd $PWD && source scripts/common/eee_export.sh && eee_export python" ||
+    echo "WARNING: the Every Eval Ever export did not run; the results are not affected." >&2
 
 echo "Aggregation complete"
 echo "END TIME: $(date)"

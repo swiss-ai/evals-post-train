@@ -9,7 +9,7 @@ which writes <dir>/launch_settings/<launch time>.json and prints its path: the l
 of its result (scripts/common/eee_export.sh). Instead of --tasks, --task-file names a file of tasks (one a
 line, # comments), as lm-eval's TASKS may. An output folder can hold several launches, also of other tasks (lm-eval's
 runs of a model share one): an export pairs a result with the last launch of its task before the result was written
-(settings_before), since a later launch, queued, failed or cancelled, says nothing about that result.
+(launch_before), since a later launch, queued, failed or cancelled, says nothing about that result.
 
 Values of the command line that look like secrets are replaced: of KEY=VALUE and of "KEY": "VALUE" (JSON
 arguments), where KEY ends in key, token, secret or password (OPENAI_API_KEY, HF_TOKEN, api_key; not max_tokens).
