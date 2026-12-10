@@ -101,6 +101,15 @@ class PinnedRepoTest(unittest.TestCase):
         self.assertFalse((entry / "leftover").exists())
         self.assertTrue((entry / ".complete").exists())
 
+    def test_a_copy_whose_tar_is_gone_is_fetched_again(self) -> None:
+        self.assertEqual(self.run_helper().returncode, 0)
+        entry = self.cache / "pinned" / "someone" / "fakepkg" / COMMIT
+        (entry / "site.tar").unlink()  # a partial scratch purge
+        completed = self.run_helper()
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(len(self.fetches()), 2)
+        self.assertTrue((entry / "site.tar").exists())
+
     def test_refuses_what_is_not_a_repository_and_full_commit(self) -> None:
         for repo, commit, error in (
             ("not-a-repo", COMMIT, "not <owner>/<repo>"),

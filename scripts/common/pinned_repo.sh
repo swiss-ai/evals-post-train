@@ -10,7 +10,7 @@
 # The first container on a commit fetches it; the others reuse the tar. Every call unpacks the tar into
 # a new directory on the node (SLURM_TMPDIR, else /tmp) and sets PINNED_REPO_DIR to it, for PYTHONPATH:
 # importing from thousands of small files on the shared filesystem is slow. A commit's content never
-# changes, so a cached commit is never refetched; deleting the cache only costs a fetch.
+# changes, so a cached commit is never refetched; deleting it (its <commit>/ directory) only costs a fetch.
 
 pinned_repo() {
     local repo=$1 commit=${2,,} module=$3 root entry tmp local_root
@@ -23,12 +23,13 @@ pinned_repo() {
     entry="$root/$repo/$commit"
     mkdir -p "$root/$repo" || return 1
 
-    if [[ ! -f "$entry/.complete" ]]; then
+    # Complete means both: a copy whose tar went missing (a partial scratch purge) is fetched again.
+    if [[ ! -f "$entry/.complete" || ! -f "$entry/site.tar" ]]; then
         # Simultaneous containers wait for the first fetch. flock is missing on macOS, where runs rarely race;
         # without it the rename below still keeps one complete copy.
         exec 8>"$entry.lock"
         if command -v flock >/dev/null 2>&1; then flock 8 || { exec 8>&-; return 1; }; fi
-        if [[ ! -f "$entry/.complete" ]]; then
+        if [[ ! -f "$entry/.complete" || ! -f "$entry/site.tar" ]]; then
             echo "Fetching $repo@$commit into $entry" >&2
             tmp=$(mktemp -d "$entry.tmp.XXXXXX") || { exec 8>&-; return 1; }
             if ! python -m pip install --quiet --no-cache-dir --no-deps --target "$tmp/site" \
@@ -43,9 +44,14 @@ pinned_repo() {
             rm -rf "${tmp:?}/site"
             printf '%s\n' "$commit" > "$tmp/.commit"
             touch "$tmp/.complete"
-            # A copy left without .complete (an interrupted fetch) is replaced.
-            [[ ! -e "$entry" ]] || rm -rf "${entry:?}"
-            mv "$tmp" "$entry" || { rm -rf "${tmp:?}"; exec 8>&-; return 1; }
+            if [[ -f "$entry/.complete" && -f "$entry/site.tar" ]]; then
+                # Another fetch finished first (only without a working lock): keep its copy, which jobs may be reading.
+                rm -rf "${tmp:?}"
+            else
+                # A copy without .complete or its tar (an interrupted fetch, a partial purge) is replaced.
+                [[ ! -e "$entry" ]] || rm -rf "${entry:?}"
+                mv "$tmp" "$entry" || { rm -rf "${tmp:?}"; exec 8>&-; return 1; }
+            fi
         fi
         exec 8>&-
     fi
@@ -54,7 +60,7 @@ pinned_repo() {
     [[ -d "$local_root" && -w "$local_root" ]] || local_root=/tmp
     PINNED_REPO_DIR=$(mktemp -d "$local_root/${repo##*/}-${commit:0:12}.XXXXXX") || return 1
     if ! tar -xf "$entry/site.tar" -C "$PINNED_REPO_DIR"; then
-        echo "pinned_repo: could not unpack $entry/site.tar" >&2
+        echo "pinned_repo: could not unpack $entry/site.tar (damaged? delete $entry to fetch it again)" >&2
         rm -rf "${PINNED_REPO_DIR:?}"
         PINNED_REPO_DIR=""
         return 1
