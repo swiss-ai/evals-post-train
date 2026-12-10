@@ -289,6 +289,14 @@ class HarborCommandTest(unittest.TestCase):
             got = aks(*own, "--temperature", "0.2", "--top-p", "none")
             self.assertEqual(got["temperature"], "0.2")
             self.assertNotIn("top_p", json.loads(got["config"]))
+            # a temperature or effort in their config becomes the agent's option (Harbor refuses the two differing)
+            got = aks("--agent-kwarg", 'config={"temperature": 0.3, "reasoning_effort": "low"}')
+            self.assertEqual((got["temperature"], got["reasoning_effort"]), ("0.3", "low"))
+            self.assertEqual(json.loads(got["config"]), {
+                "top_p": 0.95, "capability_overrides": {"supports_sampling_params": True, "supports_reasoning_effort": True}})
+            got = aks("--agent-kwarg", 'config={"temperature": 0.3, "reasoning_effort": "low"}', "--temperature", "0.2",
+                      "--reasoning-effort", "high")
+            self.assertEqual((got["temperature"], got["reasoning_effort"]), ("0.2", "high"))
 
     def test_openhands_runs_as_harbors_sdk_agent_on_every_sandbox(self):
         base = ["--benchmark", "swe_bench_openhands", "--model", "m", "--api-base-url", "http://10.0.0.5:8080/v1",
@@ -540,6 +548,9 @@ class SummaryTest(unittest.TestCase):
             too_long = failed("litellm.exceptions.ContextWindowExceededError", 1, False)
             self.assertIsNone(error(d, "NetworkConnectionError", "command\nstdout: ...\nstderr: ", log=reply + too_long))
             self.assertEqual(error(d, crashed, log=too_long + reply), crashed)  # one it got past is not why it stopped
+            # a reply it could not run, or one without an action (cut off, empty), is a reply too
+            for title in ("Agent Action (Not Executed) ───", "Message from Agent ───"):
+                self.assertIsNone(error(d, crashed, log=failed(server, 1, True) + f"\n{title}\n" + never_ends), title)
             # what a command printed is not a record: the task's own words do not count
             self.assertEqual(error(d, crashed, log=f"{reply}grep: {overflow}\n"), crashed)
             # another agent's trial is not judged by an OpenHands log

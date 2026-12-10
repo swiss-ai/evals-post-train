@@ -446,6 +446,11 @@ def openhands_kwargs(kwargs, explicit, values, thinking_values, chosen) -> List[
 
     kwargs.pop("model_info", None)
     config = json.loads(kwargs.pop("config", None) or "{}")
+    # Harbor's agent refuses a config temperature or reasoning effort next to its own different option, which the
+    # profile and the flags set: the user's go there instead (their own option of that name wins).
+    for name in ("temperature", "reasoning_effort"):
+        if name in config:
+            kwargs.setdefault(name, config.pop(name))
     body = dict(config.get("litellm_extra_body") or {})
     for name in sampling.SAMPLERS:
         target = kwargs if name == "temperature" else config if name in ("top_p", "top_k") else body
@@ -457,6 +462,7 @@ def openhands_kwargs(kwargs, explicit, values, thinking_values, chosen) -> List[
     overrides.setdefault("supports_sampling_params", True)
     if "reasoning_effort" in thinking_values:
         kwargs["reasoning_effort"] = thinking_values["reasoning_effort"]
+    if "reasoning_effort" in kwargs:
         overrides["supports_reasoning_effort"] = True
     body = thinking.merge_extra_body(body, thinking_values)
     config = {**config, "capability_overrides": overrides, **({"litellm_extra_body": body} if body else {})}
@@ -679,8 +685,10 @@ AGENT_EXIT_ERRORS = (
 # failing as well.
 OPENHANDS_FAILED_REQUEST = re.compile(r"LLM request failed: exception_type=(\S+) .*? will_retry=(\w+)")
 OPENHANDS_TIMEOUT = "litellm.exceptions.Timeout"
-# What its console prints for each reply it got (it writes its trajectory, with the token counts, only at the end).
-OPENHANDS_REPLY = "Agent Action ─"
+# The titles its console prints for each reply it got (it writes its trajectory, with the token counts, only at the
+# end): an action, one it could not run (a malformed or unknown tool call), or a message without one (also a reply
+# cut off or empty, after which it goes on).
+OPENHANDS_REPLY = re.compile(r"(?:Agent Action(?: \(Not Executed\))?|Message from Agent) ─")
 
 
 def openhands_log_after_last_reply(trial_dir: Path) -> str:
@@ -688,7 +696,8 @@ def openhands_log_after_last_reply(trial_dir: Path) -> str:
     failed request, the one it stopped on included, in full (Harbor keeps only the end of the agent's output)."""
     log_file = trial_dir / "agent" / "openhands_sdk.txt"
     log = log_file.read_text(errors="replace") if log_file.exists() else ""
-    return "".join(line for line in log.rpartition(OPENHANDS_REPLY)[2].splitlines(True) if line.startswith("{"))
+    last_reply = max((m.end() for m in OPENHANDS_REPLY.finditer(log)), default=0)
+    return "".join(line for line in log[last_reply:].splitlines(True) if line.startswith("{"))
 
 
 def opencode_server_failing(trial: Dict[str, Any], trial_dir: Path) -> bool:
