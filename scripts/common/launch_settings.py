@@ -85,15 +85,17 @@ def save(out_dir, framework, tasks, launcher, argv, environ=None):
     return path
 
 
+def load(path):
+    """(launch time, settings) of a settings file that save() wrote: the time is its name."""
+    with open(path) as handle:
+        return float(os.path.basename(path)[:-len(".json")]), json.load(handle)
+
+
 def launches(out_dir):
     """[(launch time, settings)] of the launches saved in `out_dir`."""
     folder = os.path.join(out_dir, FOLDER)
-    found = []
-    for name in os.listdir(folder) if os.path.isdir(folder) else ():
-        if name.endswith(".json"):
-            with open(os.path.join(folder, name)) as handle:
-                found.append((float(name[:-len(".json")]), json.load(handle)))
-    return found
+    names = os.listdir(folder) if os.path.isdir(folder) else ()
+    return [load(os.path.join(folder, name)) for name in names if name.endswith(".json")]
 
 
 def launch_before(out_dir, task, written):

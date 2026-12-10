@@ -226,7 +226,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --model)        MODEL_PATH="$2";              shift 2 ;;
         --name)         MODEL_NAME="$2";              shift 2 ;;
-        --model-id)     export EEE_MODEL_ID="$2";     shift 2 ;;
+        --model-id)     EEE_MODEL_ID="$2";            shift 2 ;;
         --chunk-size)   EVAL_CHUNK_SIZE="$2";         shift 2 ;;
         --max-parallel) EVAL_MAX_PARALLEL="$2";       shift 2 ;;
         --max-retries)  EVAL_MAX_RETRIES="$2";        shift 2 ;;

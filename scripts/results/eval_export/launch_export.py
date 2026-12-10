@@ -19,7 +19,7 @@ import os
 import shlex
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, NamedTuple
 
 from scripts.common import launch_settings
 from scripts.custom.bfcl import CATEGORIES
@@ -354,9 +354,16 @@ def _write_record(output_dir: Path, name: str, record: dict, source: Path) -> No
     })
 
 
-def _complete_result(task: str, framework: str, out_dir: Path, model_id: str, model_name: str, retrieved: str):
-    """(result file, the time of its launch, a function writing its export to a folder) of the task's complete result
-    in `out_dir`. The launch is the last of the task there before the result was written."""
+class Result(NamedTuple):
+    """A task's complete result: its file, the time of the launch it is of, and what writes its export to a folder."""
+
+    path: Path
+    launched_at: float
+    write: Callable[[Path], None]
+
+
+def _complete_result(task: str, framework: str, out_dir: Path, model_id: str, model_name: str, retrieved: str) -> Result:
+    """The task's complete result in `out_dir`. Its launch is the last of the task there before it was written."""
     if framework == "lm_eval":
         path = _lm_eval_results(out_dir, task)
     elif framework in READERS:
@@ -367,17 +374,18 @@ def _complete_result(task: str, framework: str, out_dir: Path, model_id: str, mo
     launch = launch_settings.launch_before(out_dir, task, path.stat().st_mtime)
     if launch is None:
         raise ExportError("no settings saved by its launch")
-    launched_at, details = launch[0], launch_details(launch[1])
+    launched_at, saved = launch
+    details = launch_details(saved)
     if framework == "lm_eval":
-        return path, launched_at, lambda task_dir: exporter.export_results(
+        return Result(path, launched_at, lambda task_dir: exporter.export_results(
             path, task_dir, exclude_tasks=_other_tasks(path, task), model_id_override=model_id,
             model_name_override=model_name, retrieved_timestamp=retrieved, source_details=details,
-        )
+        ))
     name, record = _record(task, framework, found, details, model_id, model_name, retrieved)
-    return path, launched_at, lambda task_dir: _write_record(task_dir, name, record, path)
+    return Result(path, launched_at, lambda task_dir: _write_record(task_dir, name, record, path))
 
 
-def _start(directory: Path, model_id: str, model_name: str | None) -> tuple[str, str, Path]:
+def _new_export(directory: Path, model_id: str, model_name: str | None) -> tuple[str, str, Path]:
     """(model name, retrieved timestamp, output dir) of an export of `directory`: a new <directory>/eee_export/<time>/,
     so no earlier export's records are in it."""
     if not directory.is_dir():
@@ -404,8 +412,8 @@ def export_launch(settings: Path, model_id: str, model_name: str | None = None) 
     if not settings.is_file():
         raise ExportError(f"No launch settings file: {settings}")
     out_dir = settings.parent.parent
-    model_name, retrieved, output_dir = _start(out_dir, model_id, model_name)
-    launched_at, saved = float(settings.stem), json.loads(settings.read_text())
+    model_name, retrieved, output_dir = _new_export(out_dir, model_id, model_name)
+    launched_at, saved = launch_settings.load(settings)
     exported, left_out = [], {}
     for task in saved["tasks"]:
         key = _task_key(saved["framework"], task)
@@ -413,11 +421,10 @@ def export_launch(settings: Path, model_id: str, model_name: str | None = None) 
             left_out[key] = UNCHECKED_JUDGE_REASON
             continue
         try:
-            _, result_launched_at, write = _complete_result(task, saved["framework"], out_dir, model_id, model_name,
-                                                           retrieved)
-            if result_launched_at != launched_at:
+            result = _complete_result(task, saved["framework"], out_dir, model_id, model_name, retrieved)
+            if result.launched_at != launched_at:
                 raise ExportError("its newest complete result is an earlier launch's")
-            write(output_dir / key)
+            result.write(output_dir / key)
         except ExportError as error:
             left_out[key] = str(error)
         else:
@@ -434,7 +441,7 @@ def export_launches(
     result to <directory>/eee_export/<time>/<framework>/<task>/.
 
     Returns (the output dir, the tasks exported, {task left out: why}), each task as <framework>/<task>."""
-    model_name, retrieved, output_dir = _start(directory, model_id, model_name)
+    model_name, retrieved, output_dir = _new_export(directory, model_id, model_name)
     launched: dict[tuple[str, str], set[Path]] = {}
     for out_dir in out_dirs(directory):
         for _, saved in launch_settings.launches(out_dir):
@@ -456,9 +463,9 @@ def export_launches(
         if not complete:
             left_out[key] = "; ".join(errors)
             continue
-        _, _, write = max(complete, key=lambda result: result[0].stat().st_mtime)
+        newest = max(complete, key=lambda result: result.path.stat().st_mtime)
         try:
-            write(output_dir / key)
+            newest.write(output_dir / key)
         except ExportError as error:
             left_out[key] = str(error)
         else:
