@@ -159,10 +159,13 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual(common(oh["flags"]), common(row["flags"]), plain)
             self.assertEqual((oh["repeats"], oh["metric"]), (row["repeats"], row["metric"]), plain)
             flags = oh["flags"]
-            self.assertEqual(flags[flags.index("--agent") + 1], "openhands")
+            self.assertEqual(flags[flags.index("--agent") + 1], "openhands-sdk")
             self.assertIn("--model-tunnel", flags)
             self.assertRegex(flags[flags.index("--agent-env") + 1], r"^UV_EXCLUDE_NEWER=\d{4}-\d\d-\d\dT00:00:00Z$")
             self.assertRegex(flags[flags.index("--agent-kwarg") + 1], r"^version=\d+\.\d+\.\d+$")
+            # it sends each earlier reply's reasoning back (the Apertus 2 format keeps earlier thinking)
+            configs = [json.loads(f.partition("=")[2]) for f in flags if f.startswith("config=")]
+            self.assertEqual([c["capability_overrides"] for c in configs], [{"send_reasoning_content": True}])
         # SWE-bench Verified has only the OpenHands row: 3 attempts (pass@1, pass@3, mean@3), capped at 100 steps,
         # the setup's sampling profile (no sampling flags of its own)
         swe = rows["swe_bench_openhands"]
@@ -171,10 +174,13 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(swe["flags"][swe["flags"].index("--attempts") + 1], "3")
         self.assertEqual(swe["flags"][swe["flags"].index("--pass-at-k") + 1], "2,3")
         self.assertIn("max_iterations=100", swe["flags"])
+        for task in ("swe_bench_openhands", "multi_swe_bench_openhands", "deep_swe_openhands"):
+            (config,) = [json.loads(f.partition("=")[2]) for f in rows[task]["flags"] if f.startswith("config=")]
+            self.assertEqual(config, {"top_p": 0.95, "capability_overrides": {"send_reasoning_content": True}}, task)
         self.assertFalse({"--temperature", "--top-p", "--top-k"} & set(swe["flags"]))
         self.assertNotIn("swe_bench", rows)
         self.assertNotIn("swe_bench_opencode", rows)
-        # the setup's own window and effort reach both agents through the same flags
+        # the setup's own window and effort reach the agent through the same flags (run.py drops the window for OpenHands)
         for task in ("swe_bench_openhands",):
             composed = suites.flags_for(suites.load(SWE_SUITE), "chonk-lc-16k-v0.2-sft", task)
             self.assertIn("--reasoning-effort", composed, task)
