@@ -25,7 +25,6 @@ from scripts.direct_serving.eval_steps import (
     HEALTH_POLL_SECONDS,
     SCHEDULE,
     add_job_arguments,
-    after_calls,
     checked_image_commit,
     emit,
     eval_edf,
@@ -118,7 +117,6 @@ class Server(NamedTuple):
     evals: list[str]
     serial_evals: list[str]
     exclusive_evals: list[str]
-    after: list[str] = ()
 
 
 def render(
@@ -154,8 +152,6 @@ def render(
         if server.exclusive_evals:
             steps += ["take_turn", run_calls(1, [], server.exclusive_evals, first=len(commands) + 1), "end_turn"]
             commands += server.exclusive_evals
-        if server.after:
-            steps.append(after_calls(server.after))
         groups.append("\n".join(["(", "    failed=0", *steps, "    detach", ") &", "groups+=($!)"]))
     return (
         "\n".join(["#!/bin/bash", *(f"#SBATCH {option}" for option in options)])
@@ -174,17 +170,15 @@ def render(
     )
 
 
-def servers_of(
-    evals: list[list[str]], serial_evals: list[list[str]], exclusive_evals: list[list[str]] = (), after: list[list[str]] = ()
-) -> list[Server]:
-    """The (job id, command) pairs of --eval, --serial-eval, --exclusive-eval and --after, by server, in the order the job ids
+def servers_of(evals: list[list[str]], serial_evals: list[list[str]], exclusive_evals: list[list[str]] = ()) -> list[Server]:
+    """The (job id, command) pairs of --eval, --serial-eval and --exclusive-eval, by server, in the order the job ids
     first appear."""
     servers: dict[str, Server] = {}
-    for kind, pairs in (("evals", evals), ("serial_evals", serial_evals), ("exclusive_evals", exclusive_evals), ("after", after)):
+    for kind, pairs in (("evals", evals), ("serial_evals", serial_evals), ("exclusive_evals", exclusive_evals)):
         for job, command in pairs:
             if not job.isdigit():
                 raise ValueError(f"{job!r} is not the job id of a --serve-only job")
-            getattr(servers.setdefault(job, Server(job, [], [], [], [])), kind).append(command)
+            getattr(servers.setdefault(job, Server(job, [], [], [])), kind).append(command)
     if not servers:
         raise ValueError("give at least one --eval, --serial-eval or --exclusive-eval")
     return list(servers.values())
@@ -229,14 +223,6 @@ def _parser() -> argparse.ArgumentParser:
         metavar=("JOB_ID", "COMMAND"),
         help="Like --serial-eval, but after that server's other commands and only while no other server runs its --exclusive-eval commands.",
     )
-    parser.add_argument(
-        "--after",
-        nargs=2,
-        action="append",
-        default=[],
-        metavar=("JOB_ID", "COMMAND"),
-        help="A command to run once that server's evals are over, repeatable. No preflight, and its failure leaves the job's status.",
-    )
     parser.add_argument("--parallel", type=int, default=1, metavar="N", help="Run up to N of the --eval commands at once against each server (default 1).")
     parser.add_argument("--cancel-servers", action="store_true", help="Cancel a server's job once every command against it has exited successfully (not a check of the scores).")
     parser.add_argument("--time", default="12:00:00", help="Time limit (default 12:00:00).")
@@ -250,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.parallel < 1:
         parser.error("--parallel must be at least 1")
     try:
-        servers = servers_of(args.evals, args.serial_evals, args.exclusive_evals, args.after)
+        servers = servers_of(args.evals, args.serial_evals, args.exclusive_evals)
     except ValueError as error:
         parser.error(str(error))
     user = getpass.getuser()

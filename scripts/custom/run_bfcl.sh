@@ -168,13 +168,13 @@ echo "+ python -m scripts.custom.bfcl --version $VERSION --model $MODEL --api-ba
 rm -f "$WORKDIR/summary.json"
 PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" "$LOCKED_VENV/bin/python" -m scripts.custom.bfcl "${ARGS[@]}"
 
+# shellcheck source=scripts/common/eee_export.sh
+source scripts/common/eee_export.sh
+eee_export "$LOCKED_VENV/bin/python"
+
 if (( WANDB_UPLOAD )); then
     echo ""
     echo "Uploading results to wandb"
     PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" "$LOCKED_VENV/bin/python" -m scripts.results.update_wandb_bfcl \
         --entity "$WANDB_ENTITY" --project "$WANDB_PROJECT" --name "$NAME" --out-dir "$WORKDIR"
 fi
-
-# shellcheck source=scripts/common/eee_export.sh
-source scripts/common/eee_export.sh
-eee_export "$LOCKED_VENV/bin/python"

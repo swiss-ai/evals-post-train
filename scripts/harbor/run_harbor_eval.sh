@@ -268,6 +268,10 @@ if (( STATUS == 143 )); then
 fi
 echo "Done. Scores and run metadata: $WORK_DIR/summary.json"
 
+# shellcheck source=scripts/common/eee_export.sh
+source scripts/common/eee_export.sh
+eee_export "$PY"
+
 if (( WANDB_UPLOAD )) && [[ -f "$WORK_DIR/summary.json" ]]; then
     UPLOAD_CMD=("$PY" -m scripts.results.update_wandb_harbor --entity "$WANDB_ENTITY"
                 --project "$WANDB_PROJECT" --name "$NAME" --out-dir "$WORK_DIR")
@@ -276,7 +280,4 @@ if (( WANDB_UPLOAD )) && [[ -f "$WORK_DIR/summary.json" ]]; then
     echo "Running: ${UPLOAD_CMD[*]}"
     "${UPLOAD_CMD[@]}"
 fi
-# shellcheck source=scripts/common/eee_export.sh
-source scripts/common/eee_export.sh
-eee_export "$PY"
 exit $STATUS

@@ -613,6 +613,15 @@ echo "Evaluation time: ${DURATION} seconds ($(($DURATION / 60)) minutes and $(($
 # Goodbye.
 echo "Evaluation finished"
 
+# A run that is not a chunk ends here, with no aggregation job: this launch's Every Eval Ever records
+# (scripts/common/eee_export.sh; LAUNCH_SETTINGS and EEE_MODEL_ID come from the launcher), before the
+# upload, which may fail.
+if [[ "$EVAL_CHUNKED" != "true" ]]; then
+    srun -ul --mpi=pmix --environment="$BASE_CONTAINER_ENV" bash -c \
+        "cd $PWD && source scripts/common/eee_export.sh && eee_export python" ||
+        echo "WARNING: the Every Eval Ever export did not run; the results are not affected." >&2
+fi
+
 if [[ "$EVAL_CHUNKED" == "true" ]]; then
     echo "Chunk job done. Skipping W&B upload; the controller will aggregate completed chunks."
     echo "Results in: $HARNESS_EVAL_DIR"
@@ -629,12 +638,5 @@ else
         $LOAD_ENV_CMD
         $WANDB_CMD
     "
-fi
-# A run that is not a chunk ends here, with no aggregation job: this launch's Every Eval Ever records
-# (scripts/common/eee_export.sh; LAUNCH_SETTINGS and EEE_MODEL_ID come from the launcher).
-if [[ "$EVAL_CHUNKED" != "true" ]]; then
-    srun -ul --mpi=pmix --environment="$BASE_CONTAINER_ENV" bash -c \
-        "cd $PWD && source scripts/common/eee_export.sh && eee_export python" ||
-        echo "WARNING: the Every Eval Ever export did not run; the results are not affected." >&2
 fi
 echo "END TIME: $(date)"

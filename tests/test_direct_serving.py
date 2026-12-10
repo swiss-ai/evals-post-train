@@ -298,14 +298,6 @@ sleep() {{ :; }}
         self.assertIn("Eval 3 failed its preflight (exit 4", bad.stderr)  # all of them, not just the first
         self.assertNotIn("Eval 1 failed", bad.stderr)
 
-    def test_the_serving_job_runs_after_commands_between_the_evals_and_its_exit(self) -> None:
-        script = _render(self, ["echo one"], after=["echo export"])
-
-        self.assertLess(script.index("run_all 1 1"), script.index("echo export"))
-        self.assertLess(script.index("echo export"), script.index('exit "$failed"'))
-        self.assertNotIn("preflight 2", script)
-        self.assertEqual(subprocess.run(["bash", "-n"], input=script, text=True, check=False).returncode, 0)
-
     def test_changed_model_launch_footer_is_refused(self) -> None:
         with patch.object(ml_framework, "render_master", return_value="echo a script without it\n"):
             with self.assertRaisesRegex(RuntimeError, "last section"):
@@ -575,19 +567,6 @@ class EvalOnlyJobTests(unittest.TestCase):
                          ["one http://a:8090/v1", "one http://b:8090/v1", "two http://a:8090/v1"])
         self.assertEqual(sorted((self.tmp / "cancelled").read_text().split()), ["11", "22"])
         self.assertEqual(set((self.tmp / "keys").read_text().splitlines()), {"local local unset"})
-
-    def test_after_runs_once_its_servers_evals_are_over_and_its_failure_leaves_the_status(self) -> None:
-        self._server("11", "http://a:8090/v1")
-        group = self._group("11", self._echo("one"), serial=(self._echo("two"),))._replace(
-            after=[f"echo export >> {self.tmp}/ran; exit 2"])
-
-        result = self._run([group], cancel_servers=True)
-
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual((self.tmp / "ran").read_text().splitlines(),
-                         ["one http://a:8090/v1", "two http://a:8090/v1", "export"])  # not preflighted: once, last
-        self.assertIn("warning: exited with an error after the evals", result.stderr)
-        self.assertEqual((self.tmp / "cancelled").read_text().split(), ["11"])
 
     def test_a_failed_eval_keeps_its_server_and_an_ended_server_runs_nothing(self) -> None:
         self._server("11", "http://a:8090/v1")

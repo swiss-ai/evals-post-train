@@ -415,6 +415,10 @@ fi
 echo ""
 echo "Done. View results with: inspect view --log-dir $LOGS_DIR"
 
+# shellcheck source=scripts/common/eee_export.sh
+source scripts/common/eee_export.sh
+eee_export python
+
 if (( WANDB_UPLOAD )); then
     NEW_LOGS=$(comm -13 <(echo "$PRE_RUN_LOGS") <(find "$LOGS_DIR" -name '*.eval' 2>/dev/null | sort))
     if [[ -z "$NEW_LOGS" ]]; then
@@ -430,7 +434,3 @@ if (( WANDB_UPLOAD )); then
         "${UPLOAD_CMD[@]}"
     fi
 fi
-
-# shellcheck source=scripts/common/eee_export.sh
-source scripts/common/eee_export.sh
-eee_export python
