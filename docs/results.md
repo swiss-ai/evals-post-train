@@ -244,8 +244,10 @@ The export manifest (`manifest.yaml`, containing JSON-compatible YAML) lists:
 
 The manifest is YAML because the official EEE validator treats every `.json`
 file recursively as an aggregate `EvaluationLog`; this way the complete output
-directory holds no other `.json`. `every_eval_ever validate` (0.3.0) takes files,
-not directories: `find <output dir> -name '*.json' -print0 | xargs -0 every_eval_ever validate`. The local
+directory holds no other `.json`. `every_eval_ever validate` (0.3.0) takes files, not directories, and checks that
+each path is `data/<benchmark>/<developer>/<model>/<uuid>.json`, as in the EEE datastore: run it from the `eee/`
+folder that holds `data/` (one per task of an export), as in
+`cd <task export>/eee && find data -name '*.json' -print0 | xargs -0 every_eval_ever validate`. The local
 validator still accepts legacy exports containing `manifest.json`, and
 re-exporting migrates that file to `manifest.yaml`.
 
