@@ -180,7 +180,7 @@ class SuiteTests(unittest.TestCase):
         self.assertFalse({"--temperature", "--top-p", "--top-k"} & set(swe["flags"]))
         self.assertNotIn("swe_bench", rows)
         self.assertNotIn("swe_bench_opencode", rows)
-        # the setup's own window and effort reach both agents through the same flags
+        # the setup's own window and effort reach the agent through the same flags (run.py drops the window for OpenHands)
         for task in ("swe_bench_openhands",):
             composed = suites.flags_for(suites.load(SWE_SUITE), "chonk-lc-16k-v0.2-sft", task)
             self.assertIn("--reasoning-effort", composed, task)

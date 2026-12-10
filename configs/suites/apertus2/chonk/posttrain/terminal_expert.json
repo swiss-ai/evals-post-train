@@ -3,7 +3,7 @@
   "wandb_project": "apertus2-chonk-posttrain-terminal-expert",
   "title": "Compare Chonk to other post-trained thinking models on Terminal benchmarks",
   "artifacts_dir": "/capstor/store/cscs/swissai/infra01/evals/evals-post-train_results/suites/apertus2/chonk/posttrain/terminal-expert",
-  "description": "The Terminal benchmarks (Terminal-Bench 2) of apertus2/chonk/posttrain/sft, in their own suite, for Apertus 2 Chonk SFT, its earlier v0.1 checkpoint and the r1-2026-11-18 expert checkpoint (the models of sft_models_serving.json, shared with sft). All rows are Harbor runs (terminus-2, OpenHands (Harbor's openhands-sdk agent, OpenHands SDK 1.67.0, sending each earlier reply's reasoning back), or OpenCode with compaction.auto=false; OpenSandbox/Kata sandbox, 500 concurrent sandboxes, 4 attempts: pass@1, pass@4, mean@4).",
+  "description": "The Terminal benchmarks (Terminal-Bench 2) of apertus2/chonk/posttrain/sft, in their own suite, for Apertus 2 Chonk SFT, its earlier v0.1 checkpoint and the r1-2026-11-18 expert checkpoint (the models of sft_models_serving.json, shared with sft). All rows are Harbor runs (terminus-2, OpenHands (Harbor's openhands-sdk agent, OpenHands SDK 1.67.0, sending each earlier reply's reasoning back and, without a condenser, running until the served window, where a trial fails), or OpenCode with compaction.auto=false; OpenSandbox/Kata sandbox, 500 concurrent sandboxes, 4 attempts: pass@1, pass@4, mean@4).",
   "groups": ["Terminal"],
   "benchmarks": [
     {"label": "Terminal-Bench 2", "group": "Terminal", "task": "terminal_bench_2", "framework": "harbor",

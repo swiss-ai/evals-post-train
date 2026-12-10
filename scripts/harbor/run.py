@@ -434,8 +434,9 @@ def openhands_kwargs(kwargs, explicit, values, thinking_values, chosen) -> List[
     """OpenHands' --ak entries: the same sampling profile and thinking flags as terminus-2 gets. The
     temperature and reasoning effort are options of Harbor's agent; top_p and top_k are settings of the
     SDK's LLM, in its `config`, and the other samplers and the chat-template switches go in that config's
-    litellm_extra_body, which the server reads. The setup's model_info (the model's window) is put in the
-    config too. Its capability_overrides make the SDK send them whatever the model is called: it sends a
+    litellm_extra_body, which the server reads. The setup's `model_info` kwarg (the window terminus-2 summarises
+    before) is dropped: OpenHands runs without a condenser, so a trial goes on until the served window and fails
+    there (the SDK does not use max_input_tokens). The config's capability_overrides make the SDK send them whatever the model is called: it sends a
     reasoning effort only to models it knows, and drops the samplers of a model with one. Over the sampling
     defaults the user's own --agent-kwarg (their own config included) wins; the sampling flags win over both.
     The user's config can also have the SDK send each earlier reply's reasoning back:
@@ -443,7 +444,8 @@ def openhands_kwargs(kwargs, explicit, values, thinking_values, chosen) -> List[
     OPENAI_BASE_URL (harbor_env), the tunnel's end with --model-tunnel."""
     from scripts.common import sampling, thinking
 
-    config = {**json.loads(kwargs.pop("config", None) or "{}"), **json.loads(kwargs.pop("model_info", None) or "{}")}
+    kwargs.pop("model_info", None)
+    config = json.loads(kwargs.pop("config", None) or "{}")
     body = dict(config.get("litellm_extra_body") or {})
     for name in sampling.SAMPLERS:
         target = kwargs if name == "temperature" else config if name in ("top_p", "top_k") else body

@@ -266,13 +266,13 @@ class HarborCommandTest(unittest.TestCase):
                              {"top_p": 0.95, "capability_overrides": {"supports_sampling_params": True}})
             self.assertNotIn("api_base", got)  # it reads the tunnel's end from OPENAI_BASE_URL
             # the effort is its option, and sent for any model; the chat-template switches go in the extra body,
-            # samplers it has no setting for too; the window of the setup's model_info is a setting
+            # samplers it has no setting for too; the setup's model_info window is dropped (it fails at the served window)
             got = aks("--reasoning-effort", "high", "--enable-thinking", "--top-k", "20", "--min-p", "0.05",
                       "--agent-kwarg", 'model_info={"max_input_tokens": 32768}')
             self.assertEqual(got["reasoning_effort"], "high")
             self.assertNotIn("model_info", got)
             self.assertEqual(json.loads(got["config"]), {
-                "top_p": 0.95, "top_k": 20, "max_input_tokens": 32768,
+                "top_p": 0.95, "top_k": 20,
                 "capability_overrides": {"supports_sampling_params": True, "supports_reasoning_effort": True},
                 "litellm_extra_body": {"min_p": 0.05,
                                        "chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": "high"}},
@@ -320,7 +320,7 @@ class HarborCommandTest(unittest.TestCase):
             agent = OpenHandsSDK(logs_dir=Path(tmp), model_name="openai/m", **parse_kwargs(run.agent_kwargs(args)))
             self.assertEqual(agent.model_connection.env["LLM_BASE_URL"], "http://10.0.0.5:8080/v1")
             self.assertEqual((agent._version, agent.options.max_iterations, agent.options.reasoning_effort), ("1.67.0", 100, "high"))
-            self.assertEqual(agent.options.config["max_input_tokens"], 32768)
+            self.assertNotIn("max_input_tokens", agent.options.config)
 
     def test_openhands_benchmarks_are_the_same_datasets_under_their_own_names(self):
         for name in ("swe_bench", "terminal_bench_2"):
