@@ -418,6 +418,16 @@ class EeeExportShellTest(unittest.TestCase):
             self.assertIn("Exported 1 task(s)", done.stdout, done.stderr)
             self.assertEqual(len(list(out_dir.glob("eee_export/*/lm_eval/ifbench_think/eee/data/**/*.json"))), 1)
 
+    def test_a_launch_with_nothing_to_export_is_no_failed_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            settings = launch(out_dir, "lm_eval", "ifbench_think")
+            write(out_dir / "results_2026-12-01T00-00-00.json",
+                  {"results": {"ifbench_think": {"acc,none": 0.5}}, "config": {"limit": 10}})
+            done = self.run_helper(sys.executable, LAUNCH_SETTINGS=str(settings), EEE_MODEL_ID="swiss-ai/Chonk")
+            self.assertIn("Left out lm_eval/ifbench_think", done.stdout, done.stderr)
+            self.assertNotIn("WARNING", done.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

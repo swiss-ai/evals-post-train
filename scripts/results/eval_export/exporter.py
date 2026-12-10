@@ -2053,7 +2053,9 @@ def main(argv: list[str] | None = None) -> None:
             for task, reason in left_out.items():
                 print(f"Left out {task}: {reason}")
             print("No files were published.")
-            if not exported:
+            # A launch with nothing to export (a --limit run, an incomplete one, an unchecked judge's task) is no
+            # failure of the export: the lines above say why. A folder exported by hand with nothing in it is.
+            if not exported and args.command == "launches":
                 raise SystemExit(1)
         elif args.command == "validate":
             errors = validate_export(args.output_dir)
