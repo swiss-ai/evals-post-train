@@ -697,8 +697,8 @@ The image sets `EVAL_PREBUILT_ENV=1`. With it, the launcher submits no
 `prepare_eval_env.sbatch` job and writes the manifest itself, with the harness commit;
 `run_lm_eval.sbatch` fetches that commit (or reuses it) and checks that the packages import, then runs,
 installing nothing else. `run_inspect_eval.sh` skips its install the same way. A harness commit
-that needs new dependencies fails that import check: add them to `requirements/lm-eval-runtime.txt`
-and relock, which builds a new image. This repo's own scripts don't start the image: its
+that needs new dependencies fails in the job (at that import check, or later when a task first imports
+the missing package): add them to `requirements/lm-eval-runtime.txt` and relock, which builds a new image. This repo's own scripts don't start the image: its
 launcher has to already be running inside it. Runs started on Clariden use the
 environment-building path, with the same locks, unless you point
 `EVAL_PREBUILT_CONTAINER_CONFIG` at an EDF for the image (above) and set `EVAL_PREBUILT_ENV=1`:

@@ -559,7 +559,9 @@ cd $PWD && python -m scripts.results.merge_split_results --split_dirs$PASS_DIRS 
 fi
 
 # Environment preparation happens once in a dependency job. This duration is
-# therefore evaluation-only and remains meaningful when results are aggregated.
+# therefore evaluation-only and remains meaningful when results are aggregated; in the
+# prebuilt image it includes unpacking the harness (seconds), and the first job on a new
+# harness commit also its fetch (~20 s).
 START_TIME=$(date +%s)
 echo "Starting evaluation timing: $(date -Is)"
 
