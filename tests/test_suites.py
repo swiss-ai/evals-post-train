@@ -166,6 +166,8 @@ class SuiteTests(unittest.TestCase):
             # it sends each earlier reply's reasoning back (the Apertus 2 format keeps earlier thinking)
             configs = [json.loads(f.partition("=")[2]) for f in flags if f.startswith("config=")]
             self.assertEqual([c["capability_overrides"] for c in configs], [{"send_reasoning_content": True}])
+            # and gives a request 600 s, so a reply that runs to the 16384-token cap ends there, not in a timeout
+            self.assertEqual([c["timeout"] for c in configs], [600])
         # SWE-bench Verified has only the OpenHands row: 3 attempts (pass@1, pass@3, mean@3), capped at 100 steps,
         # the setup's sampling profile (no sampling flags of its own)
         swe = rows["swe_bench_openhands"]
@@ -176,7 +178,7 @@ class SuiteTests(unittest.TestCase):
         self.assertIn("max_iterations=100", swe["flags"])
         for task in ("swe_bench_openhands", "multi_swe_bench_openhands", "deep_swe_openhands"):
             (config,) = [json.loads(f.partition("=")[2]) for f in rows[task]["flags"] if f.startswith("config=")]
-            self.assertEqual(config, {"top_p": 0.95, "capability_overrides": {"send_reasoning_content": True}}, task)
+            self.assertEqual(config, {"top_p": 0.95, "timeout": 600, "capability_overrides": {"send_reasoning_content": True}}, task)
         self.assertFalse({"--temperature", "--top-p", "--top-k"} & set(swe["flags"]))
         self.assertNotIn("swe_bench", rows)
         self.assertNotIn("swe_bench_opencode", rows)
