@@ -1,6 +1,5 @@
 {
   "mapping_version": 2,
-  "eee_schema_version": "0.2.2",
   "datastore": {
     "repo_id": "evaleval/EEE_datastore",
     "revision": "main",

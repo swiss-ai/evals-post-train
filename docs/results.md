@@ -144,7 +144,7 @@ Look a record over before publishing it all the same.
 
 Completed lm-evaluation-harness runs can be converted into:
 
-- [Every Eval Ever (EEE)](https://huggingface.co/datasets/evaleval/EEE_datastore) schema `0.2.2` aggregate records
+- [Every Eval Ever (EEE)](https://huggingface.co/datasets/evaleval/EEE_datastore) schema `0.3.0` aggregate records
 - optional EEE instance-level JSONL records from lm-eval sample logs
 - reviewable Hugging Face `.eval_results/*.yaml` previews for registered Hub benchmarks
 
