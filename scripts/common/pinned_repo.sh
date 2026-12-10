@@ -51,6 +51,9 @@ _pinned_store() {
         rm -rf "${tmp:?}"
         printf '%s\n' "${entry##*/}" > "$entry/.commit"
         touch "$entry/$name.complete"
+        # The marker of site.tar before checkout.tar existed: scripts of older commits share this cache, and without it
+        # they would replace the entry while jobs read it.
+        if [[ "$name" == site ]]; then touch "$entry/.complete"; fi
     fi
     exec 8>&-
 }
@@ -100,7 +103,7 @@ pinned_repo() {
 
 pinned_requirement() {
     local spec
-    spec=$(grep -oE 'git\+https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-fA-F]{40}' "$1") \
+    spec=$(grep -vE '^[[:space:]]*#' "$1" | grep -oE 'git\+https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-fA-F]{40}') \
         || { echo "pinned_repo: no git+https://github.com/<owner>/<repo>@<commit> line in $1" >&2; return 1; }
     [[ $(wc -l <<< "$spec") -eq 1 ]] || { echo "pinned_repo: more than one pinned repository in $1" >&2; return 1; }
     spec=${spec#git+https://github.com/}

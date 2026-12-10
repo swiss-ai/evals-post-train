@@ -86,6 +86,7 @@ class PinnedRepoTest(unittest.TestCase):
         self.assertEqual(self.fetches(), [f"git+https://github.com/someone/fakepkg.git@{COMMIT}"])
         entry = self.cache / "pinned" / "someone" / "fakepkg" / COMMIT
         self.assertTrue((entry / "site.complete").exists())
+        self.assertTrue((entry / ".complete").exists())  # what scripts of older commits look for
         self.assertEqual((entry / ".commit").read_text().strip(), COMMIT)
         # One file on the shared filesystem, not the package's tree.
         self.assertFalse((entry / "site").exists())
@@ -132,7 +133,9 @@ class PinnedRepoTest(unittest.TestCase):
 
     def test_a_requirements_line_names_the_repository_and_commit(self) -> None:
         requirements = Path(self.tmp.name) / "req.txt"
-        requirements.write_text(f"# pinned\nfakepkg @ git+https://github.com/someone/fakepkg.git@{COMMIT.upper()}\n")
+        requirements.write_text(
+            f"# was git+https://github.com/old/fakepkg@{'f' * 40}\nfakepkg @ git+https://github.com/someone/fakepkg.git@{COMMIT.upper()}\n"
+        )
         completed = subprocess.run(
             ["bash", "-c", f"source {REPO_ROOT}/scripts/common/pinned_repo.sh && pinned_requirement {requirements} fakepkg"],
             env=self.env, capture_output=True, text=True,
