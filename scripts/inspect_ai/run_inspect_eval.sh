@@ -11,9 +11,9 @@
 #   - Any Inspect-native model string passed straight through, e.g. --model anthropic/claude-...
 #     (you manage that provider's own env vars, e.g. ANTHROPIC_API_KEY).
 #   - A model served behind an OpenAI-compatible HTTP endpoint (CSCS serving, `vllm serve`, ...),
-#     the same way this repo's lm-eval-harness pipeline already evaluates against one with
-#     `--backend openai`: pass --api-base-url and --model becomes the bare served model name.
-#     This wraps --model through Inspect's generic `openai-api` provider.
+#     the same way this repo's lm-eval-harness pipeline reaches every model: pass --api-base-url
+#     and --model becomes the bare served model name. This wraps --model through Inspect's
+#     generic `openai-api` provider.
 #
 # Some benchmarks need extra model roles beyond the model under test (e.g. tau2-bench's
 # "user"-role simulator, or an LLM-as-judge "grader" role) or extra task parameters (e.g. tau2's
