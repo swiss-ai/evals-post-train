@@ -4000,6 +4000,7 @@ dependencies = [
 [package.optional-dependencies]
 ci = [
     { name = "agent-client-protocol" },
+    { name = "aiohttp" },
     { name = "huggingface-hub" },
     { name = "inspect-evals" },
     { name = "openai" },
@@ -4011,6 +4012,7 @@ ci = [
 [package.metadata]
 requires-dist = [
     { name = "agent-client-protocol", marker = "extra == 'ci'", specifier = "<1" },
+    { name = "aiohttp", marker = "extra == 'ci'", specifier = ">=3.9" },
     { name = "huggingface-hub", marker = "extra == 'ci'", specifier = ">=1.16.0" },
     { name = "inspect-ai", specifier = ">=0.3.258" },
     { name = "inspect-evals", marker = "extra == 'ci'" },
