@@ -307,7 +307,7 @@ def _record(task: str, framework: str, found, details: dict, model_id: str, mode
     if not results:
         raise ExportError(f"no numeric score in {path}")
     return name, {
-        "schema_version": "0.2.2",
+        "schema_version": exporter.EEE_SCHEMA_VERSION,
         "evaluation_id": f"{name}/{model_id}/{retrieved}",
         "evaluation_timestamp": timestamp,
         "retrieved_timestamp": retrieved,

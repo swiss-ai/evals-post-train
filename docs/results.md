@@ -144,7 +144,7 @@ Look a record over before publishing it all the same.
 
 Completed lm-evaluation-harness runs can be converted into:
 
-- [Every Eval Ever (EEE)](https://huggingface.co/datasets/evaleval/EEE_datastore) schema `0.2.2` aggregate records
+- [Every Eval Ever (EEE)](https://huggingface.co/datasets/evaleval/EEE_datastore) schema `0.3.0` aggregate records
 - optional EEE instance-level JSONL records from lm-eval sample logs
 - reviewable Hugging Face `.eval_results/*.yaml` previews for registered Hub benchmarks
 
@@ -240,7 +240,7 @@ file recursively as an aggregate `EvaluationLog`; this way the complete output
 directory holds no other `.json`. `every_eval_ever validate` (0.3.0) takes files,
 not directories: `find <output dir> -name '*.json' -print0 | xargs -0 every_eval_ever validate`. The local
 validator still accepts legacy exports containing `manifest.json`, and
-re-exporting migrates that file to `manifest.yaml`.
+re-exporting migrates that file to `manifest.yaml`. Records of an older schema than `0.3.0` fail it: re-export them.
 
 Every task with numeric results is exported. Use `--strict-mappings` to require a reviewed mapping for every numeric task instead of using the fallback described below.
 

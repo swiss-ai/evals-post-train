@@ -13,6 +13,7 @@ from scripts.results.eval_export.exporter import (
     _load_samples,
     _sample_file,
     _sample_score,
+    _validate_record,
     export_results,
     validate_export,
 )
@@ -590,6 +591,29 @@ class EvalExportTests(unittest.TestCase):
             self.assertIn('id: "openai/gsm8k"', hf_yaml)
             self.assertIn("value: 0.75", hf_yaml)
             self.assertIn("/flat/objects/", hf_yaml)
+
+    def test_records_follow_schema_0_3_0_whose_model_details_are_required(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            results = root / "results.json"
+            results.write_text(json.dumps(fixture_results()), encoding="utf-8")
+            output = root / "export"
+            export_results(results, output, retrieved_timestamp="1770000000.0")
+            self.assertEqual(validate_export(output), [])
+            record_path = next(output.glob("eee/data/**/*.json"))
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+            self.assertEqual(record["schema_version"], "0.3.0")
+            del record["model_info"]["additional_details"]["deployment_type"]
+            record_path.write_text(json.dumps(record), encoding="utf-8")
+            self.assertTrue(any("deployment_type" in error for error in validate_export(output)))
+
+    def test_sample_rows_must_be_a_jsonl_file_rooted_at_data(self):
+        record = {"detailed_evaluation_results": {"format": "jsonl", "file_path": "data/b/swiss-ai/m/"
+                                                  "8c1e2f3a-1b2c-4d5e-9f00-112233445566_samples.jsonl"}}
+        self.assertFalse([e for e in _validate_record(record, "r") if "detailed_evaluation_results" in e])
+        for bad in ({"format": "json"}, {"file_path": "8c1e2f3a-1b2c-4d5e-9f00-112233445566_samples.jsonl"}):
+            broken = {"detailed_evaluation_results": {**record["detailed_evaluation_results"], **bad}}
+            self.assertTrue([e for e in _validate_record(broken, "r") if "detailed_evaluation_results" in e], bad)
 
     def test_validate_accepts_legacy_manifest_and_export_migrates_it(self):
         with tempfile.TemporaryDirectory() as temporary:

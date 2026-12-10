@@ -28,6 +28,16 @@ from typing import Any, Iterable
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_MAPPING_FILE = REPO_ROOT / "configs/eval_export/task_mappings.json"
 SELF_CONSISTENCY_SUFFIX = "_self_consistency"
+# The Every Eval Ever schema every record follows (github.com/evaleval/every_eval_ever, every_eval_ever/schemas/).
+EEE_SCHEMA_VERSION = "0.3.0"
+# model_info.additional_details, required since 0.3.0: who ran the model, and whether its weights are available.
+DEPLOYMENT_TYPES = ("self_deployed", "externally_managed", "unknown")
+MODEL_AVAILABILITY = ("open_weights", "closed_weights", "unknown")
+# Where 0.3.0 puts a record's sample rows: a JSONL file next to it, its path rooted at data/.
+SAMPLES_FILE_PATH = re.compile(
+    r"data/[^/]+/[^/]+/[^/]+/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}_samples\.jsonl",
+    re.IGNORECASE,
+)
 MANIFEST_FILENAME = "manifest.yaml"
 LEGACY_MANIFEST_FILENAME = "manifest.json"
 SELF_DEPLOYED_ENGINES = {"hf", "vllm", "sglang", "megatron_lm"}
@@ -1038,7 +1048,7 @@ def _convert_sample(
         ).encode()
     ).hexdigest()
     return {
-        "schema_version": "0.2.2",
+        "schema_version": EEE_SCHEMA_VERSION,
         "evaluation_id": evaluation_id,
         "model_id": model_id,
         "evaluation_name": canonical_name,
@@ -1252,8 +1262,8 @@ def _validate_record(record: dict[str, Any], path: str) -> list[str]:
     missing = sorted(required - record.keys())
     if missing:
         errors.append(f"{path}: missing top-level fields: {', '.join(missing)}")
-    if record.get("schema_version") != "0.2.2":
-        errors.append(f"{path}: expected EEE schema_version 0.2.2")
+    if record.get("schema_version") != EEE_SCHEMA_VERSION:
+        errors.append(f"{path}: expected EEE schema_version {EEE_SCHEMA_VERSION}")
     model = record.get("model_info", {})
     if not model.get("name") or not model.get("id"):
         errors.append(f"{path}: model_info requires name and id")
@@ -1261,11 +1271,23 @@ def _validate_record(record: dict[str, Any], path: str) -> list[str]:
         errors.append(f"{path}: model_info.id must use owner/model format")
     else:
         model_details = model.get("additional_details", {})
+        if model_details.get("deployment_type") not in DEPLOYMENT_TYPES:
+            errors.append(f"{path}: model_info.additional_details.deployment_type must be one of {DEPLOYMENT_TYPES}")
+        if model_details.get("model_availability") not in MODEL_AVAILABILITY:
+            errors.append(f"{path}: model_info.additional_details.model_availability must be one of {MODEL_AVAILABILITY}")
         if (
             model_details.get("model_availability") == "open_weights"
             and model_details.get("hf_model_url") != _hf_url(model["id"])
         ):
             errors.append(f"{path}: model_info requires the direct Hugging Face URL")
+    detailed = record.get("detailed_evaluation_results")
+    if detailed is not None and (
+        detailed.get("format") != "jsonl" or not SAMPLES_FILE_PATH.fullmatch(str(detailed.get("file_path", "")))
+    ):
+        errors.append(
+            f"{path}: detailed_evaluation_results must be a jsonl file at "
+            "data/<benchmark>/<developer>/<model>/<uuid>_samples.jsonl"
+        )
     results = record.get("evaluation_results")
     if not isinstance(results, list) or not results:
         errors.append(f"{path}: evaluation_results must be non-empty")
@@ -1337,8 +1359,8 @@ def _validate_instance(record: dict[str, Any], path: str) -> list[str]:
     missing = sorted(required - record.keys())
     if missing:
         errors.append(f"{path}: missing instance fields: {', '.join(missing)}")
-    if record.get("schema_version") != "0.2.2":
-        errors.append(f"{path}: expected instance schema_version 0.2.2")
+    if record.get("schema_version") != EEE_SCHEMA_VERSION:
+        errors.append(f"{path}: expected instance schema_version {EEE_SCHEMA_VERSION}")
     if record.get("interaction_type") != "single_turn":
         errors.append(f"{path}: lm-eval export must be single_turn")
     if not _uses_evaluation_name_scheme(record.get("evaluation_name")):
@@ -1617,7 +1639,7 @@ def export_results(
                 )
 
         record: dict[str, Any] = {
-            "schema_version": mapping["eee_schema_version"],
+            "schema_version": EEE_SCHEMA_VERSION,
             "evaluation_id": evaluation_id,
             "evaluation_timestamp": evaluation_timestamp,
             "retrieved_timestamp": retrieved,
@@ -1757,7 +1779,7 @@ def export_results(
         "retrieved_timestamp": retrieved,
         "mapping_file": str(mapping_file),
         "mapping_version": mapping["mapping_version"],
-        "eee_schema_version": mapping["eee_schema_version"],
+        "eee_schema_version": EEE_SCHEMA_VERSION,
         "records": records_manifest,
         "datastore_collection": datastore_collection,
         "max_samples_per_task": max_samples_per_task,
@@ -1796,12 +1818,7 @@ def validate_export(output_dir: Path) -> list[str]:
         errors.extend(_validate_record(record, str(record_path)))
         detailed = record.get("detailed_evaluation_results")
         if detailed:
-            detailed_path = Path(detailed["file_path"])
-            samples_path = (
-                output_dir / "eee" / detailed_path
-                if detailed_path.parts[:1] == ("data",)
-                else record_path.parent / detailed_path
-            )
+            samples_path = output_dir / "eee" / detailed.get("file_path", "")
             if not samples_path.is_file():
                 errors.append(f"{samples_path}: missing instance results")
             else:
