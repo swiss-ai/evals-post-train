@@ -33,6 +33,11 @@ EEE_SCHEMA_VERSION = "0.3.0"
 # model_info.additional_details, required since 0.3.0: who ran the model, and whether its weights are available.
 DEPLOYMENT_TYPES = ("self_deployed", "externally_managed", "unknown")
 MODEL_AVAILABILITY = ("open_weights", "closed_weights", "unknown")
+# Where 0.3.0 puts a record's sample rows: a JSONL file next to it, its path rooted at data/.
+SAMPLES_FILE_PATH = re.compile(
+    r"data/[^/]+/[^/]+/[^/]+/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}_samples\.jsonl",
+    re.IGNORECASE,
+)
 MANIFEST_FILENAME = "manifest.yaml"
 LEGACY_MANIFEST_FILENAME = "manifest.json"
 SELF_DEPLOYED_ENGINES = {"hf", "vllm", "sglang", "megatron_lm"}
@@ -1275,6 +1280,14 @@ def _validate_record(record: dict[str, Any], path: str) -> list[str]:
             and model_details.get("hf_model_url") != _hf_url(model["id"])
         ):
             errors.append(f"{path}: model_info requires the direct Hugging Face URL")
+    detailed = record.get("detailed_evaluation_results")
+    if detailed is not None and (
+        detailed.get("format") != "jsonl" or not SAMPLES_FILE_PATH.fullmatch(str(detailed.get("file_path", "")))
+    ):
+        errors.append(
+            f"{path}: detailed_evaluation_results must be a jsonl file at "
+            "data/<benchmark>/<developer>/<model>/<uuid>_samples.jsonl"
+        )
     results = record.get("evaluation_results")
     if not isinstance(results, list) or not results:
         errors.append(f"{path}: evaluation_results must be non-empty")
@@ -1805,12 +1818,7 @@ def validate_export(output_dir: Path) -> list[str]:
         errors.extend(_validate_record(record, str(record_path)))
         detailed = record.get("detailed_evaluation_results")
         if detailed:
-            detailed_path = Path(detailed["file_path"])
-            samples_path = (
-                output_dir / "eee" / detailed_path
-                if detailed_path.parts[:1] == ("data",)
-                else record_path.parent / detailed_path
-            )
+            samples_path = output_dir / "eee" / detailed.get("file_path", "")
             if not samples_path.is_file():
                 errors.append(f"{samples_path}: missing instance results")
             else:
