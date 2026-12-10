@@ -62,7 +62,7 @@ Edit the `requirements/*.txt`, run `scripts/common/lock_requirements.sh` (needs 
 |---|---|
 | `inspect-runtime`, `evalscope-runtime`, `harbor-runtime`, `harbor-adapters` | the `.lock` |
 | `lm-eval-runtime` | the `.lock`, in the prebuilt image and the built environment; the `.txt` only by the Megatron checkpoint converter, whose container provides torch |
-| `lm-eval-harness.txt` | no lock: the harness commit, installed `--no-deps` (its dependencies go in `lm-eval-runtime.txt`) |
+| `lm-eval-harness.txt` | no lock: the harness commit, installed `--no-deps` (its dependencies go in `lm-eval-runtime.txt`); not in the prebuilt image, whose jobs fetch it (`scripts/common/pinned_repo.sh`), so a bump needs no image build |
 | `kimina-runtime`, `kimina-server.commit` | the `.lock`, by `scripts/kimina/run_kimina.sbatch`; the `.commit` is the server it clones ([docs/kimina.md](docs/kimina.md)) |
 | `medxpertqa-upstream.commit` | no lock: the authors' MedXpertQA commit `scripts/inspect_ai/tasks/medxpertqa.py` downloads its prompts, answer parsing and questions from |
 | `apertus2.txt` | no lock: the `apertus-common` commit, installed `--no-deps` for `--chat-format apertus2` runs: into the harness overlay of built environments, and into the venv of the prebuilt image; it is also the vLLM plugin of `docs/thinking.md`; its dependencies are in `lm-eval-runtime.lock` |

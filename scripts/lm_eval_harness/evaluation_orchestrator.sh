@@ -327,50 +327,12 @@ _eval_resolve_harness_ref() {
     git ls-remote "$url" "$ref" "refs/heads/$ref" "refs/tags/$ref^{}" | awk 'NR == 1 {print $1}'
 }
 
-_eval_prebuilt_harness_overlay() {
-    # Another harness than the image's, for one run (e.g. an unmerged PR): the
-    # image already has every dependency, so install just the harness itself
-    # --no-deps, the same overlay layout as the image's /opt/lm-eval-harness,
-    # into a shared cache keyed by commit. Takes seconds; runs here, inside
-    # the prebuilt container, so the overlay matches its Python. A harness
-    # that needs new dependencies still needs a new image.
-    local repo="$1" commit="$2" overlay tmp
-    overlay="${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-/tmp}/eval-envs}/prebuilt-harness/$repo/$commit"
-    if [[ -f "$overlay/.complete" ]]; then
-        printf '%s\n' "$overlay"
-        return
-    fi
-    if [[ "${EVAL_DRY_RUN:-false}" == "true" ]]; then
-        echo "[DRY RUN] pip install --no-deps --target $overlay git+https://github.com/$repo.git@$commit" >&2
-        printf '%s\n' "$overlay"
-        return
-    fi
-    tmp="$overlay.tmp.$$"
-    rm -rf "$tmp"
-    mkdir -p "$(dirname "$overlay")"
-    echo "Installing $repo@$commit as a --no-deps overlay in $overlay" >&2
-    if ! pip install --quiet --no-cache-dir --no-deps --target "$tmp" \
-            "git+https://github.com/$repo.git@$commit" >&2 \
-        || ! PYTHONPATH="$tmp" python -c "import lm_eval" >&2; then
-        rm -rf "$tmp"
-        echo "Error: could not install $repo@$commit over the prebuilt image" >&2
-        return 1
-    fi
-    printf '%s\n' "$commit" > "$tmp/.commit"
-    touch "$tmp/.complete"
-    # Two launches racing on one commit build the same thing: the loser drops its copy.
-    mv -T "$tmp" "$overlay" 2>/dev/null || rm -rf "$tmp"
-    printf '%s\n' "$overlay"
-}
-
 _eval_use_prebuilt_environment() {
-    # EVAL_PREBUILT_ENV=1: the container already holds every package and the
-    # pinned harness (containers/Dockerfile.eval), so there is nothing to
-    # prepare. Write the manifest directly; run_lm_eval.sbatch checks it against
-    # the container instead of building anything. With --harness-branch (and/or
-    # --harness-repo) only the harness is swapped, see _eval_prebuilt_harness_overlay.
-    local repo="$1" commit overlay
-    overlay="${EVAL_PREBUILT_HARNESS_ROOT:-/opt/lm-eval-harness}/$repo"
+    # EVAL_PREBUILT_ENV=1: the container holds every package (containers/Dockerfile.eval), so there
+    # is nothing to prepare. The harness is not in the image: each job fetches the commit resolved
+    # here (the pin, or --harness-branch) through scripts/common/pinned_repo.sh, once per commit.
+    # Write the manifest directly; run_lm_eval.sbatch reads the commit from it.
+    local repo="$1" commit
     if [[ -n "${LM_EVAL_HARNESS_BRANCH:-}" ]]; then
         commit=$(_eval_resolve_harness_ref "$repo" "$LM_EVAL_HARNESS_BRANCH")
         if [[ ! "$commit" =~ ^[0-9a-fA-F]{40}$ ]]; then
@@ -378,7 +340,6 @@ _eval_use_prebuilt_environment() {
                 "(a commit needs all 40 hex digits)" >&2
             return 1
         fi
-        overlay=$(_eval_prebuilt_harness_overlay "$repo" "${commit,,}") || return 1
     else
         commit=$(_eval_pinned_harness_commit "$repo")
     fi
@@ -389,13 +350,12 @@ _eval_use_prebuilt_environment() {
     fi
     {
         printf 'EVAL_ENV_KIND=prebuilt\n'
-        printf 'EVAL_HARNESS_OVERLAY=%q\n' "$overlay"
         printf 'EVAL_RESOLVED_HARNESS_REPO=%q\n' "$repo"
         printf 'EVAL_RESOLVED_HARNESS_COMMIT=%q\n' "${commit,,}"
     } > "$EVAL_ENV_MANIFEST"
     EVAL_PREP_JOB_ID=""
     export EVAL_PREP_JOB_ID
-    echo "Prebuilt evaluation environment: $repo@${commit,,} (no preparation job)"
+    echo "Prebuilt evaluation environment: $repo@${commit,,} (no preparation job); each job fetches the harness"
 }
 
 _eval_prepare_environment() {
