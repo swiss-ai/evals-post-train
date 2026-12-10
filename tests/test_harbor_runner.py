@@ -536,6 +536,11 @@ class SummaryTest(unittest.TestCase):
             self.assertIsNone(error(d, crashed, log=failed(server, 1, True) + reply + never_ends))
             self.assertIsNone(error(d, timeout, log=failed(server, 1, True) + reply))
             self.assertEqual(error(d, timeout, log=reply + failed(server, 1, True)), timeout)
+            # a context overflow found in its own log when Harbor's cut of the output (and its label) misses it
+            stopped = json.dumps({"levelname": "ERROR", "message": f"Conversation run failed: {overflow}"}) + "\n"
+            self.assertIsNone(error(d, "NetworkConnectionError", "command\nstdout: ...\nstderr: ",
+                                    log=reply + failed("litellm.exceptions.ContextWindowExceededError", 1, False) + stopped))
+            self.assertEqual(error(d, crashed, log=f"{stopped}{reply}"), crashed)  # an overflow it got past is not why it stopped
             # another agent's trial is not judged by an OpenHands log
             self.assertEqual(error(d, crashed, agent="mini-swe-agent", log=never_ends), crashed)
             self.assertEqual(error(d, timeout, agent="opencode"), timeout)  # no log to go by

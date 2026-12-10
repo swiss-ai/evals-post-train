@@ -44,7 +44,7 @@ import time
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional
 
 from urllib.parse import urlsplit
 
@@ -683,11 +683,12 @@ OPENHANDS_TIMEOUT = "litellm.exceptions.Timeout"
 OPENHANDS_REPLY = "Agent Action ─"
 
 
-def openhands_failed_requests(trial_dir: Path) -> List[Tuple[str, str]]:
-    """(exception type, will_retry) of each model request that OpenHands made after its last reply and that failed."""
+def openhands_log_after_last_reply(trial_dir: Path) -> str:
+    """OpenHands' log from its last reply on: its failed requests and the error it stopped on, in full (Harbor
+    keeps only the end of the agent's output)."""
     log_file = trial_dir / "agent" / "openhands_sdk.txt"
     log = log_file.read_text(errors="replace") if log_file.exists() else ""
-    return OPENHANDS_FAILED_REQUEST.findall(log.rpartition(OPENHANDS_REPLY)[2])
+    return log.rpartition(OPENHANDS_REPLY)[2]
 
 
 def opencode_server_failing(trial: Dict[str, Any], trial_dir: Path) -> bool:
@@ -723,7 +724,9 @@ def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[s
     if not rewards or rewards.get("reward"):
         return None
     agent = (trial.get("agent_info") or {}).get("name")
-    failed = openhands_failed_requests(trial_dir) if agent == OPENHANDS else []
+    after_reply = openhands_log_after_last_reply(trial_dir) if agent == OPENHANDS else ""
+    # (exception type, will_retry) of each model request that failed since the last reply.
+    failed = OPENHANDS_FAILED_REQUEST.findall(after_reply)
     server_failing = any(kind != OPENHANDS_TIMEOUT for kind, _ in failed)
     error = trial.get("exception_info") or {}
     kind = error.get("exception_type")
@@ -738,7 +741,7 @@ def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[s
         return None
     # After the command, which quotes the task.
     output = (error.get("exception_message") or "").rsplit("\nstdout: ", 1)[-1]
-    if CONTEXT_OVERFLOW.search(f"{kind} {output}"):
+    if CONTEXT_OVERFLOW.search(f"{kind} {output}") or CONTEXT_OVERFLOW.search(after_reply):
         return None
     # OpenHands gave up on a request that timed out once more than it retries: a reply that never ended.
     never_ended = failed[-1:] == [(OPENHANDS_TIMEOUT, "False")] and not server_failing
