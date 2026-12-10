@@ -684,11 +684,11 @@ OPENHANDS_REPLY = "Agent Action ─"
 
 
 def openhands_log_after_last_reply(trial_dir: Path) -> str:
-    """OpenHands' log from its last reply on: its failed requests and the error it stopped on, in full (Harbor
-    keeps only the end of the agent's output)."""
+    """OpenHands' log records (its JSON lines, not the commands' output it prints) from its last reply on: each
+    failed request, the one it stopped on included, in full (Harbor keeps only the end of the agent's output)."""
     log_file = trial_dir / "agent" / "openhands_sdk.txt"
     log = log_file.read_text(errors="replace") if log_file.exists() else ""
-    return log.rpartition(OPENHANDS_REPLY)[2]
+    return "".join(line for line in log.rpartition(OPENHANDS_REPLY)[2].splitlines(True) if line.startswith("{"))
 
 
 def opencode_server_failing(trial: Dict[str, Any], trial_dir: Path) -> bool:
