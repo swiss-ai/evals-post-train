@@ -42,6 +42,8 @@
 #
 # Options:
 #   --name <name>              Run name for the work dir (default: derived from --model).
+#   --model-id <owner/model>   Write Every Eval Ever records of the complete results when the run is over
+#                              (docs/results.md); without it, a notice and no records.
 #   --artifacts-dir <path>, --model-serve-id <id>  The run folder is <path>/<id> (scripts/common/artifacts.py).
 #   --out-dir <path>          Output dir (default: <run folder>/results/evalscope/<name>). Holds EvalScope's own
 #                               outputs (predictions/, reviews/, reports/, logs/) plus summary.json.
@@ -146,6 +148,8 @@ GOLD=0
 API_BASE_URL=${API_BASE_URL:-""}
 NO_WANDB=0
 RUN_ARGS=()
+EEE_MODEL_ID=""
+LAUNCH_SETTINGS=""
 LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
@@ -153,6 +157,7 @@ while (( $# > 0 )); do
         --benchmark) BENCHMARK=$2; shift 2 ;;
         --model) MODEL=$2; shift 2 ;;
         --name) NAME=$2; shift 2 ;;
+        --model-id) EEE_MODEL_ID=$2; shift 2 ;;
         --out-dir) WORK_DIR=$2; shift 2 ;;
         --artifacts-dir) export ARTIFACTS_DIR=$2; shift 2 ;;
         --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
@@ -229,8 +234,9 @@ export EVALSCOPE_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
 source scripts/common/preflight.sh
 preflight_done
 # Not for --gold: the reference patches are no model's result.
-[[ "$GOLD" == "1" ]] || python3 -m scripts.common.launch_settings --out-dir "$WORK_DIR" --framework evalscope \
-    --tasks "$BENCHMARK" --launcher scripts/evalscope/run_evalscope_eval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"} || exit 1
+[[ "$GOLD" == "1" ]] || LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$WORK_DIR" \
+    --framework evalscope --tasks "$BENCHMARK" --launcher scripts/evalscope/run_evalscope_eval.sh \
+    -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || exit 1
 
 if [[ "${SKIP_INSTALL:-0}" == "1" ]]; then
     PY=python3
@@ -281,6 +287,10 @@ if [[ ! -f "$WORK_DIR/summary.json" ]]; then
     exit $STATUS
 fi
 echo "Done. Scores and run metadata: $WORK_DIR/summary.json"
+
+# shellcheck source=scripts/common/eee_export.sh
+source scripts/common/eee_export.sh
+eee_export "$PY"
 
 if (( WANDB_UPLOAD )); then
     UPLOAD_CMD=("$PY" -m scripts.results.update_wandb_evalscope --entity "$WANDB_ENTITY"

@@ -462,7 +462,9 @@ class SuiteTests(unittest.TestCase):
             run = f"/art/{suite['name']}/chonk"
             self.assertEqual(argv, ["sbatch", "--qos=highprio", "--partition=highprio", f"--output={run}/logs/%j/%x.out",
                                     f"--error={run}/logs/%j/%x.err", "scripts/custom/run_tau2_bench.sbatch",
-                                    "--domain", domain, "--model", "chonk", "--api-base-url", "http://x/v1",
+                                    "--domain", domain, "--model", "chonk",
+                                    "--model-id", suites.setup(suite, "chonk-lc-16k-v0.2-sft")["model_id"],
+                                    "--api-base-url", "http://x/v1",
                                     "--limit", "2", "--sampling-profile", suites.sampling_for(suite, "chonk-lc-16k-v0.2-sft", domain),
                                     "--artifacts-dir", f"/art/{suite['name']}", "--model-serve-id", "chonk",
                                     "--out-dir", f"{run}/results/tau2/{domain}",
@@ -793,68 +795,26 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("helper", err)
 
-    def test_serve_and_evaluate_export_the_run_folder_after_the_rows(self):
+    def test_every_row_gets_its_setups_model_id_and_no_export_follows_the_rows(self):
+        model_id = suites.setup(suites.load(SUITE), THINK)["model_id"]
         args = ["--task", "aime25_think", "--artifacts-dir", "/store/art"]
         code, out, err = self._main("serve", SUITE, "--setup", THINK, *args)
         self.assertEqual(code, 0, err)
         job = shlex.split(out.splitlines()[-1])
-        export = shlex.split(job[job.index("--after") + 1])
-        self.assertEqual(export[1:], ["scripts/results/export_eval_results.py", "launches", f"/store/art/{THINK}",
-                                      "--model-id", suites.setup(suites.load(SUITE), THINK)["model_id"]])
-        _, out, _ = self._main("serve", SUITE, "--setup", THINK, "--limit", "2", *args)
-        self.assertNotIn("--after", shlex.split(out.splitlines()[-1]))
+        self.assertNotIn("--after", job)
+        self.assertIn(f"--model-id {model_id}", job[job.index("--eval") + 1])
         _, out, err = self._main("evaluate", SUITE, "--server", f"{THINK}=41", *args)
         job = shlex.split(out.splitlines()[-1])
-        self.assertEqual(job[job.index("--after") + 1], "41", err)
-        self.assertIn(f"launches /store/art/{THINK} ", job[job.index("--after") + 2])
-
-    def test_run_submits_one_export_job_a_model_after_its_rows_also_when_a_later_launch_fails(self):
-        from scripts.common.suites import export_job
-        qwen = "qwen3-32b-thinking"
-        suite = suites.load(SUITE)
-        count = len(suite["benchmarks"])
-        with tempfile.TemporaryDirectory() as tmp:
-            argv = ["run", SUITE, "--model", f"{THINK}=m", "--model", f"{qwen}=q", "--helper-url", JUDGE_BASE,
-                    "--judge-url", JUDGE_SERVER, "--artifacts-dir", tmp, "--qos", "highprio2", "--submit"]
-            done = subprocess.CompletedProcess([], 0)
-            failed = subprocess.CompletedProcess([], 1)
-            for launches, exported, code in (([done] * 2 * count, ["m", "q"], 0), ([done] * count + [failed], ["m"], 1)):
-                with mock.patch.object(subprocess, "run", side_effect=launches), \
-                        mock.patch("scripts.common.suites.runners.flags_for", return_value=[]), \
-                        mock.patch.object(export_job, "submit", return_value="7") as submit:
-                    self.assertEqual(self._main(*argv)[0], code)
-                self.assertEqual([call.args[0] for call in submit.call_args_list], [f"{tmp}/{served}" for served in exported])
-                self.assertIn(f"launches {tmp}/m ", submit.call_args_list[0].args[1])
-                self.assertEqual(submit.call_args_list[0].args[2:], (None, "highprio2"))
-        with mock.patch.object(export_job, "submit", side_effect=AssertionError("submitted")):
-            code, _, err = self._main("run", SUITE, "--model", f"{THINK}=m", "--helper-url", JUDGE_BASE, "--judge-url", JUDGE_SERVER)
+        self.assertNotIn("--after", job, err)
+        self.assertIn(f"--model-id {model_id}", job[job.index("--eval") + 2])
+        with mock.patch("scripts.common.suites.runners.flags_for", return_value=[]):
+            code, out, err = self._main("run", SUITE, "--model", f"{THINK}=m", "--helper-url", JUDGE_BASE,
+                                        "--judge-url", JUDGE_SERVER)
         self.assertEqual(code, 0, err)
-        self.assertIn(f"then 1 export job for {THINK}", err)
-
-    def test_the_export_job_waits_for_the_run_folders_row_jobs_and_then_exports(self):
-        from scripts.common.suites import export_job
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            run_dir = f"{tmp}/art/m"
-            script = export_job.render(run_dir, f"{tmp}/job.sh", f"{tmp}/e.toml", f"echo exported > {tmp}/ran")
-            tools = {"squeue": f"cat {tmp}/queue", "sbatch": f'echo "$@" >> {tmp}/submitted',
-                     "srun": 'while [ "$1" != bash ]; do shift; done; exec "$@"'}
-            for name, body in tools.items():
-                (tmp / name).write_text(f"#!/bin/bash\n{body}\n")
-                (tmp / name).chmod(0o755)
-
-            def run(queue):
-                (tmp / "queue").write_text(queue)
-                subprocess.run(["bash"], input=script, text=True, check=True, capture_output=True,
-                               env={"PATH": f"{tmp}:/usr/bin:/bin"})
-
-            # a server of the same model and another model's row are not waited for
-            others = f"3   {run_dir}/logs/%j/log.out\n4   {tmp}/art/m2/logs/%j/%x.out\n"
-            run(f"12   {run_dir}/logs/%j/%x.out\n12   {run_dir}/logs/%j/%x.out\n15   {run_dir}/logs/%j/%x.out\n{others}")
-            self.assertEqual((tmp / "submitted").read_text(), f"--parsable --dependency=afterany:12:15 {tmp}/job.sh\n")
-            self.assertFalse((tmp / "ran").exists())
-            run(others)
-            self.assertEqual((tmp / "ran").read_text(), "exported\n")
+        rows = [shlex.split(line) for line in out.splitlines()]
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertEqual(row[row.index("--model-id") + 1], model_id)
 
     def test_every_chonk_setup_has_a_model_id(self):
         for name in suites.suite_names():

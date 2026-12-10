@@ -10,7 +10,7 @@
 #SBATCH --partition=normal
 #SBATCH --time=00:30:00
 
-# aggregate_chunks.sbatch - Merge completed chunk outputs and upload to W&B
+# aggregate_chunks.sbatch - Merge completed chunk outputs, upload to W&B and write Every Eval Ever records
 # Usage: EVAL_DIRS_FILE=<file> sbatch aggregate_chunks.sbatch <model> <name>
 
 set -e
@@ -93,6 +93,12 @@ DURATION=${EVAL_DURATION:-$TOTAL_DURATION}
 if (( MISSING_DURATIONS > 0 )); then
     echo "WARNING: $MISSING_DURATIONS result directories had no valid duration; aggregated duration is partial ($DURATION seconds)" >&2
 fi
+
+# This launch's Every Eval Ever records (LAUNCH_SETTINGS and EEE_MODEL_ID come from the launcher), in the image like the
+# merge: its python has the export's standard library. Before the upload, which may fail.
+srun -ul --mpi=pmix --environment="${EVAL_PREBUILT_CONTAINER_CONFIG:-./containers/env.toml}" bash -c \
+    "cd $PWD && source scripts/common/eee_export.sh && eee_export python" ||
+    echo "WARNING: the Every Eval Ever export did not run; the results are not affected." >&2
 
 if [[ "${WANDB_MODE:-}" == disabled || -z "${WANDB_API_KEY:-}" ]]; then
     echo "Skipping W&B upload ($([[ "${WANDB_MODE:-}" == disabled ]] && echo "WANDB_MODE=disabled" || echo "no WANDB_API_KEY")). Merged results in: $MERGED_DIR"

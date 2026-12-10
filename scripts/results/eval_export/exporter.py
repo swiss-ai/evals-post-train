@@ -1988,6 +1988,13 @@ def _parser() -> argparse.ArgumentParser:
     launches.add_argument("--model-id", required=True, help="owner/model")
     launches.add_argument("--model-name")
 
+    launch = subparsers.add_parser(
+        "launch", help="export the complete results of one launch, with its launch settings (what launchers run)"
+    )
+    launch.add_argument("settings", type=Path, help="the launch's <out dir>/launch_settings/<time>.json")
+    launch.add_argument("--model-id", required=True, help="owner/model")
+    launch.add_argument("--model-name")
+
     validate = subparsers.add_parser(
         "validate", help="validate an existing export directory"
     )
@@ -2052,19 +2059,20 @@ def main(argv: list[str] | None = None) -> None:
             for warning in manifest["warnings"]:
                 print(f"Warning: {warning}")
             print("No files were published.")
-        elif args.command == "launches":
-            from scripts.results.eval_export.launch_export import export_launches
+        elif args.command in ("launch", "launches"):
+            from scripts.results.eval_export.launch_export import export_launch, export_launches
 
-            output_dir, exported, left_out = export_launches(
-                args.directory,
-                args.model_id,
-                args.model_name,
-            )
+            if args.command == "launch":
+                output_dir, exported, left_out = export_launch(args.settings, args.model_id, args.model_name)
+            else:
+                output_dir, exported, left_out = export_launches(args.directory, args.model_id, args.model_name)
             print(f"Exported {len(exported)} task(s) to {output_dir}")
             for task, reason in left_out.items():
                 print(f"Left out {task}: {reason}")
             print("No files were published.")
-            if not exported:
+            # A launch with nothing to export (a --limit run, an incomplete one, an unchecked judge's task) is no
+            # failure of the export: the lines above say why. A folder exported by hand with nothing in it is.
+            if not exported and args.command == "launches":
                 raise SystemExit(1)
         elif args.command == "validate":
             errors = validate_export(args.output_dir)

@@ -110,16 +110,23 @@ are replaced: of `KEY=VALUE` and of JSON `"KEY": "VALUE"`, where the key ends in
 `results/lm_eval/<entity>/<project>/<name>/`, shared by the runs of a model, so it holds every launch's settings.
 Harbor and EvalScope `--gold` runs and lm-eval `--debug` runs save none.
 
-The export turns the complete results of every launch in a folder into EEE records, with what the launch was given:
+Given `--model-id <owner/model>` (the model's Hugging Face id), every launcher turns the complete results of its own
+launch into EEE records when the run is over, with what the launch was given; without it, the launcher prints a
+notice and writes none. lm-eval does it in the job that finishes the run (the aggregation job, or the evaluation job
+itself with `--failure-policy fail-fast`). [Suite](suites.md) rows get their setup's `model_id`. A failed export is a
+warning and leaves the run's status. Only a result of this launch is exported: when its run failed, an earlier
+launch's complete result of the task is not taken for its own. A result belongs to the last launch of its task
+before it was written, so two launches of one task into one folder at the same time cannot be told apart. An lm-eval
+launch that resumes counts the complete results it takes over from earlier launches as its own; it takes over only
+results of the same run configuration. By hand, of one launch or of every launch in a folder
+(a run folder, or one launch's output folder):
 
 ```bash
+python scripts/results/export_eval_results.py launch <out dir>/launch_settings/<time>.json --model-id swiss-ai/<model>
 python scripts/results/export_eval_results.py launches <artifacts dir>/<served name> --model-id swiss-ai/<model>
 ```
 
-The folder is a run folder (every launch in it) or one launch's output folder. [`suites run`, `serve` and
-`evaluate`](suites.md) run this themselves after a setup's rows, with the setup's `model_id`.
-
-The records go to a new `eee_export/<time>/` in that folder, one export a task in
+The records go to a new `eee_export/<time>/` in the launch's output folder (or the folder given), one export a task in
 `eee_export/<time>/<framework>/<task>/` (lm-eval, Inspect, Harbor, BFCL, tau2, EvalScope and lmms-eval tasks; reading
 Inspect logs needs `inspect_ai`). A task is its framework's: Harbor's and EvalScope's `swe_bench` are exported apart,
 EvalScope's records named `evalscope_<task>` (tau2's `tau2_<domain>`). The launch's settings are
@@ -135,7 +142,7 @@ lmms-eval run when its `summary.json` was written, which the runner does only fo
 LTB, MultiJail and SimpleQA are never exported: their scorers count a judge reply they cannot use against the model,
 and the results do not show it. A tau2 `--limit` run is recognised by the `<run name>.limit` file its launcher writes.
 Of several complete results of a task (also in several output folders) the newest is taken.
-An export holds every complete result of the folder, not only a job's own, so publish from the newest one.
+A `launches` export holds every complete result of the folder, not only one launch's, so publish from the newest one.
 
 In every EEE record, paths on the cluster or a laptop are cut to their last part and internal hosts are replaced.
 Look a record over before publishing it all the same.
@@ -237,8 +244,11 @@ The export manifest (`manifest.yaml`, containing JSON-compatible YAML) lists:
 
 The manifest is YAML because the official EEE validator treats every `.json`
 file recursively as an aggregate `EvaluationLog`; this way the complete output
-directory holds no other `.json`. `every_eval_ever validate` (0.3.0) takes files,
-not directories: `find <output dir> -name '*.json' -print0 | xargs -0 every_eval_ever validate`. The local
+directory holds no other `.json`. `every_eval_ever validate` (0.3.0) takes files, not directories, and checks that
+each path is `data/<benchmark>/<developer>/<model>/<uuid>.json`, as in the EEE datastore: run it from the `eee/`
+folder that holds `data/` (one per task of an export), as in
+`cd <task export>/eee && find data \( -name '*.json' -o -name '*.jsonl' \) -print0 | xargs -0 every_eval_ever validate`
+(the `.jsonl` files are lm-eval's sample rows). The local
 validator still accepts legacy exports containing `manifest.json`, and
 re-exporting migrates that file to `manifest.yaml`. Records of an older schema than `0.3.0` fail it: re-export them.
 

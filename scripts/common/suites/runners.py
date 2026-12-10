@@ -4,6 +4,7 @@ import os
 
 from scripts.common import artifacts
 from scripts.common.suites.flags import flags_for, sampling_for
+from scripts.common.suites.schema import setup
 
 HELPER_URL = "{helper_url}"
 JUDGE_URL = "{judge_url}"
@@ -68,6 +69,8 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
     A flag may carry `{helper_url}`: the endpoint of a helper model launched alongside (tau2's simulated user
     and judge), which the caller names with helper_url. A row's env may carry `{judge_url}`: the endpoint of the
     judge model its scorer calls, likewise served by a job of its own, which the caller names with judge_url.
+    A setup's model_id goes to every launch as --model-id, so that each writes the Every Eval Ever records of its
+    complete results when it is over (docs/results.md).
     fetch=True is for commands about to be submitted: it downloads a pinned tokenizer.
     Returns [{"setup", "label", "framework", "run_dir", "argv"}]."""
     scheduling = {"flags": (["--qos", qos] if qos else []) + (["--partition", partition] if partition else []),
@@ -93,6 +96,8 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
                     raise ValueError(f"{bench['label']} needs the endpoint of its judge model: pass --judge-url")
                 env = {k: v.replace(JUDGE_URL, judge_url) for k, v in env.items()}
             rest = ["--model", served]
+            if setup(suite, setup_name).get("model_id"):
+                rest += ["--model-id", setup(suite, setup_name)["model_id"]]
             if api_base_url:
                 rest += ["--api-base-url", api_base_url]
             if limit:

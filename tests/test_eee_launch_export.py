@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import sys
 import tempfile
 import time
 import unittest
@@ -10,7 +11,7 @@ from pathlib import Path
 from scripts.common import launch_settings
 from scripts.custom.bfcl import CATEGORIES
 from scripts.results.eval_export.exporter import _publishable, validate_export
-from scripts.results.eval_export.launch_export import export_launches
+from scripts.results.eval_export.launch_export import export_launch, export_launches
 
 LONG_AGO = time.time() - 3600
 
@@ -20,11 +21,11 @@ def write(path: Path, value: dict) -> None:
     path.write_text(json.dumps(value))
 
 
-def launch(out_dir: Path, framework: str, tasks: str, *argv: str, at: float = LONG_AGO) -> None:
-    """Save a launch's settings as the launcher does, as of `at` (before any result is written)."""
+def launch(out_dir: Path, framework: str, tasks: str, *argv: str, at: float = LONG_AGO) -> Path:
+    """Save a launch's settings as the launcher does, as of `at` (before any result is written); the file."""
     saved = Path(launch_settings.save(out_dir, framework, tasks.split(","), f"scripts/{framework}.sh", list(argv),
                                       environ={}))
-    saved.rename(saved.with_name(f"{at:.6f}.json"))
+    return saved.rename(saved.with_name(f"{at:.6f}.json"))
 
 
 def harbor_summary(**result) -> dict:
@@ -92,17 +93,21 @@ class LaunchSettingsTest(unittest.TestCase):
             launch(Path(tmp), "lm_eval", "a", "--second", at=200)
             launch(Path(tmp), "lm_eval", "b", "--other-task", at=250)
             launch(Path(tmp), "lm_eval", "a", "--after-the-result", at=400)
-            self.assertEqual(launch_settings.settings_before(tmp, "a", 300)["argv"], ["--second"])
-            self.assertIsNone(launch_settings.settings_before(tmp, "a", 50))
+            at, saved = launch_settings.launch_before(tmp, "a", 300)
+            self.assertEqual((at, saved["argv"]), (200, ["--second"]))
+            self.assertIsNone(launch_settings.launch_before(tmp, "a", 50))
 
-    def test_main_saves_the_arguments_after_the_separator_as_given(self):
+    def test_main_saves_the_arguments_after_the_separator_as_given_and_prints_the_file(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
             common = ["--out-dir", tmp, "--framework", "inspect", "--launcher", "s.sh"]
             launcher_args = ["--task", "a", "--", "--epochs", "4"]
-            self.assertEqual(launch_settings.main([*common, "--tasks", "a, b", "--", *launcher_args]), 0)
+            with contextlib.redirect_stdout(io.StringIO()) as printed:
+                self.assertEqual(launch_settings.main([*common, "--tasks", "a, b", "--", *launcher_args]), 0)
+            self.assertEqual(json.loads(Path(printed.getvalue().strip()).read_text())["tasks"], ["a", "b"])
             task_file = Path(tmp, "tasks.txt")
             task_file.write_text("c\n")
-            self.assertEqual(launch_settings.main([*common, "--task-file", str(task_file), "--"]), 0)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(launch_settings.main([*common, "--task-file", str(task_file), "--"]), 0)
             for refused in (common[2:] + ["--tasks", "a"], [*common, "--tasks", "a", "--task-file", str(task_file)]):
                 with self.assertRaises(SystemExit):
                     launch_settings.main(refused)
@@ -349,6 +354,79 @@ class LaunchExportTest(unittest.TestCase):
         self.assertEqual(results["without_web_search/irrelevance"]["score"], 0.2)
         self.assertEqual(results["irrelevance"], {"score": 0.7, "uncertainty": {"num_samples": 10}})
         self.assertNotIn("uncertainty", results["overall"])
+
+
+class OneLaunchExportTest(unittest.TestCase):
+    """export_launch: what a launcher given --model-id exports when its run is over."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.out_dir = Path(directory.name) / "results/lm_eval/apertus/p/model"
+
+    def result(self, task, score, when):
+        path = self.out_dir / f"harness/{task}-{when}/results_2026-12-01T00-00-00.json"
+        write(path, {"results": {task: {"acc,none": score}}, "config": {"limit": None}})
+        os.utime(path, (when, when))
+
+    def test_exports_its_own_tasks_to_its_output_folder(self):
+        self.result("other_launchs", 0.1, LONG_AGO + 30)
+        launch(self.out_dir, "lm_eval", "other_launchs", at=LONG_AGO)
+        settings = launch(self.out_dir, "lm_eval", "ifbench_think,gsm8k", "single", "--task", "x", at=LONG_AGO + 60)
+        self.result("ifbench_think", 0.5, LONG_AGO + 120)
+        output_dir, exported, left_out = export_launch(settings, "swiss-ai/Chonk")
+        self.assertEqual(output_dir.parent, self.out_dir / "eee_export")
+        self.assertEqual(exported, ["lm_eval/ifbench_think"])
+        self.assertEqual(list(left_out), ["lm_eval/gsm8k"])
+        self.assertEqual(validate_export(output_dir / "lm_eval/ifbench_think"), [])
+        self.assertFalse((output_dir / "lm_eval/other_launchs").exists())
+
+    def test_an_earlier_launchs_result_is_not_this_ones(self):
+        launch(self.out_dir, "lm_eval", "ifbench_think", at=LONG_AGO)
+        self.result("ifbench_think", 0.5, LONG_AGO + 30)  # complete, but before this launch
+        settings = launch(self.out_dir, "lm_eval", "ifbench_think", at=LONG_AGO + 60)  # its run failed
+        _, exported, left_out = export_launch(settings, "swiss-ai/Chonk")
+        self.assertEqual(exported, [])
+        self.assertEqual(left_out, {"lm_eval/ifbench_think": "its newest complete result is an earlier launch's"})
+
+
+class EeeExportShellTest(unittest.TestCase):
+    """scripts/common/eee_export.sh, which every launcher calls when its run is over."""
+
+    def run_helper(self, python: str, **env: str):
+        import subprocess
+        return subprocess.run(["bash", "-c", f"source scripts/common/eee_export.sh && eee_export {python}; echo status=$?"],
+                              cwd=Path(__file__).resolve().parents[1], env={"PATH": os.environ["PATH"], **env},
+                              text=True, capture_output=True)
+
+    def test_no_settings_no_model_id_and_a_failed_export(self):
+        self.assertEqual(self.run_helper("false").stdout, "status=0\n")  # --gold/--debug: no settings saved
+        quiet = self.run_helper("false", LAUNCH_SETTINGS="/x/launch_settings/1.json")
+        self.assertEqual(quiet.stdout, "status=0\n")
+        self.assertIn("No --model-id", quiet.stderr)
+        failed = self.run_helper("false", LAUNCH_SETTINGS="/x/launch_settings/1.json", EEE_MODEL_ID="swiss-ai/Chonk")
+        self.assertIn("status=0", failed.stdout)
+        self.assertIn("WARNING: the Every Eval Ever export failed", failed.stderr)
+
+    def test_exports_the_launch_with_the_model_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            settings = launch(out_dir, "lm_eval", "ifbench_think")
+            write(out_dir / "results_2026-12-01T00-00-00.json",
+                  {"results": {"ifbench_think": {"acc,none": 0.5}}, "config": {"limit": None}})
+            done = self.run_helper(sys.executable, LAUNCH_SETTINGS=str(settings), EEE_MODEL_ID="swiss-ai/Chonk")
+            self.assertIn("Exported 1 task(s)", done.stdout, done.stderr)
+            self.assertEqual(len(list(out_dir.glob("eee_export/*/lm_eval/ifbench_think/eee/data/**/*.json"))), 1)
+
+    def test_a_launch_with_nothing_to_export_is_no_failed_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            settings = launch(out_dir, "lm_eval", "ifbench_think")
+            write(out_dir / "results_2026-12-01T00-00-00.json",
+                  {"results": {"ifbench_think": {"acc,none": 0.5}}, "config": {"limit": 10}})
+            done = self.run_helper(sys.executable, LAUNCH_SETTINGS=str(settings), EEE_MODEL_ID="swiss-ai/Chonk")
+            self.assertIn("Left out lm_eval/ifbench_think", done.stdout, done.stderr)
+            self.assertNotIn("WARNING", done.stderr)
 
 
 if __name__ == "__main__":

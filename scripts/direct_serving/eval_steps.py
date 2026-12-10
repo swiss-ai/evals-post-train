@@ -274,17 +274,6 @@ def run_calls(parallel: int, evals: list[str], serial_evals: list[str], first: i
     return "\n".join(calls)
 
 
-def after_calls(commands: list[str]) -> str:
-    """`commands` one after another in the eval image, once the evals are over: no preflight, and one that fails is
-    only reported, the job's status stays that of its evals."""
-    return "\n".join(
-        'srun --overlap --nodes=1 --ntasks=1 --nodelist="${nodes[0]}" --environment="$eval_edf" \\\n'
-        f"    bash -c {shlex.quote(eval_command(command))} \\\n"
-        f"    || echo {shlex.quote(f'warning: exited with an error after the evals: {command}')} >&2"
-        for command in commands
-    )
-
-
 def checked_image_commit(commit: str | None) -> str:
     """The eval image's commit (`commit`, else this checkout's), once ghcr has it; exits with the reason else."""
     try:

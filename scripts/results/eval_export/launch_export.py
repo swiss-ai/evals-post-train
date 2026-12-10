@@ -1,7 +1,9 @@
 """EEE records of launches: one export per task, with the settings its launch was given in its metadata.
 
 Every launcher saves what it was given in its output folder (scripts/common/launch_settings.py); those settings are
-what a record says about the run, and they name the folder's framework and tasks. lm_eval tasks go through
+what a record says about the run, and they name the folder's framework and tasks. A launcher given --model-id exports
+its own launch when its run is over (export_launch, scripts/common/eee_export.sh); export_launches exports every
+launch in a folder, by hand. lm_eval tasks go through
 exporter.export_results; the other frameworks' results become one record per task here. A task without a complete
 result is left out and reported, never exported as a score. A task is a framework's: Harbor's swe_bench is not
 EvalScope's. Of several complete results of a task (in several output folders) the newest is taken. A result without
@@ -17,7 +19,7 @@ import os
 import shlex
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, NamedTuple
 
 from scripts.common import launch_settings
 from scripts.custom.bfcl import CATEGORIES
@@ -31,6 +33,7 @@ FAILURES = ("generation_request_failed", "sample_server_error")
 # Tasks whose scorer counts a judge reply it cannot use against the model, without a trace in the results: not
 # publishable until the scorer reports it.
 UNCHECKED_JUDGE = ("ltb_v1", "multijail", "simpleqa_verified_gateway")
+UNCHECKED_JUDGE_REASON = "its judge's failures count against the model and cannot be detected"
 # Prefixed to a framework's task names in its records, where they alone do not say what was run: tau2's domains,
 # EvalScope's benchmarks that Harbor runs too, with another agent.
 NAME_PREFIX = {"tau2": "tau2_", "evalscope": "evalscope_"}
@@ -38,11 +41,8 @@ NAME_PREFIX = {"tau2": "tau2_", "evalscope": "evalscope_"}
 SKIP = ("eee_export", "logs", "jobs")
 
 
-def launch_details(out_dir: Path, task: str, result: Path) -> dict[str, str]:
-    """What the launch of a result was given, from its output folder: the record's additional_details."""
-    saved = launch_settings.settings_before(out_dir, task, result.stat().st_mtime)
-    if saved is None:
-        raise ExportError("no settings saved by its launch")
+def launch_details(saved: dict) -> dict[str, str]:
+    """What a launch was given (its saved settings), as a record's additional_details."""
     details = {
         "launch_framework": saved["framework"],
         "launch_tasks": ",".join(saved["tasks"]),
@@ -354,21 +354,82 @@ def _write_record(output_dir: Path, name: str, record: dict, source: Path) -> No
     })
 
 
-def _complete_result(task: str, framework: str, out_dir: Path, model_id: str, model_name: str, retrieved: str):
-    """(result file, a function writing its export to a folder) of the task's complete result in `out_dir`."""
+class Result(NamedTuple):
+    """A task's complete result: its file, the time of the launch it is of, and what writes its export to a folder."""
+
+    path: Path
+    launched_at: float
+    write: Callable[[Path], None]
+
+
+def _complete_result(task: str, framework: str, out_dir: Path, model_id: str, model_name: str, retrieved: str) -> Result:
+    """The task's complete result in `out_dir`. Its launch is the last of the task there before it was written."""
     if framework == "lm_eval":
         path = _lm_eval_results(out_dir, task)
-        details = launch_details(out_dir, task, path)
-        return path, lambda task_dir: exporter.export_results(
+    elif framework in READERS:
+        found = READERS[framework](out_dir, task)
+        path = found[0]
+    else:
+        raise ExportError(f"no EEE conversion for {framework}")
+    launch = launch_settings.launch_before(out_dir, task, path.stat().st_mtime)
+    if launch is None:
+        raise ExportError("no settings saved by its launch")
+    launched_at, saved = launch
+    details = launch_details(saved)
+    if framework == "lm_eval":
+        return Result(path, launched_at, lambda task_dir: exporter.export_results(
             path, task_dir, exclude_tasks=_other_tasks(path, task), model_id_override=model_id,
             model_name_override=model_name, retrieved_timestamp=retrieved, source_details=details,
-        )
-    if framework not in READERS:
-        raise ExportError(f"no EEE conversion for {framework}")
-    found = READERS[framework](out_dir, task)
-    path = found[0]
-    name, record = _record(task, framework, found, launch_details(out_dir, task, path), model_id, model_name, retrieved)
-    return path, lambda task_dir: _write_record(task_dir, name, record, path)
+        ))
+    name, record = _record(task, framework, found, details, model_id, model_name, retrieved)
+    return Result(path, launched_at, lambda task_dir: _write_record(task_dir, name, record, path))
+
+
+def _new_export(directory: Path, model_id: str, model_name: str | None) -> tuple[str, str, Path]:
+    """(model name, retrieved timestamp, output dir) of an export of `directory`: a new <directory>/eee_export/<time>/,
+    so no earlier export's records are in it."""
+    if not directory.is_dir():
+        raise ExportError(f"Folder does not exist: {directory}")
+    if not exporter._looks_like_hf_id(model_id):
+        raise ExportError(f"--model-id must be owner/model, got {model_id!r}")
+    return (model_name or model_id.split("/", 1)[1], exporter._epoch_string(None, time.time()),
+            directory / "eee_export" / time.strftime("%Y%m%d-%H%M%S"))
+
+
+def _task_key(framework: str, task: str) -> str:
+    return f"{framework}/{Path(task).stem}"
+
+
+def _unchecked_judge(task: str) -> bool:
+    return Path(task).stem in UNCHECKED_JUDGE
+
+
+def export_launch(settings: Path, model_id: str, model_name: str | None = None) -> tuple[Path, list[str], dict[str, str]]:
+    """Export the complete results of one launch, named by its settings file (<out dir>/launch_settings/<time>.json),
+    to <out dir>/eee_export/<time>/<framework>/<task>/: the results whose launch is this one, not an earlier one's.
+
+    Returns (the output dir, the tasks exported, {task left out: why}), each task as <framework>/<task>."""
+    if not settings.is_file():
+        raise ExportError(f"No launch settings file: {settings}")
+    out_dir = settings.parent.parent
+    model_name, retrieved, output_dir = _new_export(out_dir, model_id, model_name)
+    launched_at, saved = launch_settings.load(settings)
+    exported, left_out = [], {}
+    for task in saved["tasks"]:
+        key = _task_key(saved["framework"], task)
+        if _unchecked_judge(task):
+            left_out[key] = UNCHECKED_JUDGE_REASON
+            continue
+        try:
+            result = _complete_result(task, saved["framework"], out_dir, model_id, model_name, retrieved)
+            if result.launched_at != launched_at:
+                raise ExportError("its newest complete result is an earlier launch's")
+            result.write(output_dir / key)
+        except ExportError as error:
+            left_out[key] = str(error)
+        else:
+            exported.append(key)
+    return output_dir, exported, left_out
 
 
 def export_launches(
@@ -377,17 +438,10 @@ def export_launches(
     model_name: str | None = None,
 ) -> tuple[Path, list[str], dict[str, str]]:
     """Export every task launched in `directory` (a run folder, or one launch's output folder) that has a complete
-    result to <output dir>/<framework>/<task>/.
+    result to <directory>/eee_export/<time>/<framework>/<task>/.
 
-    The output dir is a new <directory>/eee_export/<time>/, so no earlier export's records are in it.
     Returns (the output dir, the tasks exported, {task left out: why}), each task as <framework>/<task>."""
-    if not directory.is_dir():
-        raise ExportError(f"Folder does not exist: {directory}")
-    if not exporter._looks_like_hf_id(model_id):
-        raise ExportError(f"--model-id must be owner/model, got {model_id!r}")
-    model_name = model_name or model_id.split("/", 1)[1]
-    retrieved = exporter._epoch_string(None, time.time())
-    output_dir = directory / "eee_export" / time.strftime("%Y%m%d-%H%M%S")
+    model_name, retrieved, output_dir = _new_export(directory, model_id, model_name)
     launched: dict[tuple[str, str], set[Path]] = {}
     for out_dir in out_dirs(directory):
         for _, saved in launch_settings.launches(out_dir):
@@ -395,9 +449,9 @@ def export_launches(
                 launched.setdefault((saved["framework"], task), set()).add(out_dir)
     exported, left_out = [], {}
     for (framework, task), places in sorted(launched.items()):
-        key = f"{framework}/{Path(task).stem}"
-        if Path(task).stem in UNCHECKED_JUDGE:
-            left_out[key] = "its judge's failures count against the model and cannot be detected"
+        key = _task_key(framework, task)
+        if _unchecked_judge(task):
+            left_out[key] = UNCHECKED_JUDGE_REASON
             continue
         complete, errors = [], []
         for out_dir in sorted(places):
@@ -409,9 +463,9 @@ def export_launches(
         if not complete:
             left_out[key] = "; ".join(errors)
             continue
-        _, write = max(complete, key=lambda result: result[0].stat().st_mtime)
+        newest = max(complete, key=lambda result: result.path.stat().st_mtime)
         try:
-            write(output_dir / key)
+            newest.write(output_dir / key)
         except ExportError as error:
             left_out[key] = str(error)
         else:

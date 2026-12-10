@@ -5,10 +5,11 @@ Every launcher calls this once its output folder is known, with the command line
     python3 -m scripts.common.launch_settings --out-dir <dir> --framework <framework> --tasks <a,b> \
         --launcher <script> -- "${LAUNCH_ARGV[@]}"
 
-which writes <dir>/launch_settings/<launch time>.json. Instead of --tasks, --task-file names a file of tasks (one a
+which writes <dir>/launch_settings/<launch time>.json and prints its path: the launcher passes it to the EEE export
+of its result (scripts/common/eee_export.sh). Instead of --tasks, --task-file names a file of tasks (one a
 line, # comments), as lm-eval's TASKS may. An output folder can hold several launches, also of other tasks (lm-eval's
 runs of a model share one): an export pairs a result with the last launch of its task before the result was written
-(settings_before), since a later launch, queued, failed or cancelled, says nothing about that result.
+(launch_before), since a later launch, queued, failed or cancelled, says nothing about that result.
 
 Values of the command line that look like secrets are replaced: of KEY=VALUE and of "KEY": "VALUE" (JSON
 arguments), where KEY ends in key, token, secret or password (OPENAI_API_KEY, HF_TOKEN, api_key; not max_tokens).
@@ -84,21 +85,24 @@ def save(out_dir, framework, tasks, launcher, argv, environ=None):
     return path
 
 
+def load(path):
+    """(launch time, settings) of a settings file that save() wrote: the time is its name."""
+    with open(path) as handle:
+        return float(os.path.basename(path)[:-len(".json")]), json.load(handle)
+
+
 def launches(out_dir):
     """[(launch time, settings)] of the launches saved in `out_dir`."""
     folder = os.path.join(out_dir, FOLDER)
-    found = []
-    for name in os.listdir(folder) if os.path.isdir(folder) else ():
-        if name.endswith(".json"):
-            with open(os.path.join(folder, name)) as handle:
-                found.append((float(name[:-len(".json")]), json.load(handle)))
-    return found
+    names = os.listdir(folder) if os.path.isdir(folder) else ()
+    return [load(os.path.join(folder, name)) for name in names if name.endswith(".json")]
 
 
-def settings_before(out_dir, task, written):
-    """The settings of the last launch of `task` in `out_dir` before `written` (when a result was written), or None."""
+def launch_before(out_dir, task, written):
+    """(launch time, settings) of the last launch of `task` in `out_dir` before `written` (when a result was written),
+    or None."""
     earlier = [(at, saved) for at, saved in launches(out_dir) if task in saved["tasks"] and at <= written]
-    return max(earlier, key=lambda found: found[0])[1] if earlier else None
+    return max(earlier, key=lambda found: found[0]) if earlier else None
 
 
 def main(argv):
@@ -113,7 +117,7 @@ def main(argv):
     parser.add_argument("argv", nargs="*", help="after --")
     args = parser.parse_args(argv)
     names = args.tasks.split(",") if args.tasks is not None else read_task_file(args.task_file)
-    save(args.out_dir, args.framework, [name.strip() for name in names if name.strip()], args.launcher, args.argv)
+    print(save(args.out_dir, args.framework, [name.strip() for name in names if name.strip()], args.launcher, args.argv))
     return 0
 
 
