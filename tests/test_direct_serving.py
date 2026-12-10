@@ -350,9 +350,14 @@ class EvalImageTests(unittest.TestCase):
 
     def test_image_inputs_are_the_paths_ci_builds_the_image_for(self) -> None:
         workflow = (eval_steps.REPO_ROOT / ".github" / "workflows" / "eval-image.yml").read_text()
-        paths = re.search(r"push:\n\s+paths:\n((?:\s+- .+\n)+)", workflow)
+        paths = re.search(r"push:\n\s+paths:\n((?:\s+(?:- .+|#.*)\n)+)", workflow)
         self.assertIsNotNone(paths)
-        listed = {line.strip()[2:].removesuffix("/**") for line in paths.group(1).splitlines()}
+        # "!x" in the workflow is git's ":(exclude)x".
+        listed = {
+            re.sub(r'^"!(.+)"$', r":(exclude)\1", line.strip()[2:]).removesuffix("/**")
+            for line in paths.group(1).splitlines()
+            if line.strip().startswith("- ")
+        }
 
         self.assertEqual(listed, set(eval_steps.IMAGE_INPUTS))
 

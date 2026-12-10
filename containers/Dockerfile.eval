@@ -1,8 +1,9 @@
 # Prebuilt evaluation image: every Python
-# package a run needs, and the pinned lm-evaluation-harness, so nothing is
-# installed at run time. The image sets EVAL_PREBUILT_ENV=1, which makes the
-# launcher skip the environment-preparation job and run_lm_eval.sbatch /
-# run_inspect_eval.sh use this environment as is.
+# package a run needs. lm-evaluation-harness itself is not in it: each lm-eval job
+# fetches the commit in requirements/lm-eval-harness.txt (scripts/common/pinned_repo.sh,
+# once per commit), so a harness bump needs no new image. The image sets
+# EVAL_PREBUILT_ENV=1, which makes the launcher skip the environment-preparation job
+# and run_lm_eval.sbatch / run_inspect_eval.sh use this environment as is.
 #
 # CI publishes it for every pushed commit as
 # ghcr.io/swiss-ai/evals-post-train-eval:<commit>; run it with the scripts from
@@ -48,23 +49,6 @@ RUN /opt/lm-eval-venv/bin/python -m nltk.downloader -d /opt/lm-eval-venv/nltk_da
 COPY requirements/apertus2.txt /tmp/requirements/
 RUN /opt/lm-eval-venv/bin/pip install --no-cache-dir --no-deps -r /tmp/requirements/apertus2.txt \
     && /opt/lm-eval-venv/bin/python -c "import apertus_common"
-
-# Each pinned harness as its own --no-deps overlay, the same layout
-# build_eval_env.sh produces, so several forks (all the lm_eval package)
-# could live side by side. run_lm_eval.sbatch checks .commit against the pin
-# in the checkout it runs from. A stage of its own: a new harness commit reinstalls
-# only this, not the environment above.
-FROM lm-eval-env AS lm-eval-harness
-COPY requirements/lm-eval-harness.txt /tmp/requirements/
-RUN grep -Ev '^[[:space:]]*(#|$)' /tmp/requirements/lm-eval-harness.txt \
-    | while read -r repo commit; do \
-        target="/opt/lm-eval-harness/$repo"; \
-        /opt/lm-eval-venv/bin/pip install --no-cache-dir --no-deps --target "$target" \
-            "git+https://github.com/$repo.git@$commit" || exit 1; \
-        PYTHONPATH="$target" /opt/lm-eval-venv/bin/python -c "import lm_eval" || exit 1; \
-        printf '%s\n' "$commit" > "$target/.commit"; \
-        touch "$target/.complete"; \
-    done
 
 # Inspect gets its own virtualenv: lm-eval-harness pins datasets==4.0.0, and
 # in one environment pip would resolve inspect-evals to the last release that
@@ -182,7 +166,6 @@ RUN CHISEL_DIR=/opt/chisel bash /tmp/fetch_chisel.sh \
 FROM base
 COPY --from=lm-eval-env /opt/python /opt/python
 COPY --from=lm-eval-env /opt/lm-eval-venv /opt/lm-eval-venv
-COPY --from=lm-eval-harness /opt/lm-eval-harness /opt/lm-eval-harness
 COPY --from=inspect-env /opt/inspect-venv /opt/inspect-venv
 COPY --from=evalscope-env /opt/evalscope-venv /opt/evalscope-venv
 COPY --from=evalscope-env /opt/swe-bench-pro-os /opt/swe-bench-pro-os
@@ -201,7 +184,6 @@ COPY --from=chisel-env /opt/chisel /opt/chisel
 ENV PATH=/opt/lm-eval-venv/bin:$PATH \
     LM_EVAL_VENV=/opt/lm-eval-venv \
     EVAL_PREBUILT_ENV=1 \
-    EVAL_PREBUILT_HARNESS_ROOT=/opt/lm-eval-harness \
     EVAL_INSPECT_VENV=/opt/inspect-venv \
     EVALSCOPE_VENV=/opt/evalscope-venv \
     EVALSCOPE_SWE_BENCH_PRO_REPO=/opt/swe-bench-pro-os \

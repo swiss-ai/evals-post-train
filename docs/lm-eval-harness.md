@@ -590,7 +590,7 @@ Each module prints shell assignments and is run as `OUT=$(python3 -m ...) || die
 | `LM_EVAL_JUDGE_MODEL_DISCOVERY_TIMEOUT` | `10` | Timeout in seconds for hosted judge-model discovery |
 | `LM_EVAL_RATE_LIMIT_STATE_DIR` | per-launch controller directory | Shared request-slot state used to coordinate threads, processes, and Slurm nodes; point independent launches at the same directory to share budgets |
 | `OPENAI_API_KEY` | `scripts/secrets.env`, then the [CSCS key for the endpoint](../README.md#credentials) | OpenAI GPT judge or the endpoint's bearer token |
-| `LM_EVAL_HARNESS_BRANCH` | commit in `requirements/lm-eval-harness.txt` | Branch, tag, or commit installed from the task-selected harness repository (not allowed with `EVAL_PREBUILT_ENV=1`) |
+| `LM_EVAL_HARNESS_BRANCH` | commit in `requirements/lm-eval-harness.txt` | Branch, tag, or commit installed from the task-selected harness repository (with `EVAL_PREBUILT_ENV=1`: the commit each job fetches) |
 | `APPLY_CHAT_TEMPLATE` | `true` | Apply the chat template to every task of the run (post-trained models); `false` for base models; `by-type`: generative tasks only |
 | `TOKENIZER` | same as model | Custom tokenizer path |
 | `BOS` | `false` | Prepend BOS token |
@@ -660,17 +660,20 @@ The cache is disposable. If `$SCRATCH` retention removes either tier, the next l
 
 ### Prebuilt evaluation image (no installs at run time)
 
-`containers/Dockerfile.eval` bakes everything an OpenAI-compatible-backend run
+`containers/Dockerfile.eval` bakes the packages an OpenAI-compatible-backend run
 needs into one image: one environment per framework, each installed from its
-`requirements/*.lock`, and each lm-evaluation-harness fork at the commit pinned
-in `requirements/lm-eval-harness.txt` (as `--no-deps` overlays under
-`/opt/lm-eval-harness/<owner>/<repo>`, the same layout `build_eval_env.sh`
-produces). lm-eval's own packages live in `/opt/lm-eval-venv` (`LM_EVAL_VENV`),
+`requirements/*.lock`. lm-evaluation-harness itself is not in the image: each lm-eval job
+fetches the commit pinned in `requirements/lm-eval-harness.txt` (or `--harness-branch`), installed
+`--no-deps`, through `scripts/common/pinned_repo.sh`. The first job on a commit fetches it into
+`$EVAL_ENV_CACHE_ROOT/pinned/<owner>/<repo>/<commit>/` (default
+`$SCRATCH/evals-post-train/eval-envs`), kept there as one tar; every job unpacks that tar on its
+node (`$SLURM_TMPDIR`, else `/tmp`) and imports the harness from there. A harness bump therefore
+needs no new image. lm-eval's own packages live in `/opt/lm-eval-venv` (`LM_EVAL_VENV`),
 which comes first on `PATH`, so the image's `python` is that venv's (Python 3.13, as
 `apertus-common` requires). CI (`.github/workflows/eval-image.yml`) publishes it as
 `ghcr.io/swiss-ai/evals-post-train-eval:<commit>` for every pushed commit that changes what it is built from
-(`containers/Dockerfile.eval`, `containers/eval-image-inputs.txt`, `requirements/`, `scripts/harbor/fetch_chisel.sh`, the workflow). A commit that changes none of them runs in the image of the
-last one that did: `git log -1 --format=%H -- containers/Dockerfile.eval containers/eval-image-inputs.txt requirements scripts/harbor/fetch_chisel.sh .github/workflows/eval-image.yml`.
+(`containers/Dockerfile.eval`, `containers/eval-image-inputs.txt`, `requirements/` but not `requirements/lm-eval-harness.txt`, `scripts/harbor/fetch_chisel.sh`, the workflow). A commit that changes none of them runs in the image of the
+last one that did: `git log -1 --format=%H -- containers/Dockerfile.eval containers/eval-image-inputs.txt requirements ':(exclude)requirements/lm-eval-harness.txt' scripts/harbor/fetch_chisel.sh .github/workflows/eval-image.yml`.
 Each image is also tagged `inputs-<hash>` after the files listed in `containers/eval-image-inputs.txt`, so any checkout can name
 its image without the git history: `scripts/common/eval_image_inputs_tag.sh`. A file the Dockerfile newly copies goes in that list.
 
@@ -678,7 +681,7 @@ On a Slurm cluster, `EVAL_PREBUILT_ENV=1` also needs the EDF that starts that im
 `EVAL_PREBUILT_CONTAINER_CONFIG` to a file with `image = "ghcr.io#swiss-ai/evals-post-train-eval:<commit>"`
 and the `mounts` the jobs read (the repository checkout, `EVAL_ENV_CACHE_ROOT`, the logs and tokenizer
 directories); the jobs that need no model server then use it in place of `containers/env.toml`, `run_inspect_eval.sbatch` included. Use the
-image of the commit you launch from: the job refuses a harness other than the pinned one. On Beverin,
+image of the commit you launch from. On Beverin,
 whose x86 nodes do not start the NGC image, this is the way to run lm-eval in a container.
 
 The locks pin every package and dependency, so two builds get the same versions
@@ -691,13 +694,11 @@ converter is the one exception to the locks: it takes `torch` from its container
 it installs `requirements/lm-eval-runtime.txt`.
 
 The image sets `EVAL_PREBUILT_ENV=1`. With it, the launcher submits no
-`prepare_eval_env.sbatch` job and writes the manifest itself;
-`run_lm_eval.sbatch` checks that the container's harness commit matches the pin
-in the checkout and that the packages import, then runs, never installing
-anything. `run_inspect_eval.sh` skips its install the same way. A mismatch
-(the scripts come from a different commit than the image) fails the job with
-a message naming both commits, so run the image with the scripts from the
-commit it was built from. This repo's own scripts don't start the image: its
+`prepare_eval_env.sbatch` job and writes the manifest itself, with the harness commit;
+`run_lm_eval.sbatch` fetches that commit (or reuses it) and checks that the packages import, then runs,
+installing nothing else. `run_inspect_eval.sh` skips its install the same way. A harness commit
+that needs new dependencies fails that import check: add them to `requirements/lm-eval-runtime.txt`
+and relock, which builds a new image. This repo's own scripts don't start the image: its
 launcher has to already be running inside it. Runs started on Clariden use the
 environment-building path, with the same locks, unless you point
 `EVAL_PREBUILT_CONTAINER_CONFIG` at an EDF for the image (above) and set `EVAL_PREBUILT_ENV=1`:
@@ -705,8 +706,8 @@ the launcher then runs on the login node from a checkout of the image's commit a
 the image (`--chat-format apertus2` on the API endpoint, highprio: tested with `ifbench`, 2026-11-18).
 
 To ship a newer harness, bump its commit in `requirements/lm-eval-harness.txt`:
-all runs use that commit. `--harness-branch`/`LM_EVAL_HARNESS_BRANCH` overrides it
-for one run, and is refused with `EVAL_PREBUILT_ENV=1`.
+all runs use that commit, from the next launch on, without a new image. `--harness-branch`/`LM_EVAL_HARNESS_BRANCH`
+overrides it for one run, in the image too.
 
 ```bash
 docker build -f containers/Dockerfile.eval -t evals-post-train-eval .

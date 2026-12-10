@@ -211,10 +211,8 @@ class LaunchFlowTests(unittest.TestCase):
                     + pins["swiss-ai/lm-evaluation-harness"],
                     manifest,
                 )
-                self.assertIn(
-                    "EVAL_HARNESS_OVERLAY=/opt/lm-eval-harness/swiss-ai/lm-evaluation-harness",
-                    manifest,
-                )
+                # The image has no harness: the job fetches it, nothing names a path in it.
+                self.assertNotIn("EVAL_HARNESS_OVERLAY", manifest)
 
     def test_evals_of_one_job_started_in_the_same_second_get_different_result_directories(self) -> None:
         # In a direct-serving job with --parallel they share SLURM_JOBID, so the shell's pid tells them apart.
@@ -274,37 +272,33 @@ class LaunchFlowTests(unittest.TestCase):
         self.assertIn('export PATH=\\"\\${LM_EVAL_VENV:-/opt/lm-eval-venv}/bin:\\$PATH\\"', upload)
         self.assertLess(upload.index("export PATH="), upload.index("$WANDB_CMD\n    \""))
 
-    def test_prebuilt_environment_overlays_another_harness_commit(self) -> None:
+    def test_prebuilt_environment_pins_another_harness_commit(self) -> None:
+        # --harness-branch only changes the commit the jobs fetch; the launcher installs nothing.
         commit = "32b8b593890ec9a983c9aadf81a6a08d840beb63"
-        args = ("single", "--task", "hellaswag", "--model", "test/model", *OPENAI_ARGS, "--harness-branch")
-        with tempfile.TemporaryDirectory() as cache:
-            overlay = Path(cache, "prebuilt-harness/swiss-ai/lm-evaluation-harness", commit)
-            completed, manifest = _prebuilt_dry_run(*args, commit.upper(), EVAL_ENV_CACHE_ROOT=cache)
-            output = completed.stdout + completed.stderr
-            self.assertEqual(completed.returncode, 0, output)
-            self.assertNotIn("prepare_eval_env.sbatch", output)
-            self.assertIn(f"[DRY RUN] pip install --no-deps --target {overlay}", output)
-            self.assertIn(f"EVAL_HARNESS_OVERLAY={overlay}", manifest)
-            self.assertIn(f"EVAL_RESOLVED_HARNESS_COMMIT={commit}", manifest)
-            # Installed once, the overlay is reused.
-            overlay.mkdir(parents=True)
-            (overlay / ".complete").touch()
-            completed, manifest = _prebuilt_dry_run(*args, commit, EVAL_ENV_CACHE_ROOT=cache)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            self.assertNotIn("pip install", completed.stdout + completed.stderr)
-            self.assertIn(f"EVAL_HARNESS_OVERLAY={overlay}", manifest)
+        completed, manifest = _prebuilt_dry_run(
+            "single", "--task", "hellaswag", "--model", "test/model", *OPENAI_ARGS, "--harness-branch", commit.upper(),
+        )
+        output = completed.stdout + completed.stderr
+        self.assertEqual(completed.returncode, 0, output)
+        self.assertNotIn("prepare_eval_env.sbatch", output)
+        self.assertNotIn("pip install", output)
+        self.assertIn("EVAL_RESOLVED_HARNESS_REPO=swiss-ai/lm-evaluation-harness", manifest)
+        self.assertIn(f"EVAL_RESOLVED_HARNESS_COMMIT={commit}", manifest)
 
     def test_prebuilt_environment_takes_a_harness_fork(self) -> None:
         commit = "c2efb6bd" + "0" * 32
-        with tempfile.TemporaryDirectory() as cache:
-            completed, manifest = _prebuilt_dry_run(
-                "single", "--task", "hellaswag", "--model", "test/model", *OPENAI_ARGS,
-                "--harness-repo", "someone/lm-evaluation-harness", "--harness-branch", commit,
-                EVAL_ENV_CACHE_ROOT=cache,
-            )
+        completed, manifest = _prebuilt_dry_run(
+            "single", "--task", "hellaswag", "--model", "test/model", *OPENAI_ARGS,
+            "--harness-repo", "someone/lm-evaluation-harness", "--harness-branch", commit,
+        )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn("EVAL_RESOLVED_HARNESS_REPO=someone/lm-evaluation-harness", manifest)
-        self.assertIn(f"/prebuilt-harness/someone/lm-evaluation-harness/{commit}", manifest)
+        self.assertIn(f"EVAL_RESOLVED_HARNESS_COMMIT={commit}", manifest)
+
+    def test_prebuilt_job_fetches_the_manifest_harness(self) -> None:
+        self.assertIn(
+            "pinned_repo '$EVAL_RESOLVED_HARNESS_REPO' '$EVAL_RESOLVED_HARNESS_COMMIT' lm_eval || exit 1", SBATCH
+        )
 
     def test_bad_harness_overrides_are_refused(self) -> None:
         for repo, error in (

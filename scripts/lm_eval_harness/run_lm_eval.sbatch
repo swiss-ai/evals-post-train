@@ -133,10 +133,8 @@ load_prepared_eval_env() {
         return 1
     fi
     if [[ "${EVAL_ENV_KIND:-}" == "prebuilt" ]]; then
-        # Written by the launcher for EVAL_PREBUILT_ENV=1: the paths exist only
-        # inside the container, which checks them itself (LOAD_ENV_CMD below).
-        [[ -n "${EVAL_HARNESS_OVERLAY:-}" ]] \
-            || { EVAL_ENV_CHECK_ERROR="manifest has no EVAL_HARNESS_OVERLAY"; return 1; }
+        # Written by the launcher for EVAL_PREBUILT_ENV=1: the container fetches the
+        # harness at this commit itself (LOAD_ENV_CMD below).
         [[ -n "${EVAL_RESOLVED_HARNESS_REPO:-}" ]] \
             || { EVAL_ENV_CHECK_ERROR="manifest has no EVAL_RESOLVED_HARNESS_REPO"; return 1; }
         [[ "${EVAL_RESOLVED_HARNESS_COMMIT:-}" =~ ^[0-9a-f]{40}$ ]] \
@@ -368,29 +366,23 @@ fi
 echo "Using lm-evaluation-harness: $EVAL_RESOLVED_HARNESS_REPO@$EVAL_RESOLVED_HARNESS_COMMIT"
 
 if [[ "${EVAL_ENV_KIND:-}" == "prebuilt" ]]; then
-# EVAL_PREBUILT_ENV=1: the container (containers/Dockerfile.eval) already has
-# every package and the pinned harness. Check it, never install: a mismatch means the job runs
-# in an image built from a different commit.
+# EVAL_PREBUILT_ENV=1: the container (containers/Dockerfile.eval) already has every package;
+# the harness is fetched at the manifest's commit (once per commit, scripts/common/pinned_repo.sh)
+# and unpacked on the node. Nothing else is installed.
 LOAD_ENV_CMD="
 echo Container entered: \$(date -Is)
 # lm-eval's packages are in the image's venv, first on PATH by the image's ENV. Not every runtime
 # applies that (enroot/pyxis keep the base image's PATH, so python is the image's own, without them).
 export PATH=\"\${LM_EVAL_VENV:-/opt/lm-eval-venv}/bin:\$PATH\"
-if [[ ! -f '$EVAL_HARNESS_OVERLAY/.complete' || ! -d '$EVAL_HARNESS_OVERLAY/lm_eval' ]]; then
-    echo 'EVAL_PREBUILT_ENV=1, but this container has no harness at $EVAL_HARNESS_OVERLAY. Use the image built from this commit (containers/Dockerfile.eval).' >&2
-    exit 1
-fi
-container_harness_commit=\$(cat '$EVAL_HARNESS_OVERLAY/.commit' 2>/dev/null || true)
-if [[ \"\$container_harness_commit\" != '$EVAL_RESOLVED_HARNESS_COMMIT' ]]; then
-    echo \"The container's harness is $EVAL_RESOLVED_HARNESS_REPO@\$container_harness_commit, but this run's manifest pins $EVAL_RESOLVED_HARNESS_COMMIT. Use the image built from this commit.\" >&2
-    exit 1
-fi
-export PYTHONPATH='$EVAL_HARNESS_OVERLAY'\${PYTHONPATH:+:\$PYTHONPATH}
+source '$PWD/scripts/common/pinned_repo.sh'
+pinned_repo '$EVAL_RESOLVED_HARNESS_REPO' '$EVAL_RESOLVED_HARNESS_COMMIT' lm_eval || exit 1
+trap 'rm -rf \"\$PINNED_REPO_DIR\"' EXIT
+export PYTHONPATH=\$PINNED_REPO_DIR\${PYTHONPATH:+:\$PYTHONPATH}
 if ! python -c 'import accelerate, datasets, transformers, wandb, lm_eval, apertus_common'; then
     echo 'EVAL_PREBUILT_ENV=1, but this container is missing evaluation packages (import check above).' >&2
     exit 1
 fi
-echo Evaluation environment activated: \$(date -Is) prebuilt=true harness_path='$EVAL_HARNESS_OVERLAY'
+echo Evaluation environment activated: \$(date -Is) prebuilt=true harness_path=\$PINNED_REPO_DIR
 "
 else
 LOAD_ENV_CMD="

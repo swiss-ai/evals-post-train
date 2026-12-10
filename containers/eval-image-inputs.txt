@@ -14,7 +14,6 @@ requirements/harbor-adapters.lock
 requirements/harbor-runtime.lock
 requirements/inspect-ifeval.txt
 requirements/inspect-runtime.lock
-requirements/lm-eval-harness.txt
 requirements/lm-eval-runtime.lock
 requirements/tau2-runtime.lock
 requirements/tau2-upstream.commit
