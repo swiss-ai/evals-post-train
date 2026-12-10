@@ -54,15 +54,15 @@ class Targets:
         self.slack = slack
         self.running = dict.fromkeys(self.targets, 0)
         self.seen: OrderedDict[str, tuple[str, int]] = OrderedDict()
-        self.turn = 0
+        self.next = 0  # where the search for the least busy target starts: after the last one it chose
 
     def pick(self, keys: list[str]) -> tuple[str, int]:
         idlest = min(self.running.values())
         home = next((self.seen[key] for key in reversed(keys) if key in self.seen), None)
         if home is None or self.running[home] > idlest + self.slack:
-            free = [target for target in self.targets if self.running[target] == idlest]
-            home = free[self.turn % len(free)]
-            self.turn += 1
+            n = len(self.targets)
+            index = next(i % n for i in range(self.next, self.next + n) if self.running[self.targets[i % n]] == idlest)
+            home, self.next = self.targets[index], index + 1
         if keys:
             self.seen[keys[-1]] = home
             self.seen.move_to_end(keys[-1])
