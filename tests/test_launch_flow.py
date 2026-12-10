@@ -231,11 +231,12 @@ class LaunchFlowTests(unittest.TestCase):
         completed, _ = _prebuilt_dry_run(*api)
         self.assertIn("Failure policy: resume", completed.stdout)
 
-    def test_prebuilt_image_has_the_pinned_apertus_common(self) -> None:
-        # The image installs requirements/apertus2.txt and the job checks the import: the launcher
-        # builds and names no wheel.
+    def test_prebuilt_job_fetches_the_pinned_apertus_common(self) -> None:
+        # Not in the image: the job fetches requirements/apertus2.txt's commit (scripts/common/pinned_repo.sh) and
+        # checks the import; the launcher builds and names no wheel.
         dockerfile = (REPO_ROOT / "containers/Dockerfile.eval").read_text()
-        self.assertIn("-r /tmp/requirements/apertus2.txt", dockerfile)
+        self.assertNotIn("COPY requirements/apertus2.txt", dockerfile)
+        self.assertIn("pinned_requirement '$PWD/requirements/apertus2.txt' apertus_common || exit 1", SBATCH)
         self.assertIn("lm_eval, apertus_common'", SBATCH)
         self.assertNotIn("EVAL_APERTUS_COMMON_WHEELS", SBATCH)
         self.assertNotIn("EVAL_APERTUS_COMMON_WHEELS", (REPO_ROOT / "scripts/lm_eval_harness/evaluation_orchestrator.sh").read_text())

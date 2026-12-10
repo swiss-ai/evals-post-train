@@ -25,6 +25,12 @@ class KiminaTest(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("KIMINA_API_KEY", run.stderr)
 
+    def test_takes_the_server_from_the_pinned_cache(self) -> None:
+        # Fetched once per commit (scripts/common/pinned_repo.sh), not cloned by every job.
+        script = (REPO_ROOT / "scripts/kimina/run_kimina.sbatch").read_text()
+        self.assertIn('pinned_checkout "$repo" "$commit" "$work/server"', script)
+        self.assertNotIn("git -C", script)
+
     def test_needs_no_curl(self) -> None:
         # The evaluation image has no curl, and the server may run there.
         script = (REPO_ROOT / "scripts/kimina/run_kimina.sbatch").read_text()

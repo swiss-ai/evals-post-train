@@ -366,9 +366,9 @@ fi
 echo "Using lm-evaluation-harness: $EVAL_RESOLVED_HARNESS_REPO@$EVAL_RESOLVED_HARNESS_COMMIT"
 
 if [[ "${EVAL_ENV_KIND:-}" == "prebuilt" ]]; then
-# EVAL_PREBUILT_ENV=1: the container (containers/Dockerfile.eval) already has every package;
-# the harness is fetched at the manifest's commit (once per commit, scripts/common/pinned_repo.sh)
-# and unpacked on the node. Nothing else is installed.
+# EVAL_PREBUILT_ENV=1: the container (containers/Dockerfile.eval) already has every package; the
+# harness (at the manifest's commit) and apertus-common (at requirements/apertus2.txt's) are fetched
+# once per commit (scripts/common/pinned_repo.sh) and unpacked on the node. Nothing else is installed.
 LOAD_ENV_CMD="
 echo Container entered: \$(date -Is)
 # lm-eval's packages are in the image's venv, first on PATH by the image's ENV. Not every runtime
@@ -376,13 +376,17 @@ echo Container entered: \$(date -Is)
 export PATH=\"\${LM_EVAL_VENV:-/opt/lm-eval-venv}/bin:\$PATH\"
 source '$PWD/scripts/common/pinned_repo.sh'
 pinned_repo '$EVAL_RESOLVED_HARNESS_REPO' '$EVAL_RESOLVED_HARNESS_COMMIT' lm_eval || exit 1
-trap 'rm -rf \"\$PINNED_REPO_DIR\"' EXIT
-export PYTHONPATH=\$PINNED_REPO_DIR\${PYTHONPATH:+:\$PYTHONPATH}
+harness_dir=\$PINNED_REPO_DIR
+trap 'rm -rf \"\$harness_dir\"' EXIT
+pinned_requirement '$PWD/requirements/apertus2.txt' apertus_common || exit 1
+apertus_common_dir=\$PINNED_REPO_DIR
+trap 'rm -rf \"\$harness_dir\" \"\$apertus_common_dir\"' EXIT
+export PYTHONPATH=\$harness_dir:\$apertus_common_dir\${PYTHONPATH:+:\$PYTHONPATH}
 if ! python -c 'import accelerate, datasets, transformers, wandb, lm_eval, apertus_common'; then
     echo 'EVAL_PREBUILT_ENV=1, but this container is missing evaluation packages (import check above).' >&2
     exit 1
 fi
-echo Evaluation environment activated: \$(date -Is) prebuilt=true harness_path=\$PINNED_REPO_DIR
+echo Evaluation environment activated: \$(date -Is) prebuilt=true harness_path=\$harness_dir apertus_common_path=\$apertus_common_dir
 "
 else
 LOAD_ENV_CMD="

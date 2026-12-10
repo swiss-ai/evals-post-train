@@ -1,7 +1,8 @@
 # Prebuilt evaluation image: every Python
-# package a run needs. lm-evaluation-harness itself is not in it: each lm-eval job
-# fetches the commit in requirements/lm-eval-harness.txt (scripts/common/pinned_repo.sh,
-# once per commit), so a harness bump needs no new image. The image sets
+# package a run needs. lm-evaluation-harness and apertus-common are not in it: each lm-eval
+# job fetches the commits in requirements/lm-eval-harness.txt and requirements/apertus2.txt
+# (scripts/common/pinned_repo.sh, once per commit), so bumping them needs no new image; their
+# dependencies are in requirements/lm-eval-runtime.lock, below. The image sets
 # EVAL_PREBUILT_ENV=1, which makes the launcher skip the environment-preparation job
 # and run_lm_eval.sbatch / run_inspect_eval.sh use this environment as is.
 #
@@ -43,12 +44,6 @@ RUN UV_PYTHON_INSTALL_DIR=/opt/python uv venv --seed --python 3.13.14 /opt/lm-ev
 RUN /opt/lm-eval-venv/bin/python -m nltk.downloader -d /opt/lm-eval-venv/nltk_data \
         punkt punkt_tab stopwords averaged_perceptron_tagger_eng \
     && /opt/lm-eval-venv/bin/python -c "import nltk; nltk.data.find('tokenizers/punkt_tab/english/')"
-
-# apertus-common (--chat-format apertus2), at the commit requirements/apertus2.txt pins: --no-deps,
-# its dependencies are in the lock above.
-COPY requirements/apertus2.txt /tmp/requirements/
-RUN /opt/lm-eval-venv/bin/pip install --no-cache-dir --no-deps -r /tmp/requirements/apertus2.txt \
-    && /opt/lm-eval-venv/bin/python -c "import apertus_common"
 
 # Inspect gets its own virtualenv: lm-eval-harness pins datasets==4.0.0, and
 # in one environment pip would resolve inspect-evals to the last release that
