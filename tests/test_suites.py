@@ -102,6 +102,9 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(hle["env"]["GATEWAY_BASE_URL"], "{judge_url}")
         self.assertIn("grader=openai-api/gateway/google/gemma-4-31B-it", hle["flags"])
         self.assertEqual(stem["helpers"]["judge"]["served_name"], "google/gemma-4-31B-it")
+        # SciCode: the AA wrapper (3 epochs inside the task), its code run in OpenSandbox
+        self.assertEqual(suites.flags_for(stem, "sftv03-stem-64k-49n", "scripts/aaii/scicode.py"),
+                         ["--reasoning-effort", "high", "--sandbox", "opensandbox"])
         # LAB-Bench text-only: the six subsets without images, one inspect_evals row each
         lab = [b["task"] for b in stem["benchmarks"] if b["task"].startswith("lab_bench_")]
         self.assertEqual(lab, ["lab_bench_litqa", "lab_bench_suppqa", "lab_bench_dbqa", "lab_bench_protocolqa",
