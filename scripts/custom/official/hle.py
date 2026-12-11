@@ -11,7 +11,9 @@ set from outside, nothing in its logic:
     out), as the suite's other runners do;
   - the working directory: both scripts write their JSON into the current directory (the run's --out-dir).
 The judge is the official prompt with its structured output (`client.beta.chat.completions.parse`, response_format
-= ExtractedAnswer), at the judge server named by --judge-model (the official default is o3-mini-2025-01-31).
+= ExtractedAnswer), at the judge server named by --judge-model (the official default is o3-mini-2025-01-31), with
+--judge-max-tokens (default 16384, inspect_evals' HLE judge budget) in place of the script's hard-coded 4096. A run where
+not every answer was judged exits non-zero and marks its summary incomplete.
 Metrics are the official dump_metrics (accuracy over all questions, Wald 95 % half width, calibration error), also
 written to summary.json.
 
@@ -76,6 +78,29 @@ class SamplingClient:
         return getattr(self._client, name)
 
 
+class _JudgeParse:
+    def __init__(self, inner, max_tokens):
+        self._inner, self._max = inner, max_tokens
+
+    async def parse(self, **kwargs):
+        if self._max:
+            kwargs["max_completion_tokens"] = self._max
+        return await self._inner.parse(**kwargs)
+
+
+class JudgeClient:
+    """An AsyncOpenAI whose beta.chat.completions.parse (the official judge call) gets --judge-max-tokens instead of
+    the script's hard-coded max_completion_tokens=4096: a served judge's structured answer can run past 4096 and is
+    then lost ("length limit was reached"), as inspect_evals' HLE notes for its 16384 default."""
+
+    def __init__(self, client, max_tokens):
+        self._client = client
+        self.beta = SimpleNamespace(chat=SimpleNamespace(completions=_JudgeParse(client.beta.chat.completions, max_tokens)))
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+
 def parse_metrics(text: str) -> dict:
     out = {}
     m = re.search(r"Accuracy: ([\d.]+)% \+/- ([\d.]+)% \| n = (\d+)", text)
@@ -100,6 +125,7 @@ def main(argv=None):
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--max-tokens", type=int, default=None, help="the scripts' --max_completion_tokens")
     ap.add_argument("--num-workers", type=int, default=64)
+    ap.add_argument("--judge-max-tokens", type=int, default=16384, help="replaces the judge call's hard-coded 4096 (0 keeps it)")
     ap.add_argument("--request-json", default="{}", help="sampling and thinking settings added to each prediction request")
     ap.add_argument("--revision", default=REVISION)
     a = ap.parse_args(argv)
@@ -126,7 +152,8 @@ def main(argv=None):
 
     judge = load_script(scripts / "run_judge_results.py", "hle_run_judge_results")
     judge.load_dataset = loader
-    judge.client = AsyncOpenAI(base_url=a.judge_base_url, api_key=a.judge_api_key, timeout=600.0, max_retries=1)
+    judge.client = JudgeClient(AsyncOpenAI(base_url=a.judge_base_url, api_key=a.judge_api_key, timeout=600.0, max_retries=1),
+                               a.judge_max_tokens)
     judge.args = SimpleNamespace(dataset=DATASET, predictions=str(predictions), num_workers=a.num_workers,
                                  judge=a.judge_model)
     if a.limit:   # the official metrics divide by every question of the dataset: with --limit, by the ones asked
@@ -158,6 +185,11 @@ def main(argv=None):
                "judge": a.judge_model, "answered": answered, "judged": judged, **parse_metrics(text)}
     Path("summary.json").write_text(json.dumps(summary, indent=1))
     print("OFFICIAL_HLE " + json.dumps(summary), flush=True)
+    if judged < answered:
+        summary["incomplete"] = f"{answered - judged} of {answered} answers not judged: the score is not valid"
+        Path("summary.json").write_text(json.dumps(summary, indent=1))
+        print(f"OFFICIAL_HLE_INCOMPLETE {summary['incomplete']}", flush=True)
+        return 1
     return 0 if "accuracy" in summary else 1
 
 

@@ -65,6 +65,19 @@ class HleShimTests(unittest.TestCase):
         self.assertEqual(seen, {"model": "m", "messages": [], "max_completion_tokens": 5, "temperature": 0.6,
                                 "top_p": 0.95, "reasoning_effort": "high", "extra_body": {"a": 1}})
 
+    def test_the_judge_call_gets_our_budget_instead_of_the_hard_coded_4096(self):
+        seen = {}
+
+        class Parse:
+            async def parse(self, **kwargs):
+                seen.update(kwargs)
+                return "ok"
+        inner = SimpleNamespace(beta=SimpleNamespace(chat=SimpleNamespace(completions=Parse())))
+        asyncio.run(hle.JudgeClient(inner, 16384).beta.chat.completions.parse(model="j", max_completion_tokens=4096))
+        self.assertEqual(seen, {"model": "j", "max_completion_tokens": 16384})
+        asyncio.run(hle.JudgeClient(inner, 0).beta.chat.completions.parse(model="j", max_completion_tokens=4096))
+        self.assertEqual(seen["max_completion_tokens"], 4096)
+
     def test_the_official_metrics_lines_are_read(self):
         text = "*** Metrics ***\nAccuracy: 12.5% +/- 2.4% | n = 728\nCalibration Error: 61.0\n"
         self.assertEqual(hle.parse_metrics(text), {"accuracy": 12.5, "ci95": 2.4, "n": 728, "calibration_error": 61.0})
