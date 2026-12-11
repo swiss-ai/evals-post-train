@@ -1,7 +1,7 @@
 name: Evaluation image
 
 # Publishes containers/Dockerfile.eval for every pushed commit that changes
-# what the image is built from (the paths below; not the harness pin, which jobs
+# what the image is built from (the paths below; not the pins of what jobs
 # fetch), on every branch. A run picks
 # the image tagged with the exact commit whose scripts it runs; for a commit
 # without one, evals-svc (app/services/eval_image.py, IMAGE_INPUTS) uses the
@@ -18,8 +18,9 @@ on:
       - containers/Dockerfile.eval
       - containers/eval-image-inputs.txt
       - requirements/**
-      # Not in the image: lm-eval jobs fetch the harness at its pin (scripts/common/pinned_repo.sh).
+      # Not in the image: lm-eval jobs fetch these at their pins (scripts/common/pinned_repo.sh).
       - "!requirements/lm-eval-harness.txt"
+      - "!requirements/apertus2.txt"
       - scripts/harbor/fetch_chisel.sh
       - .github/workflows/eval-image.yml
   workflow_dispatch:

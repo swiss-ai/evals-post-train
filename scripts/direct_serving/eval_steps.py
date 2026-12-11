@@ -22,8 +22,8 @@ IMAGE_REPOSITORY = "swiss-ai/evals-post-train-eval"
 REGISTRY = endpoint("ghcr")["registry"]  # configs/endpoints.json
 # What the image is built from: the paths of .github/workflows/eval-image.yml. A commit
 # that changes none of them runs in the image of the last one that did.
-# The harness pin is not one: jobs fetch the harness (scripts/common/pinned_repo.sh), the image has none.
-IMAGE_INPUTS = ("containers/Dockerfile.eval", "containers/eval-image-inputs.txt", "requirements", ":(exclude)requirements/lm-eval-harness.txt", "scripts/harbor/fetch_chisel.sh", ".github/workflows/eval-image.yml")
+# The pins of the repositories jobs fetch (scripts/common/pinned_repo.sh) are not: the image has none of them.
+IMAGE_INPUTS = ("containers/Dockerfile.eval", "containers/eval-image-inputs.txt", "requirements", ":(exclude)requirements/lm-eval-harness.txt", ":(exclude)requirements/apertus2.txt", "scripts/harbor/fetch_chisel.sh", ".github/workflows/eval-image.yml")
 # Runs an eval's command as its srun step: passes the step's SIGTERM on to all of its processes.
 FORWARD_TERM = REPO_ROOT / "scripts" / "direct_serving" / "forward_term.sh"
 # sbatch/srun that run in place, so lm-eval's launcher (which submits Slurm jobs) runs inline.

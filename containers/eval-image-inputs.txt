@@ -5,7 +5,6 @@
 .github/workflows/eval-image.yml
 containers/Dockerfile.eval
 containers/eval-image-inputs.txt
-requirements/apertus2.txt
 requirements/bfcl-eval.txt
 requirements/bfcl-runtime.lock
 requirements/evalscope-runtime.lock

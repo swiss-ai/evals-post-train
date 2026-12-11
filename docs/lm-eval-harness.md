@@ -544,7 +544,8 @@ bash scripts/lm_eval_harness/launch_evaluations.sh custom \
 - **Refused:** `--thinking`, `--(no-)enable-thinking`, think tokens, `--track-thinking-metrics`,
   `--no-chat-template`, `--chat-template-by-type`, `--api-endpoint chat-completions`, `--bos`.
 - **Environment:** `apertus-common` (`requirements/apertus2.txt`) is installed `--no-deps` into a
-  separate harness overlay in built environments, and into the venv of the prebuilt image.
+  separate harness overlay in built environments; in the prebuilt image each job fetches it like the harness
+  (`scripts/common/pinned_repo.sh`, once per commit), so a bump needs no new image.
   (The vLLM server installs the same commit, see [`thinking.md`](thinking.md).) Both pins (harness and `apertus-common`)
   are in the run config, so bumping one reruns earlier results of the same run name.
 - **Tables:** `make_html_table.py --thinking --length-unit words` (API models report no token
@@ -662,18 +663,18 @@ The cache is disposable. If `$SCRATCH` retention removes either tier, the next l
 
 `containers/Dockerfile.eval` bakes the packages an OpenAI-compatible-backend run
 needs into one image: one environment per framework, each installed from its
-`requirements/*.lock`. lm-evaluation-harness itself is not in the image: each lm-eval job
-fetches the commit pinned in `requirements/lm-eval-harness.txt` (or `--harness-branch`), installed
+`requirements/*.lock`. lm-evaluation-harness and `apertus-common` are not in the image: each lm-eval job
+fetches the commits pinned in `requirements/lm-eval-harness.txt` (or `--harness-branch`) and `requirements/apertus2.txt`, installed
 `--no-deps`, through `scripts/common/pinned_repo.sh`. The first job on a commit fetches it into
 `$EVAL_ENV_CACHE_ROOT/pinned/<owner>/<repo>/<commit>/` (default
 `$SCRATCH/evals-post-train/eval-envs`), kept there as one tar; every job unpacks that tar on its
-node (`$SLURM_TMPDIR`, else `/tmp`) and imports the harness from there. A harness bump therefore
+node (`$SLURM_TMPDIR`, else `/tmp`) and imports from there. Bumping either therefore
 needs no new image. lm-eval's own packages live in `/opt/lm-eval-venv` (`LM_EVAL_VENV`),
 which comes first on `PATH`, so the image's `python` is that venv's (Python 3.13, as
 `apertus-common` requires). CI (`.github/workflows/eval-image.yml`) publishes it as
 `ghcr.io/swiss-ai/evals-post-train-eval:<commit>` for every pushed commit that changes what it is built from
-(`containers/Dockerfile.eval`, `containers/eval-image-inputs.txt`, `requirements/` but not `requirements/lm-eval-harness.txt`, `scripts/harbor/fetch_chisel.sh`, the workflow). A commit that changes none of them runs in the image of the
-last one that did: `git log -1 --format=%H -- containers/Dockerfile.eval containers/eval-image-inputs.txt requirements ':(exclude)requirements/lm-eval-harness.txt' scripts/harbor/fetch_chisel.sh .github/workflows/eval-image.yml`.
+(`containers/Dockerfile.eval`, `containers/eval-image-inputs.txt`, `requirements/` but not `requirements/lm-eval-harness.txt` or `requirements/apertus2.txt`, `scripts/harbor/fetch_chisel.sh`, the workflow). A commit that changes none of them runs in the image of the
+last one that did: `git log -1 --format=%H -- containers/Dockerfile.eval containers/eval-image-inputs.txt requirements ':(exclude)requirements/lm-eval-harness.txt' ':(exclude)requirements/apertus2.txt' scripts/harbor/fetch_chisel.sh .github/workflows/eval-image.yml`.
 Each image is also tagged `inputs-<hash>` after the files listed in `containers/eval-image-inputs.txt`, so any checkout can name
 its image without the git history: `scripts/common/eval_image_inputs_tag.sh`. A file the Dockerfile newly copies goes in that list.
 
