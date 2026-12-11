@@ -23,7 +23,7 @@
      "repeats": {"n": 4, "via": "flag"}, "metric": {"label": "mean@4", "key": "accuracy"},
      "env": {"INSPECT_HTTP_REQUEST_TIMEOUT": "21600", "INSPECT_EVAL_MAX_TOKENS": "131072"}},
     {"label": "HLE-Diamond (text-only)", "group": "Knowledge", "task": "scripts/inspect_ai/tasks/hle_diamond.py", "framework": "inspect",
-     "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": null},
+     "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": "accuracy"},
      "flags": ["--model-role", "grader=openai-api/gateway/google/gemma-4-31B-it"],
      "env": {"GATEWAY_BASE_URL": "{judge_url}", "INSPECT_HTTP_REQUEST_TIMEOUT": "21600", "INSPECT_EVAL_MAX_TOKENS": "131072"}},
     {"label": "CritPt", "group": "Physics", "task": "scripts/aaii/aa_critpt.py", "framework": "inspect",
