@@ -416,7 +416,7 @@ class EeeExportShellTest(unittest.TestCase):
 
     def _stub_validator(self, directory: Path, code: int, report: list[dict], log: Path | None = None) -> Path:
         script = directory / "every_eval_ever"
-        log_line = f'printf "%s\\n%s\\n" "$PWD" "$*" > {str(log)!r}\n' if log else ""
+        log_line = f'printf "%s\\n%s\\n%s\\n" "$PWD" "$*" "${{PYTHONPATH:-}}" > {str(log)!r}\n' if log else ""
         script.write_text(
             "#!/bin/sh\n"
             f"{log_line}"
@@ -448,13 +448,14 @@ class EeeExportShellTest(unittest.TestCase):
             ok_bin = self._stub_validator(tmp_path, 0, [{"file": "data/a.json", "valid": True, "errors": [], "warnings": []}],
                                           log=called)
             done = self.run_helper(sys.executable, LAUNCH_SETTINGS=str(settings), EEE_MODEL_ID="swiss-ai/Chonk",
-                                   EEE_VALIDATOR=str(ok_bin))
+                                   EEE_VALIDATOR=str(ok_bin), PYTHONPATH="/some/launcher/patches")
             self.assertIn("status=0", done.stdout, done.stderr)
             self.assertIn("Validated 1 file(s) with every_eval_ever.", done.stdout, done.stderr)
             self.assertNotIn("WARNING", done.stderr)
-            cwd_line, args_line = called.read_text().splitlines()
+            cwd_line, args_line, pythonpath_line = called.read_text().splitlines()
             self.assertEqual(Path(cwd_line).name, "eee")
             self.assertIn("validate --format json data/", args_line)
+            self.assertEqual(pythonpath_line, "")
 
             bad_bin = self._stub_validator(
                 tmp_path, 1,

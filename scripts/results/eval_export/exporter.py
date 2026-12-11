@@ -1942,12 +1942,16 @@ def official_validate(output_dir: Path, validator: str | None = None) -> tuple[i
     grouped = _eee_files_by_root(output_dir)
     total_files = 0
     issues: list[str] = []
+    # Strip launcher PYTHONPATH (e.g. Inspect's sandbox_patches sitecustomize or lmms-eval's checkout)
+    # so it cannot shadow packages or trigger startup imports inside the validator's own venv.
+    validator_env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
     for eee_root, files in grouped.items():
         rel_paths = [path.relative_to(eee_root).as_posix() for path in files]
         total_files += len(rel_paths)
         done = subprocess.run(
             [executable, "validate", "--format", "json", *rel_paths],
             cwd=eee_root,
+            env=validator_env,
             capture_output=True,
             text=True,
             check=False,
