@@ -14,7 +14,7 @@
 # Like run_inspect_eval.sbatch: tau2-bench evaluates an already-running served endpoint, no model is
 # loaded in this job, so it asks for CPU only. No --mem: on highprio Slurm cancels such small jobs a few seconds
 # after the start when they set their own (the default memory of the 8 CPUs is enough). The job runs in the prebuilt eval image when
-# EVAL_PREBUILT_ENV=1 (tau2-bench baked in, nothing installed), else in containers/env.toml.
+# EVAL_PREBUILT_ENV=1 (tau2-bench installed once per commit into the cache by the first run), else in containers/env.toml.
 #
 # Usage:
 #   sbatch scripts/custom/run_tau2_bench.sbatch <run_tau2_bench.sh args...>
