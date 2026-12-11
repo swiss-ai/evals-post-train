@@ -64,6 +64,7 @@ mkdir -p "$WORKDIR"
 source scripts/common/secrets.sh
 export HF_TOKEN=${HF_TOKEN:-}
 export TARGET_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
+TARGET_API_KEY=${TARGET_API_KEY:-local}   # a server of our own takes any key; the clients refuse an empty one
 source scripts/common/cache_dirs.sh 2>/dev/null || true
 
 # The run's request settings: the sampling profile (configs/sampling_defaults.json, framework `official`), the
@@ -96,12 +97,14 @@ case "$BENCH" in
         : "${OFFICIAL_JUDGE_MODEL:?hle_diamond needs OFFICIAL_JUDGE_MODEL}"
         "$PY" -m scripts.custom.official.hle --checkout "$CHECKOUT" --model "$MODEL" --api-base-url "$API_BASE_URL" \
             --api-key "$TARGET_API_KEY" --judge-model "$OFFICIAL_JUDGE_MODEL" --judge-base-url "$OFFICIAL_JUDGE_BASE_URL" \
-            --judge-api-key "$(serving_key "$OFFICIAL_JUDGE_BASE_URL")" --out-dir "$WORKDIR" ${LIMIT:+--limit "$LIMIT"} \
+            --judge-api-key "$(k=$(serving_key "$OFFICIAL_JUDGE_BASE_URL"); echo "${k:-local}")" --out-dir "$WORKDIR" ${LIMIT:+--limit "$LIMIT"} \
             ${MAX_TOKENS:+--max-tokens "$MAX_TOKENS"} --request-json "$(python3 -c 'import json,sys; r=json.loads(sys.argv[1]); r.pop("max_tokens",None); print(json.dumps(r))' "$REQUEST")" ;;
     scicode)
         H5=${SCICODE_H5:-${XDG_CACHE_HOME:-$HOME/.cache}/inspect_evals/scicode/data/test_data.h5}
         [[ -s "$H5" ]] || die "SciCode needs test_data.h5 (SCICODE_H5; inspect_evals' scicode task downloads it to $H5)"
         export OFFICIAL_BASE_URL=$API_BASE_URL OFFICIAL_API_KEY=$TARGET_API_KEY
+        # the checkout's src/ first, as the README's editable install: the built wheel leaves out scicode.utils
+        export PYTHONPATH="$CHECKOUT/src:$PYTHONPATH"
         GEN=$(python3 -c '
 import json, sys
 r = json.loads(sys.argv[1]); out = []

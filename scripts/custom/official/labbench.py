@@ -27,7 +27,7 @@ TEXT_ONLY = ("LitQA2", "SuppQA", "DbQA", "ProtocolQA", "SeqQA", "CloningScenario
 
 def jsonable(x):
     if isinstance(x, dict):
-        return {k: jsonable(v) for k, v in x.items() if k != "instance"}
+        return {str(k): jsonable(v) for k, v in x.items() if k != "instance"}
     if isinstance(x, (list, tuple)):
         return [jsonable(v) for v in x]
     if isinstance(x, (str, int, float, bool)) or x is None:
