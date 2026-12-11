@@ -106,9 +106,9 @@ class SuiteTests(unittest.TestCase):
         for b in stem["benchmarks"]:
             if b["framework"] == "inspect":
                 self.assertEqual(b["env"]["INSPECT_EVAL_MAX_TOKENS"], "131072", b["label"])
-        # SciCode: the AA wrapper (3 epochs inside the task), its code run in OpenSandbox
+        # SciCode: the AA wrapper (3 epochs inside the task), its code run in Inspect's local sandbox on the eval node
         self.assertEqual(suites.flags_for(stem, "sftv03-stem-64k-49n", "scripts/aaii/scicode.py"),
-                         ["--reasoning-effort", "high", "--sandbox", "opensandbox"])
+                         ["--reasoning-effort", "high", "--sandbox", "local"])
         # LAB-Bench text-only: the six subsets without images, one inspect_evals row each
         lab = [b["task"] for b in stem["benchmarks"] if b["task"].startswith("lab_bench_")]
         self.assertEqual(lab, ["lab_bench_litqa", "lab_bench_suppqa", "lab_bench_dbqa", "lab_bench_protocolqa",
