@@ -75,6 +75,10 @@
 #   --wandb-project <project>  WANDB_PROJECT; default apertus/e-p-t-pool).
 #                              Uploaded whenever a W&B key is available, like lm-eval-harness runs.
 #   --no-wandb                 Don't upload (also WANDB_MODE=disabled), e.g. for a smoke test.
+#   --optimizer-step <int>, --consumed-tokens <int>, --flops <float>, --meta <key=value>
+#                              Optional checkpoint metadata (repeatable --meta): persisted to
+#                              <out-dir>/checkpoint_metadata.json and logged to W&B
+#                              (scripts/common/checkpoint_metadata.py).
 #   --temperature V, --top-p V, --top-k V, --min-p V, --repetition-penalty V
 #                              Sampling of the model under test (defaults: configs/sampling_defaults.json,
 #                              0.6 / 0.95; 'none' leaves one out). Passed as Inspect's own --temperature,
@@ -148,6 +152,9 @@ SAMPLING_TEMPERATURE_FLAG=""; SAMPLING_TOP_P_FLAG=""; SAMPLING_TOP_K_FLAG=""
 SAMPLING_MIN_P_FLAG=""; SAMPLING_REPETITION_PENALTY_FLAG=""
 SAMPLING_PROFILE_FLAG=""; SAMPLING_CONFIG_FLAG=""
 THINKING_ENABLE_FLAG=""; THINKING_EFFORT_FLAG=""
+CHECKPOINT_META_ARGS=()
+CHECKPOINT_METADATA_JSON=""
+CHECKPOINT_METADATA_FILE=""
 LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 EEE_MODEL_ID=""
 
@@ -180,6 +187,7 @@ while (( $# > 0 )); do
         --enable-thinking) THINKING_ENABLE_FLAG=--enable-thinking; shift ;;
         --no-enable-thinking) THINKING_ENABLE_FLAG=--no-enable-thinking; shift ;;
         --reasoning-effort) THINKING_EFFORT_FLAG=$2; shift 2 ;;
+        --optimizer-step|--consumed-tokens|--flops|--meta) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         --) shift; EXTRA_ARGS+=("$@"); break ;;
         *) die "Unknown argument: $1 (see --help)" ;;
@@ -190,6 +198,9 @@ done
 [[ -n "$MODEL" ]] || die "Missing --model. See --help."
 [[ -z "$SANDBOX" || "$SANDBOX" == docker || "$SANDBOX" == local || "$SANDBOX" == opensandbox ]] ||
     die "--sandbox must be docker, local or opensandbox, got: $SANDBOX"
+if (( ${#CHECKPOINT_META_ARGS[@]} > 0 )); then
+    CHECKPOINT_METADATA_JSON=$(python3 -m scripts.common.checkpoint_metadata --format json "${CHECKPOINT_META_ARGS[@]}") || exit 1
+fi
 # shellcheck source=scripts/common/secrets.sh
 source scripts/common/secrets.sh
 # A `gateway` judge (scripts/inspect_ai/tasks/*_gateway.py) on a CSCS gateway.
@@ -252,6 +263,10 @@ preflight_done
 mkdir -p "$LOGS_DIR"
 LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$LOGS_DIR" --framework inspect --tasks "$TASKS" \
     --launcher scripts/inspect_ai/run_inspect_eval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || exit 1
+if [[ -n "$CHECKPOINT_METADATA_JSON" ]]; then
+    CHECKPOINT_METADATA_FILE=$(python3 -m scripts.common.checkpoint_metadata \
+        --from-json "$CHECKPOINT_METADATA_JSON" --out-dir "$LOGS_DIR" --format path) || exit 1
+fi
 
 # Snapshot existing .eval logs so the W&B upload below (if requested) only picks up logs this
 # run produces, not ones already sitting in $LOGS_DIR from a previous run against the same name.
@@ -427,6 +442,7 @@ if (( WANDB_UPLOAD )); then
         UPLOAD_CMD=(python -m scripts.results.update_wandb_inspect --entity "$WANDB_ENTITY" \
             --project "$WANDB_PROJECT" --name "$NAME")
         while IFS= read -r log; do UPLOAD_CMD+=(--eval-log "$log"); done <<< "$NEW_LOGS"
+        [[ -n "$CHECKPOINT_METADATA_FILE" ]] && UPLOAD_CMD+=(--checkpoint-metadata "$CHECKPOINT_METADATA_FILE")
 
         echo ""
         echo "Uploading results to wandb"

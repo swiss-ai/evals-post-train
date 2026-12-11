@@ -82,6 +82,10 @@
 #                                                  (docs/results.md); without it, a notice and no records.
 #   --out-dir <path>           Where the run's data view and results go (default:
 #                               <run folder>/results/tau2/<job id, or the date and time>).
+#   --optimizer-step <int>, --consumed-tokens <int>, --flops <float>, --meta <key=value>
+#                              Optional checkpoint metadata (repeatable --meta): persisted to
+#                              <out-dir>/checkpoint_metadata.json (also picked up by
+#                              scripts/results/update_wandb_tau2.py; scripts/common/checkpoint_metadata.py).
 #   --cache-dir <path>         Outside the image: where checkouts live (default:
 #                               ${EVAL_ENV_CACHE_ROOT:-$SCRATCH/eval-envs}/tau2-upstream,
 #                               ~/.cache/evals-post-train/eval-envs/tau2-upstream without $SCRATCH).
@@ -135,6 +139,8 @@ SAMPLING_ARGS=(--framework tau2 --format litellm --warn-greedy)
 THINKING_ARGS=(--format json)
 EXTRA_ARGS=()
 EEE_MODEL_ID=""
+CHECKPOINT_META_ARGS=()
+CHECKPOINT_METADATA_JSON=""
 LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
@@ -171,6 +177,7 @@ while (( $# > 0 )); do
         --artifacts-dir) export ARTIFACTS_DIR=$2; shift 2 ;;
         --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
         --model-id) EEE_MODEL_ID=$2; shift 2 ;;
+        --optimizer-step|--consumed-tokens|--flops|--meta) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         --) shift; EXTRA_ARGS+=("$@"); break ;;
         *) die "Unknown argument: $1 (see --help)" ;;
@@ -183,6 +190,9 @@ done
 [[ "$DOMAIN" =~ ^[A-Za-z0-9_-]+$ ]] || die "--domain must be a domain name, got: $DOMAIN"
 SAVE_TO=${SAVE_TO:-"$DOMAIN-$(date +%Y%m%d-%H%M%S)"}
 [[ "$SAVE_TO" =~ ^[A-Za-z0-9_.-]+$ ]] || die "--save-to must be a plain name, got: $SAVE_TO"
+if (( ${#CHECKPOINT_META_ARGS[@]} > 0 )); then
+    CHECKPOINT_METADATA_JSON=$(python3 -m scripts.common.checkpoint_metadata --format json "${CHECKPOINT_META_ARGS[@]}") || exit 1
+fi
 # shellcheck source=scripts/common/preflight.sh
 source scripts/common/preflight.sh
 preflight_done
@@ -336,6 +346,10 @@ VIEW="$WORKDIR/tau2-data"
 mkdir -p "$VIEW"
 LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$WORKDIR" --framework tau2 --tasks "$DOMAIN" \
     --launcher scripts/custom/run_tau2_bench.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || exit 1
+if [[ -n "$CHECKPOINT_METADATA_JSON" ]]; then
+    python3 -m scripts.common.checkpoint_metadata --from-json "$CHECKPOINT_METADATA_JSON" \
+        --out-dir "$WORKDIR" --format path >/dev/null || exit 1
+fi
 VIEW=$(cd "$VIEW" && pwd)  # absolute: tau2 runs from the checkout, so a relative --out-dir would point elsewhere
 for entry in "$CHECKOUT"/data/* "$CHECKOUT"/data/.[!.]*; do
     [[ -e "$entry" && "$(basename "$entry")" != simulations ]] && ln -sfn "$entry" "$VIEW/"

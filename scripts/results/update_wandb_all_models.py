@@ -8,6 +8,7 @@ from pathlib import Path
 from argparse import ArgumentParser
 from typing import List
 
+from scripts.common import checkpoint_metadata as ckpt_meta
 from .wandb_alignment_utils import (
     find_all_eval_dirs, 
     upload_multi_model_results,
@@ -72,7 +73,12 @@ def scan_all_models(logs_root: Path) -> List[ModelEvaluation]:
             ))
         
         # Create final ModelEvaluation
-        model_eval = ModelEvaluation(model_name=model_name, tasks=merged_tasks)
+        metadata = ckpt_meta.find_in_dirs(model_dir, *reversed(eval_dirs))
+        model_eval = ModelEvaluation(
+            model_name=model_name,
+            tasks=merged_tasks,
+            checkpoint_metadata=metadata,
+        )
         model_evaluations.append(model_eval)
         processed_count += 1
         

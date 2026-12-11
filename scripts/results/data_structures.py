@@ -46,6 +46,7 @@ class ModelEvaluation:
     model_name: str
     tasks: List[Task]
     repeat_protocols: Dict[str, Any] = field(default_factory=dict)
+    checkpoint_metadata: Dict[str, Any] = field(default_factory=dict)
     
     @property
     def total_metrics_count(self) -> int:

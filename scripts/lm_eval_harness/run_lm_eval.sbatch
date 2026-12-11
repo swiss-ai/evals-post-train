@@ -323,6 +323,12 @@ mkdir -p "$HARNESS_EVAL_DIR"
 # for Slurm). Nothing in the results pipeline reads it: the readers glob results_*.json and samples_*.jsonl.
 exec > >(tee -a "$HARNESS_EVAL_DIR/run.log") 2> >(tee -a "$HARNESS_EVAL_DIR/run.log" >&2)
 cp "$EVAL_RUN_CONFIG" "$HARNESS_EVAL_DIR/.eval-run-config.json"
+if [[ -n "${CHECKPOINT_METADATA_FILE:-}" && -f "$CHECKPOINT_METADATA_FILE" ]]; then
+    cp "$CHECKPOINT_METADATA_FILE" "$HARNESS_EVAL_DIR/checkpoint_metadata.json"
+elif [[ -n "${CHECKPOINT_METADATA_JSON:-}" ]]; then
+    python3 -m scripts.common.checkpoint_metadata --from-json "$CHECKPOINT_METADATA_JSON" \
+        --out-dir "$HARNESS_EVAL_DIR" --format path >/dev/null
+fi
 
 # What job_settings.py has to say about the run (the raised budget, the tokenizer, the sampling): printed here so
 # it is kept with the results. GEN_KWARGS (its --gen_kwargs) updates every task's YAML.
@@ -638,6 +644,9 @@ elif [[ "${WANDB_MODE:-}" == disabled || -z "${WANDB_API_KEY:-}" ]]; then
 else
     echo "Uploading results to wandb"
     WANDB_CMD="cd $PWD && python -m scripts.results.update_wandb_alignment --entity $WANDB_ENTITY --project $WANDB_PROJECT --logs_root $HARNESS_EVAL_DIR --name $NAME --main_metrics $TABLE_METRICS --eval_duration $DURATION"
+    if [[ -f "$HARNESS_EVAL_DIR/checkpoint_metadata.json" ]]; then
+        WANDB_CMD="$WANDB_CMD --checkpoint-metadata '$HARNESS_EVAL_DIR/checkpoint_metadata.json'"
+    fi
     echo "Running command to upload results to wandb:"
     echo "$WANDB_CMD"
     # Run in the evaluation environment, like the evaluation itself: the container's own python has no wandb.

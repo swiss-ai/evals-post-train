@@ -2,7 +2,7 @@
 
 import os
 
-from scripts.common import artifacts
+from scripts.common import artifacts, checkpoint_metadata as ckpt_meta
 from scripts.common.suites.flags import flags_for, sampling_for
 from scripts.common.suites.schema import setup
 
@@ -55,7 +55,8 @@ RUNNERS = {
 
 
 def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, no_wandb=False,
-             qos=None, partition=None, fetch=False, helper_url=None, artifacts_dir=None, judge_url=None):
+             qos=None, partition=None, fetch=False, helper_url=None, artifacts_dir=None, judge_url=None,
+             checkpoint_metadata=None):
     """One launch per (model, benchmark), models in the order given, benchmarks in table order.
 
     `models` maps a setup name to the name the model is served under. Every launch is its own Slurm job (lm_eval:
@@ -75,6 +76,7 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
     Returns [{"setup", "label", "framework", "run_dir", "argv"}]."""
     scheduling = {"flags": (["--qos", qos] if qos else []) + (["--partition", partition] if partition else []),
                   "equals": ([f"--qos={qos}"] if qos else []) + ([f"--partition={partition}"] if partition else [])}
+    meta_flags = ckpt_meta.to_cli_args(ckpt_meta.validate(checkpoint_metadata)) if checkpoint_metadata else []
     root = artifacts.artifacts_dir(artifacts_dir or suite.get("artifacts_dir"), below=suite["name"])
     rows = []
     for setup_name, served in models.items():
@@ -108,6 +110,8 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
                 rest += ["--api-model-name", api_model_name or served]
             if runner.sampling_profile:
                 rest += ["--sampling-profile", sampling_for(suite, setup_name, bench["task"])]
+            if meta_flags:
+                rest += meta_flags
             rest += ["--artifacts-dir", root, "--model-serve-id", serve_id]
             if runner.out_flag:
                 rest += [runner.out_flag, f"{run_dir}/results/{framework}/{bench['task']}"]

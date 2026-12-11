@@ -52,6 +52,9 @@
 #                               default. The judges never get them.
 #   --out-dir <path>            Scratch dir for generated deliverables (default: a temp dir
 #                               under /tmp).
+#   --optimizer-step <int>, --consumed-tokens <int>, --flops <float>, --meta <key=value>
+#                               Optional checkpoint metadata (repeatable --meta): persisted to
+#                               <out-dir>/checkpoint_metadata.json (scripts/common/checkpoint_metadata.py).
 #   --no-grade                  Skip pairwise grading even if judge credentials are set --
 #                               deliverables are still generated.
 #
@@ -96,6 +99,8 @@ OPENSANDBOX_IMAGE=""
 WORKDIR=""
 NO_GRADE=0
 THINKING_ARGS=(--format json)
+CHECKPOINT_META_ARGS=()
+CHECKPOINT_METADATA_JSON=""
 
 while (( $# > 0 )); do
     case "$1" in
@@ -112,6 +117,7 @@ while (( $# > 0 )); do
         --no-grade) NO_GRADE=1; shift ;;
         --enable-thinking|--no-enable-thinking) THINKING_ARGS+=("$1"); shift ;;
         --reasoning-effort) THINKING_ARGS+=("$1" "$2"); shift 2 ;;
+        --optimizer-step|--consumed-tokens|--flops|--meta) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) die "Unknown argument: $1 (see --help)" ;;
     esac
@@ -121,6 +127,9 @@ done
 # Validated before anything else runs (the system python3, stdlib only): a bad level stops the run
 # here, not at the first request.
 GDPVAL_THINKING=$(python3 -m scripts.common.thinking "${THINKING_ARGS[@]}") || exit 1
+if (( ${#CHECKPOINT_META_ARGS[@]} > 0 )); then
+    CHECKPOINT_METADATA_JSON=$(python3 -m scripts.common.checkpoint_metadata --format json "${CHECKPOINT_META_ARGS[@]}") || exit 1
+fi
 [[ "$SANDBOX_BACKEND" == e2b || "$SANDBOX_BACKEND" == opensandbox || "$SANDBOX_BACKEND" == local ]] ||
     die "--sandbox-backend must be e2b, opensandbox or local, got: $SANDBOX_BACKEND"
 if [[ "$SANDBOX_BACKEND" == opensandbox ]]; then
@@ -148,6 +157,10 @@ if [[ "$SANDBOX_BACKEND" == "e2b" && -z "${E2B_API_KEY:-}" ]]; then
 fi
 WORKDIR=${WORKDIR:-"$(mktemp -d /tmp/gdpval.XXXXXX)"}
 mkdir -p "$WORKDIR"
+if [[ -n "$CHECKPOINT_METADATA_JSON" ]]; then
+    python3 -m scripts.common.checkpoint_metadata --from-json "$CHECKPOINT_METADATA_JSON" \
+        --out-dir "$WORKDIR" --format path >/dev/null || exit 1
+fi
 
 if [[ -n "$API_BASE_URL" ]]; then
     [[ "$API_BASE_URL" == */v1 || "$API_BASE_URL" == */v1/ ]] || API_BASE_URL="${API_BASE_URL%/}/v1"
