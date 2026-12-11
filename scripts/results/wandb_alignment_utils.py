@@ -252,9 +252,11 @@ def _upload_to_wandb_with_model_eval(
         name=model_eval.model_name,
         notes=f"Evaluation duration: {eval_duration} seconds"
     ) as run:
-        ckpt_meta.apply_to_wandb_run(run, merged_metadata)
+        ckpt_meta.apply_to_wandb_run(run, merged_metadata, log=False)
         run.log({"main_results": create_wandb_table(model_eval.model_name, main_log_data)})
-        run.log(log_data)
+        # Log numeric checkpoint metadata alongside task metrics in the same W&B history step so
+        # line plots can use optimizer_step / consumed_tokens / flops as the X-axis.
+        run.log({**log_data, **ckpt_meta.numeric_fields(merged_metadata)})
         # Always written: a rerun without repeats must clear the previous protocols.
         run.summary["repeat_protocols"] = model_eval.repeat_protocols
         run.log({"eval_duration": eval_duration})

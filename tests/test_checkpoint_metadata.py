@@ -294,7 +294,8 @@ class WandbMetadataUploadTest(unittest.TestCase):
         self.assertEqual(fake_run.config["meta"], {"stage": "sft", "tag": "eval1"})
         self.assertEqual(fake_run.summary["optimizer_step"], 1000)
         self.assertEqual(fake_run.summary["flops"], 1.2e21)
-        self.assertIn({"optimizer_step": 1000, "flops": 1.2e21}, fake_run.logged)
+        # Numeric checkpoint metadata is logged in the same W&B step as the task metrics.
+        self.assertIn({"gsm8k/acc": 0.75, "optimizer_step": 1000, "flops": 1.2e21}, fake_run.logged)
 
     def test_uploaders_auto_discover_and_overlay_metadata(self):
         with tempfile.TemporaryDirectory() as tmp:

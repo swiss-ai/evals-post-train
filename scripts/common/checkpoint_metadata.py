@@ -233,8 +233,8 @@ def find_in_dirs(*dirs):
     return {}
 
 
-def apply_to_wandb_run(run, metadata):
-    """Record checkpoint metadata in a W&B run: all fields in config, numeric fields in log and summary."""
+def apply_to_wandb_run(run, metadata, log=True):
+    """Record checkpoint metadata in a W&B run: all fields in config, numeric fields in summary (and log if `log`)."""
     normalized = validate(metadata) if metadata else {}
     if not normalized:
         return
@@ -247,7 +247,8 @@ def apply_to_wandb_run(run, metadata):
     run.config.update(config_update, allow_val_change=True)
     nums = numeric_fields(normalized)
     if nums:
-        run.log(nums)
+        if log:
+            run.log(nums)
         for key, value in nums.items():
             run.summary[key] = value
 
