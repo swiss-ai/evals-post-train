@@ -36,3 +36,5 @@ lock gdpval-runtime 3.12 --generate-hashes "$@"
 lock kimina-runtime 3.11 --generate-hashes "$@"
 # No hashes either: model-launch is a git install (not on PyPI); the lock pins its commit.
 lock direct-serving 3.11 "$@"
+# Official Every Eval Ever validator (every_eval_ever validate; Python >= 3.12).
+lock eee-runtime 3.12 --generate-hashes "$@"

@@ -7,6 +7,7 @@ containers/Dockerfile.eval
 containers/eval-image-inputs.txt
 requirements/bfcl-eval.txt
 requirements/bfcl-runtime.lock
+requirements/eee-runtime.lock
 requirements/evalscope-runtime.lock
 requirements/gdpval-runtime.lock
 requirements/harbor-adapters.lock

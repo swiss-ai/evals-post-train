@@ -1,0 +1,5 @@
+# Input to eee-runtime.lock (scripts/common/lock_requirements.sh): the official Every Eval Ever validator
+# (`every_eval_ever validate`), baked into the prebuilt image (containers/Dockerfile.eval, /opt/eee-venv) and
+# cached via scripts/common/locked_venv.sh outside it. Must match EEE_SCHEMA_VERSION in
+# scripts/results/eval_export/exporter.py. Requires Python >= 3.12.
+every-eval-ever==0.3.0

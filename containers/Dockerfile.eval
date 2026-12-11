@@ -130,6 +130,14 @@ RUN python -m venv /opt/gdpval-venv \
     && /opt/gdpval-venv/bin/pip install --no-cache-dir -r /tmp/requirements/gdpval-runtime.lock \
     && /opt/gdpval-venv/bin/python -c "import stirrup.tools.code_backends.e2b"
 
+# Official Every Eval Ever validator (every_eval_ever validate, scripts/common/eee_export.sh):
+# validates every exported record and sample file against the official schema (docs/results.md).
+FROM base AS eee-env
+COPY requirements/eee-runtime.lock /tmp/requirements/
+RUN python -m venv /opt/eee-venv \
+    && /opt/eee-venv/bin/pip install --no-cache-dir -r /tmp/requirements/eee-runtime.lock \
+    && /opt/eee-venv/bin/every_eval_ever validate --help >/dev/null
+
 # The chisel client of --model-tunnel (run_harbor_eval.sh): the node's end of the reverse tunnel to the
 # sandboxes, fetched by the script that pins its version and checksums (the version must match the chisel
 # the OpenSandbox server mounts in every sandbox, CHISEL_VERSION in scripts/harbor/model_tunnel.py).
@@ -155,6 +163,7 @@ COPY --from=harbor-env /opt/harbor-adapters /opt/harbor-adapters
 COPY --from=tau2-upstream-env /opt/tau2-upstream /opt/tau2-upstream
 COPY --from=tau2-upstream-env /opt/tau2-upstream.ref /opt/tau2-upstream.ref
 COPY --from=gdpval-env /opt/gdpval-venv /opt/gdpval-venv
+COPY --from=eee-env /opt/eee-venv /opt/eee-venv
 COPY --from=chisel-env /opt/chisel /opt/chisel
 
 ENV PATH=/opt/lm-eval-venv/bin:$PATH \
@@ -169,6 +178,7 @@ ENV PATH=/opt/lm-eval-venv/bin:$PATH \
     TAU2_UPSTREAM_DIR=/opt/tau2-upstream \
     TAU2_UPSTREAM_REF_FILE=/opt/tau2-upstream.ref \
     GDPVAL_VENV=/opt/gdpval-venv \
+    EEE_VALIDATOR=/opt/eee-venv/bin/every_eval_ever \
     CHISEL_DIR=/opt/chisel
 
 WORKDIR /work

@@ -14,7 +14,10 @@ import hashlib
 import heapq
 import json
 import math
+import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -1798,8 +1801,22 @@ def export_results(
     return manifest
 
 
-def validate_export(output_dir: Path) -> list[str]:
-    """Validate the exporter manifest, aggregate records, and checksums."""
+def _task_export_dirs(output_dir: Path) -> list[Path]:
+    """Task export directories under `output_dir`: itself if it has a manifest, else nested task dirs with one."""
+    if (output_dir / MANIFEST_FILENAME).is_file() or (output_dir / LEGACY_MANIFEST_FILENAME).is_file():
+        return [output_dir]
+    if output_dir.is_dir():
+        nested = sorted(
+            {p.parent for p in output_dir.rglob(MANIFEST_FILENAME)}
+            | {p.parent for p in output_dir.rglob(LEGACY_MANIFEST_FILENAME)}
+        )
+        if nested:
+            return nested
+    return [output_dir]
+
+
+def _validate_one_export(output_dir: Path) -> list[str]:
+    """Validate one task export directory: manifest, aggregate records, checksums, and instance rows."""
     errors: list[str] = []
     manifest_path = _find_manifest(output_dir)
     try:
@@ -1847,6 +1864,135 @@ def validate_export(output_dir: Path) -> list[str]:
         if hf_preview and not (output_dir / hf_preview).is_file():
             errors.append(f"{output_dir / hf_preview}: missing HF preview")
     return errors
+
+
+def validate_export(output_dir: Path) -> list[str]:
+    """Validate the exporter manifest, aggregate records, and checksums (one task export or a multi-task folder)."""
+    errors: list[str] = []
+    for task_dir in _task_export_dirs(output_dir):
+        errors.extend(_validate_one_export(task_dir))
+    return errors
+
+
+def find_official_validator(validator: str | None = None) -> str | None:
+    """Path to the official `every_eval_ever` executable, or None if not installed.
+
+    Uses `validator` if given, else EEE_VALIDATOR, else `every_eval_ever` on PATH.
+    Raises ExportError if an explicit `validator` or EEE_VALIDATOR is set but not executable.
+    """
+    chosen = validator if validator is not None else os.environ.get("EEE_VALIDATOR", "")
+    if chosen:
+        resolved = shutil.which(chosen)
+        if resolved:
+            return resolved
+        path = Path(chosen)
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+        raise ExportError(f"every_eval_ever validator is not executable: {chosen}")
+    return shutil.which("every_eval_ever")
+
+
+def _eee_files_by_root(output_dir: Path) -> dict[Path, list[Path]]:
+    """Map each `eee/` root under `output_dir` to its sorted aggregate `.json` and sample `.jsonl` files."""
+    data_dirs: list[Path] = []
+    if (output_dir / "eee" / "data").is_dir():
+        data_dirs.append(output_dir / "eee" / "data")
+    elif (output_dir / "data").is_dir():
+        data_dirs.append(output_dir / "data")
+    elif output_dir.is_dir():
+        data_dirs.extend(
+            sorted(p for p in output_dir.rglob("data") if p.is_dir() and p.parent.name == "eee")
+        )
+    grouped: dict[Path, list[Path]] = {}
+    for data_dir in data_dirs:
+        eee_root = data_dir.parent.resolve()
+        files = sorted(
+            path.resolve()
+            for path in data_dir.rglob("*")
+            if path.is_file() and path.suffix in (".json", ".jsonl")
+        )
+        if files:
+            grouped[eee_root] = files
+    return grouped
+
+
+def _format_validator_issue(item: Any) -> str:
+    if isinstance(item, dict):
+        loc = item.get("loc") or item.get("code")
+        msg = item.get("msg") or item.get("message")
+        if loc and msg:
+            return f"{loc}: {msg}"
+        if msg:
+            return str(msg)
+        return json.dumps(item, sort_keys=True)
+    return str(item)
+
+
+def official_validate(output_dir: Path, validator: str | None = None) -> tuple[int, list[str]]:
+    """Run the official `every_eval_ever validate` CLI on every record and sample file under `output_dir`.
+
+    Returns (number of files checked, errors and warnings). Both errors and warnings are returned because
+    `every_eval_ever validate` treats warnings as not merge-ready (exit 2).
+    """
+    executable = find_official_validator(validator)
+    if executable is None:
+        raise ExportError(
+            "every_eval_ever is not installed (install requirements/eee-runtime.lock or set EEE_VALIDATOR)"
+        )
+    grouped = _eee_files_by_root(output_dir)
+    total_files = 0
+    issues: list[str] = []
+    for eee_root, files in grouped.items():
+        rel_paths = [path.relative_to(eee_root).as_posix() for path in files]
+        total_files += len(rel_paths)
+        done = subprocess.run(
+            [executable, "validate", "--format", "json", *rel_paths],
+            cwd=eee_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        parsed = None
+        if done.stdout.strip():
+            try:
+                parsed = json.loads(done.stdout)
+            except json.JSONDecodeError:
+                parsed = None
+        file_issues: list[str] = []
+        if isinstance(parsed, list):
+            for report in parsed:
+                if not isinstance(report, dict):
+                    continue
+                label = report.get("file") or str(eee_root)
+                for err in report.get("errors") or []:
+                    file_issues.append(f"{label}: {_format_validator_issue(err)}")
+                for warn in report.get("warnings") or []:
+                    file_issues.append(f"{label}: warning: {_format_validator_issue(warn)}")
+        if done.returncode != 0 and not file_issues:
+            detail = (done.stderr or done.stdout).strip() or f"exit code {done.returncode}"
+            file_issues.append(f"{eee_root}: every_eval_ever validate failed: {detail}")
+        issues.extend(file_issues)
+    return total_files, issues
+
+
+def _run_official_validation(output_dir: Path, *, required: bool = False, quiet_missing: bool = False) -> list[str]:
+    """Run official validation when available (or fail if `required`)."""
+    validator = find_official_validator()
+    if validator is None:
+        if required:
+            raise ExportError(
+                "every_eval_ever is not installed (install requirements/eee-runtime.lock or set EEE_VALIDATOR)"
+            )
+        if not quiet_missing:
+            print(
+                "Note: every_eval_ever not found; ran local checks only (docs/results.md).",
+                file=sys.stderr,
+            )
+        return []
+    count, issues = official_validate(output_dir, validator)
+    if not issues and count:
+        print(f"Validated {count} file(s) with every_eval_ever.")
+    return issues
 
 
 def check_remote_mappings(mapping_file: Path = DEFAULT_MAPPING_FILE) -> list[str]:
@@ -1994,11 +2140,17 @@ def _parser() -> argparse.ArgumentParser:
     launch.add_argument("settings", type=Path, help="the launch's <out dir>/launch_settings/<time>.json")
     launch.add_argument("--model-id", required=True, help="owner/model")
     launch.add_argument("--model-name")
+    launch.add_argument("--export-dir-file", type=Path, help=argparse.SUPPRESS)
 
     validate = subparsers.add_parser(
         "validate", help="validate an existing export directory"
     )
     validate.add_argument("output_dir", type=Path)
+    validate.add_argument(
+        "--official",
+        action="store_true",
+        help="require the official every_eval_ever validator (fail if not installed)",
+    )
 
     check = subparsers.add_parser(
         "check-mappings",
@@ -2058,17 +2210,31 @@ def main(argv: list[str] | None = None) -> None:
                     print(f"  {source} -> {target}")
             for warning in manifest["warnings"]:
                 print(f"Warning: {warning}")
+            if manifest["records"]:
+                official_errors = _run_official_validation(args.output_dir)
+                if official_errors:
+                    print("\n".join(official_errors), file=sys.stderr)
+                    raise SystemExit(1)
             print("No files were published.")
         elif args.command in ("launch", "launches"):
             from scripts.results.eval_export.launch_export import export_launch, export_launches
 
             if args.command == "launch":
                 output_dir, exported, left_out = export_launch(args.settings, args.model_id, args.model_name)
+                if args.export_dir_file and exported:
+                    args.export_dir_file.write_text(str(output_dir), encoding="utf-8")
             else:
                 output_dir, exported, left_out = export_launches(args.directory, args.model_id, args.model_name)
             print(f"Exported {len(exported)} task(s) to {output_dir}")
             for task, reason in left_out.items():
                 print(f"Left out {task}: {reason}")
+            if exported:
+                official_errors = _run_official_validation(
+                    output_dir, quiet_missing=bool(getattr(args, "export_dir_file", None))
+                )
+                if official_errors:
+                    print("\n".join(official_errors), file=sys.stderr)
+                    raise SystemExit(1)
             print("No files were published.")
             # A launch with nothing to export (a --limit run, an incomplete one, an unchecked judge's task) is no
             # failure of the export: the lines above say why. A folder exported by hand with nothing in it is.
@@ -2079,7 +2245,11 @@ def main(argv: list[str] | None = None) -> None:
             if errors:
                 print("\n".join(errors), file=sys.stderr)
                 raise SystemExit(1)
-            print(f"Export is internally valid: {args.output_dir}")
+            official_errors = _run_official_validation(args.output_dir, required=args.official)
+            if official_errors:
+                print("\n".join(official_errors), file=sys.stderr)
+                raise SystemExit(1)
+            print(f"Export is valid: {args.output_dir}")
         else:
             errors = check_remote_mappings(args.mapping_file)
             if errors:

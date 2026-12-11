@@ -226,8 +226,12 @@ the source links will not resolve yet.
 ### Validate and review
 
 ```bash
-# Check generated records, instance checksums, and expected files.
+# Check generated records, instance checksums, expected files, and (when installed) the official every_eval_ever validator.
 python scripts/results/export_eval_results.py validate \
+  eval-results/Apertus-release-2026-07
+
+# Require the official every_eval_ever validator (fails if not installed; set EEE_VALIDATOR or install requirements/eee-runtime.lock).
+python scripts/results/export_eval_results.py validate --official \
   eval-results/Apertus-release-2026-07
 
 # Verify EEE collection names and Hugging Face benchmark task IDs remotely.
@@ -244,8 +248,13 @@ The export manifest (`manifest.yaml`, containing JSON-compatible YAML) lists:
 
 The manifest is YAML because the official EEE validator treats every `.json`
 file recursively as an aggregate `EvaluationLog`; this way the complete output
-directory holds no other `.json`. `every_eval_ever validate` (0.3.0) takes files, not directories, and checks that
-each path is `data/<benchmark>/<developer>/<model>/<uuid>.json`, as in the EEE datastore: run it from the `eee/`
+directory holds no other `.json`. Every export (`export`, `launch`, `launches`) and `validate` automatically runs
+the official `every_eval_ever validate` (0.3.0) over every generated `.json` and `_samples.jsonl` file whenever the
+validator is available: baked into the prebuilt eval image (`EEE_VALIDATOR=/opt/eee-venv/bin/every_eval_ever`),
+on `PATH`, or cached once from `requirements/eee-runtime.lock` by `scripts/common/eee_export.sh` outside the prebuilt
+image. Any error or warning fails the export/validation step (leaving a launcher run's own status unaffected). By hand,
+`every_eval_ever validate` takes files, not directories, and checks that each path is
+`data/<benchmark>/<developer>/<model>/<uuid>.json`, as in the EEE datastore: run it from the `eee/`
 folder that holds `data/` (one per task of an export), as in
 `cd <task export>/eee && find data \( -name '*.json' -o -name '*.jsonl' \) -print0 | xargs -0 every_eval_ever validate`
 (the `.jsonl` files are lm-eval's sample rows). The local
