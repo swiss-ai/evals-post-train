@@ -18,9 +18,10 @@ on:
       - containers/Dockerfile.eval
       - containers/eval-image-inputs.txt
       - requirements/**
-      # Not in the image: lm-eval jobs fetch these at their pins (scripts/common/pinned_repo.sh).
+      # Not in the image: jobs fetch these at their pins (scripts/common/pinned_repo.sh).
       - "!requirements/lm-eval-harness.txt"
       - "!requirements/apertus2.txt"
+      - "!requirements/inspect-ifeval.txt"
       - scripts/harbor/fetch_chisel.sh
       - .github/workflows/eval-image.yml
   workflow_dispatch:

@@ -265,7 +265,8 @@ PRE_RUN_LOGS=$(find "$LOGS_DIR" -name '*.eval' 2>/dev/null | sort)
 # See the patch's own module docstring for the full failure/fix reasoning.
 export PYTHONPATH="$(pwd)/scripts/inspect_ai/sandbox_patches${PYTHONPATH:+:$PYTHONPATH}"
 
-# EVAL_PREBUILT_ENV=1 (the prebuilt image, containers/Dockerfile.eval) has the same lock baked in.
+# EVAL_PREBUILT_ENV=1 (the prebuilt image, containers/Dockerfile.eval) has the same lock baked in (IFEval's
+# scorer is fetched below).
 if [[ "${SKIP_INSTALL:-0}" == "1" || "${EVAL_PREBUILT_ENV:-0}" == "1" ]]; then
     echo "SKIP_INSTALL=1 or EVAL_PREBUILT_ENV=1: using the preinstalled environment (no install)"
 elif [[ -z "${EVAL_INSPECT_VENV:-}" ]]; then
@@ -280,6 +281,21 @@ fi
 if [[ -n "${EVAL_INSPECT_VENV:-}" ]]; then
     [[ -x "$EVAL_INSPECT_VENV/bin/inspect" ]] || die "EVAL_INSPECT_VENV=$EVAL_INSPECT_VENV has no bin/inspect"
     export PATH="$EVAL_INSPECT_VENV/bin:$PATH"
+fi
+
+# The prebuilt image has IFEval's scorer package (inspect_evals/ifeval) not baked in: its commit in
+# requirements/inspect-ifeval.txt is fetched once per commit (scripts/common/pinned_repo.sh) and copied to
+# the node, so a bump needs no new image. Its dependencies are in the image's inspect-runtime.lock.
+IFEVAL_DIR=""
+remove_ifeval_copy() { [[ -z "$IFEVAL_DIR" ]] || rm -rf "$IFEVAL_DIR"; }
+if [[ "${EVAL_PREBUILT_ENV:-0}" == "1" ]]; then
+    # shellcheck source=scripts/common/pinned_repo.sh
+    source scripts/common/pinned_repo.sh
+    pinned_requirement requirements/inspect-ifeval.txt instruction_following_eval ||
+        die "Could not get the IFEval scorer of requirements/inspect-ifeval.txt."
+    IFEVAL_DIR=$PINNED_REPO_DIR
+    trap remove_ifeval_copy EXIT
+    export PYTHONPATH="$PYTHONPATH:$IFEVAL_DIR"
 fi
 
 # IFEval's scorer looks for NLTK's data only in ~/.cache/nltk_data (not NLTK_DATA) and downloads it there
@@ -397,7 +413,7 @@ if n:
     print(f'deleted {n} leftover OpenSandbox sandbox(es) of run {os.environ[\"OPENSANDBOX_RUN_LABEL\"]}')
 " || echo "WARNING: could not delete leftover sandboxes of run $OPENSANDBOX_RUN_LABEL" >&2
     }
-    trap cleanup_sandboxes EXIT
+    trap 'cleanup_sandboxes; remove_ifeval_copy' EXIT
 fi
 
 if (( EVAL_SET )); then

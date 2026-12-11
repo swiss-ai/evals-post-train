@@ -153,7 +153,8 @@ scripts/inspect_ai/run_inspect_eval.sh --task scripts/aaii/aa_critpt.py \
 
 # IFEval (inspect_evals/ifeval, 541 prompts, no judge): its scorer is the GitHub-only package
 # instruction_following_eval, pinned in requirements/inspect-ifeval.txt and installed without
-# dependencies after the lock (locked_venv.sh, Dockerfile.eval). The package looks for NLTK's data
+# dependencies after the lock (locked_venv.sh; on the prebuilt image fetched once per commit by
+# scripts/common/pinned_repo.sh). The package looks for NLTK's data
 # only in ~/.cache/nltk_data, so run_inspect_eval.sh links the data baked into the prebuilt image
 # there instead of downloading it at the start of every run.
 scripts/inspect_ai/run_inspect_eval.sh --task ifeval \
