@@ -332,7 +332,57 @@ class HarborCommandTest(unittest.TestCase):
 
     def test_openhands_benchmarks_are_the_same_datasets_under_their_own_names(self):
         for name in ("swe_bench", "terminal_bench_2"):
-            self.assertEqual(run.BENCHMARKS[f"{name}_openhands"], run.BENCHMARKS[name])
+            for suffix in ("openhands", "opencode", "pi"):
+                self.assertEqual(run.BENCHMARKS[f"{name}_{suffix}"], run.BENCHMARKS[name])
+
+    def test_pi_kwargs_wires_custom_endpoint_and_reasoning_effort(self):
+        base = ["--benchmark", "swe_bench_pi", "--model", "org/m", "--api-base-url", "http://10.0.0.5:8080/v1",
+                "--out-dir", "w", "--sandbox", "opensandbox", "--agent", "pi", "--model-tunnel", "--chisel-dir", "/c",
+                "--agent-kwarg", "version=1.9.1"]
+
+        def aks(*extra):
+            out = run.agent_kwargs(run.parse_args(base + list(extra)))
+            return {k: v for k, _, v in (kv.partition("=") for kv in out)}
+
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}):
+            got = aks("--reasoning-effort", "high", "--agent-kwarg", 'model_info={"max_input_tokens": 32768}')
+            self.assertEqual(got, {"version": "1.9.1", "model_api": "openai-completions", "reasoning_effort": "high"})
+            self.assertNotIn("api_base", got)
+            self.assertNotIn("model_info", got)
+            # none maps to Pi's off; user's model_api override is kept
+            got_off = aks("--reasoning-effort", "none", "--agent-kwarg", "model_api=openai-responses")
+            self.assertEqual(got_off["reasoning_effort"], "off")
+            self.assertEqual(got_off["model_api"], "openai-responses")
+            # explicit sampling flags and --enable-thinking are refused
+            for bad in (["--temperature", "0.7"], ["--sampling-profile", "greedy"], ["--enable-thinking"]):
+                with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                    aks(*bad)
+            # harbor_command passes -a pi and -m openai/<model>
+            with mock.patch.object(run, "patched_tasks", return_value=Path("t")), \
+                    mock.patch.object(run, "harbor_bin", return_value="harbor"):
+                cmd = run.harbor_command(run.parse_args(base + ["--reasoning-effort", "high"]), "swe_bench_pi", Path("w/jobs"))
+            self.assertEqual(cmd[cmd.index("-a") + 1], "pi")
+            self.assertEqual(cmd[cmd.index("-m") + 1], "openai/org/m")
+
+    @unittest.skipUnless(HAS_HARBOR, "needs harbor")
+    def test_harbors_pi_agent_takes_the_kwargs_and_endpoint_we_give_it(self):
+        from harbor.agents.installed.pi import Pi
+        from harbor.cli.utils import parse_kwargs
+
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k", "EVAL_MODEL_API_KEY": "local"}):
+            args = run.parse_args(["--benchmark", "swe_bench_pi", "--model", "org/m", "--api-base-url", "http://10.0.0.5:8080/v1",
+                                   "--out-dir", "w", "--sandbox", "opensandbox", "--agent", "pi", "--model-tunnel", "--chisel-dir", "/c",
+                                   "--reasoning-effort", "high", "--agent-kwarg", "version=1.9.1",
+                                   "--agent-kwarg", 'model_info={"max_input_tokens": 32768}'])
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, run.harbor_env(args)):
+                agent = Pi(logs_dir=Path(tmp), model_name="openai/org/m", **parse_kwargs(run.agent_kwargs(args)))
+                self.assertEqual((agent._version, agent.options.model_api, agent.options.reasoning_effort),
+                                 ("1.9.1", "openai-completions", "high"))
+                models_json = agent._build_custom_models_json(agent.model_connection, "org/m")
+                provider = models_json["providers"]["harbor-endpoint"]
+                self.assertEqual(provider["baseUrl"], "http://127.0.0.1:8000/v1")
+                self.assertEqual(provider["api"], "openai-completions")
+                self.assertEqual(provider["models"], [{"id": "org/m", "reasoning": True}])
 
     def test_other_agents_and_gold_runs_take_no_sampling(self):
         args = run.parse_args(
@@ -587,6 +637,29 @@ class SummaryTest(unittest.TestCase):
             self.assertIsNone(error(failed("21:55:30", "This model's maximum context length is 32768 tokens")))
             self.assertIsNone(error(failed("21:55:30", small="true")))
 
+    def test_pi_exit_zero_api_error_is_unscored_unless_context_overflow_or_pass(self):
+        def assistant_line(stop_reason, error_message=None):
+            msg = {"role": "assistant", "content": [], "stopReason": stop_reason}
+            if error_message is not None:
+                msg["errorMessage"] = error_message
+            return json.dumps({"type": "message", "message": msg}) + "\n"
+
+        with tempfile.TemporaryDirectory() as d:
+            sess = Path(d, "agent/pi/sessions/session.jsonl")
+            sess.parent.mkdir(parents=True)
+
+            def error(lines, reward=0.0):
+                sess.write_text(lines)
+                trial = {"verifier_result": {"rewards": {"reward": reward}}, "agent_info": {"name": "pi"}}
+                return run.evaluation_error(trial, False, Path(d))
+
+            self.assertEqual(error(assistant_line("error", "502 Bad Gateway")), "ApiError")
+            self.assertEqual(error(assistant_line("toolUse") + assistant_line("error", "Connection error")), "ApiError")
+            self.assertIsNone(error(assistant_line("error", "maximum context length is 32768 tokens")))
+            self.assertIsNone(error(assistant_line("error", "Connection error"), reward=1.0))  # a pass always counts
+            self.assertIsNone(error(assistant_line("error", "502") + assistant_line("stop")))  # recovered on a later turn
+            self.assertIsNone(error(assistant_line("stop")))
+
     def test_unscored_trials_are_set_aside_for_a_rerun(self):
         with tempfile.TemporaryDirectory() as tmp:
             job = Path(tmp, "job")
@@ -640,10 +713,10 @@ class SummaryTest(unittest.TestCase):
             summary = run.summarize_job(Path(job))
         self.assertEqual(summary["pass_at_k"], {"2": 0.5, "3": 0.75})
 
-    def test_multi_swe_bench_and_deep_swe_have_openhands_names_like_swe_bench(self):
+    def test_multi_swe_bench_and_deep_swe_have_agent_names_like_swe_bench(self):
         for name in ("multi_swe_bench", "deep_swe"):
-            self.assertEqual(run.BENCHMARKS[f"{name}_openhands"], run.BENCHMARKS[name])
-            self.assertNotIn(f"{name}_opencode", run.BENCHMARKS)
+            for agent in ("openhands", "opencode", "pi"):
+                self.assertEqual(run.BENCHMARKS[f"{name}_{agent}"], run.BENCHMARKS[name], (name, agent))
 
     def test_pass_at_k_picks_the_k(self):
         # Task a: 1 of its 4 attempts solved; task b: none, one of them without a reward.
