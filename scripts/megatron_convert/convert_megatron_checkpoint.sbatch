@@ -73,7 +73,7 @@ ln -sfn "$MEGATRON_LOAD_DIR" "$STAGING_DIR/$ITER_DIRNAME"
 
 # Reuse the eval environment builder (with megatron-core installed into a venv keyed by
 # container + requirements hash) so this doesn't need its own environment-caching logic.
-EVAL_ENV_CACHE_ROOT="${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-/tmp}/eval-envs}"
+EVAL_ENV_CACHE_ROOT="${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-/tmp}/evals-post-train/eval-envs}"
 EVAL_ENV_MANIFEST="$EVAL_ENV_CACHE_ROOT/convert-environment.${SLURM_JOB_ID:-$$}.sh"
 mkdir -p "$(dirname "$EVAL_ENV_MANIFEST")"
 
