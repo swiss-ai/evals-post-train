@@ -35,7 +35,7 @@ def _job_options(parser, time):
     parser.add_argument("--judge-url", help="endpoint of the judge model of the rows whose env says {judge_url}")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--no-wandb", action="store_true")
-    ckpt_meta.add_cli_args(parser)
+    ckpt_meta.add_cli_args(parser, include_file=True)
     parser.add_argument("--partition")
     parser.add_argument("--qos")
     parser.add_argument("--time", help=time)
@@ -101,7 +101,8 @@ def _serve(args):
         raise ValueError("--served-name goes with one setup and its own rows; `evaluate` calls a model by its setup's name")
     if args.serve_only and (
         args.framework or args.task or args.parallel or args.helper_url or args.judge_url or args.limit or args.no_wandb
-        or args.optimizer_step is not None or args.consumed_tokens is not None or args.flops is not None or args.meta
+        or args.optimizer_step is not None or args.consumed_tokens is not None or args.flops is not None
+        or args.meta or args.checkpoint_metadata is not None
     ):
         raise ValueError("--serve-only runs no rows: give the row options to `evaluate`")
     _check_rows(args)
@@ -192,7 +193,7 @@ def main(argv=None):
     run_p.add_argument("--judge-url", help="endpoint of the judge model of the rows whose env says {judge_url}, served by a job of its own")
     run_p.add_argument("--limit", type=int)
     run_p.add_argument("--no-wandb", action="store_true")
-    ckpt_meta.add_cli_args(run_p)
+    ckpt_meta.add_cli_args(run_p, include_file=True)
     run_p.add_argument("--qos")
     run_p.add_argument("--partition")
     run_p.add_argument("--artifacts-dir", help="where the run folders go (default: the suite's artifacts_dir, else a folder named after the suite under ARTIFACTS_DIR or the default one)")

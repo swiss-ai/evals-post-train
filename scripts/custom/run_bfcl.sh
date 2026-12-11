@@ -43,10 +43,10 @@
 #   --wandb-entity <entity>    W&B entity and project to upload summary.json to (also WANDB_ENTITY, WANDB_PROJECT;
 #   --wandb-project <project>   default apertus/e-p-t-pool), when WANDB_API_KEY is set (scripts/common/wandb.sh).
 #   --no-wandb                 Don't upload (also WANDB_MODE=disabled).
-#   --optimizer-step <int>, --consumed-tokens <int>, --flops <float>, --meta <key=value>
-#                              Optional checkpoint metadata (repeatable --meta): persisted to
-#                              <out-dir>/checkpoint_metadata.json and logged to W&B
-#                              (scripts/common/checkpoint_metadata.py).
+#   --meta <key=value>, --checkpoint-metadata <file>, --optimizer-step <int>, --consumed-tokens <int>, --flops <float>
+#                              Optional arbitrary checkpoint metadata (repeatable --meta; numeric values
+#                              keep their type): persisted to <out-dir>/checkpoint_metadata.json and
+#                              logged to W&B (scripts/common/checkpoint_metadata.py).
 #   --cache-dir <path>         Outside the image: where the venv is cached (default:
 #                               ${EVAL_ENV_CACHE_ROOT:-$SCRATCH/eval-envs}).
 #
@@ -110,7 +110,7 @@ while (( $# > 0 )); do
         --wandb-entity) WANDB_ENTITY=$2; shift 2 ;;
         --wandb-project) WANDB_PROJECT=$2; shift 2 ;;
         --no-wandb) NO_WANDB=1; shift ;;
-        --optimizer-step|--consumed-tokens|--flops|--meta) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
+        --optimizer-step|--consumed-tokens|--flops|--meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         --cache-dir) export EVAL_ENV_CACHE_ROOT=$2; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) die "Unknown argument: $1 (see --help)" ;;

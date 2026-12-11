@@ -21,10 +21,10 @@
 #   --task <task>         - Task name for 'single' mode (e.g. hellaswag, gsm8k_cot)
 #   --wandb-project <name> - Override the W&B project name (default: e-p-t-pool)
 #   --no-wandb           - Don't upload the results to W&B (exports WANDB_MODE=disabled)
-#   --optimizer-step <int>, --consumed-tokens <int>, --flops <float>, --meta <key=value>
-#                        - Optional checkpoint metadata (repeatable --meta): persisted to
-#                          checkpoint_metadata.json in the run output directory and logged to W&B
-#                          (scripts/common/checkpoint_metadata.py)
+#   --meta <key=value>, --checkpoint-metadata <file>, --optimizer-step <int>, --consumed-tokens <int>, --flops <float>
+#                        - Optional arbitrary checkpoint metadata (repeatable --meta; numeric values
+#                          keep their type): persisted to checkpoint_metadata.json in the run output
+#                          directory and logged to W&B (scripts/common/checkpoint_metadata.py)
 #   --chat-template      - Apply the chat template to every task (the default)
 #   --no-chat-template   - Apply it to none (base models)
 #   --chat-template-by-type - Generative tasks with the chat template, log-likelihood ones
@@ -277,7 +277,7 @@ while [[ $# -gt 0 ]]; do
         --wandb-entity)  WANDB_ENTITY_FLAG="$2";        shift 2 ;;
         --wandb-project) WANDB_PROJECT_FLAG="$2";       shift 2 ;;
         --no-wandb)      export WANDB_MODE=disabled;    shift ;;
-        --optimizer-step|--consumed-tokens|--flops|--meta) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
+        --optimizer-step|--consumed-tokens|--flops|--meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         --account)       SBATCH_ACCOUNT_FLAG="$2";      shift 2 ;;
         --repeat-config) export EVAL_REPEAT_CONFIG="$2"; shift 2 ;;
         --repeats)       REPEATS_FLAG="$2"; shift 2 ;;

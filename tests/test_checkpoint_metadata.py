@@ -1,4 +1,4 @@
-"""Tests for shared checkpoint metadata parsing, persistence, W&B logging, launchers, and suites."""
+"""Tests for flexible checkpoint metadata parsing, persistence, W&B logging, launchers, and suites."""
 
 import argparse
 import io
@@ -57,12 +57,24 @@ class _FakeRun:
 
 
 class CheckpointMetadataUnitTest(unittest.TestCase):
-    def test_resolve_all_fields(self):
+    def test_resolve_arbitrary_and_convenience_fields_flat(self):
         resolved = ckpt_meta.resolve(
             optimizer_step="12000",
             consumed_tokens="50000000000",
             flops="1.5e22",
-            meta=["stage=sft", "run_id=chonk-v0.2", "expr=a=b"],
+            meta=[
+                "epoch=3",
+                "learning_rate=1e-5",
+                "delta=-0.25",
+                "is_ema=true",
+                "quantized=false",
+                "stage=sft",
+                "iter=0019374",
+                "expr=a=b",
+                'tag="12345"',
+                "nan_label=NaN",
+                'tags=["sft","v2"]',
+            ],
         )
         self.assertEqual(
             resolved,
@@ -70,19 +82,42 @@ class CheckpointMetadataUnitTest(unittest.TestCase):
                 "optimizer_step": 12000,
                 "consumed_tokens": 50000000000,
                 "flops": 1.5e22,
-                "meta": {
-                    "stage": "sft",
-                    "run_id": "chonk-v0.2",
-                    "expr": "a=b",
-                },
+                "epoch": 3,
+                "learning_rate": 1e-5,
+                "delta": -0.25,
+                "is_ema": True,
+                "quantized": False,
+                "stage": "sft",
+                "iter": "0019374",
+                "expr": "a=b",
+                "tag": "12345",
+                "nan_label": "NaN",
+                "tags": ["sft", "v2"],
             },
         )
+        self.assertIs(type(resolved["epoch"]), int)
+        self.assertIs(type(resolved["is_ema"]), bool)
+        self.assertIs(type(resolved["iter"]), str)
+        self.assertIs(type(resolved["tag"]), str)
+
+    def test_meta_accepts_any_key_including_common_names_and_convenience_overrides(self):
+        # Passing optimizer_step via --meta works the same as --optimizer-step.
+        via_meta = ckpt_meta.resolve(meta=["optimizer_step=500", "samples_seen=1000000"])
+        self.assertEqual(via_meta, {"optimizer_step": 500, "samples_seen": 1000000})
+
+        # Convenience flag overrides --meta of the same key.
+        overridden = ckpt_meta.resolve(optimizer_step="900", meta=["optimizer_step=500"])
+        self.assertEqual(overridden, {"optimizer_step": 900})
 
     def test_zero_values_allowed(self):
-        resolved = ckpt_meta.resolve(optimizer_step=0, consumed_tokens=0, flops=0.0)
+        resolved = ckpt_meta.resolve(optimizer_step=0, consumed_tokens=0, flops=0.0, meta=["epoch=0"])
         self.assertEqual(
             resolved,
-            {"optimizer_step": 0, "consumed_tokens": 0, "flops": 0.0},
+            {"optimizer_step": 0, "consumed_tokens": 0, "flops": 0.0, "epoch": 0},
+        )
+        self.assertEqual(
+            ckpt_meta.numeric_fields(resolved),
+            {"optimizer_step": 0, "consumed_tokens": 0, "flops": 0.0, "epoch": 0},
         )
 
     def test_empty_returns_empty_dict(self):
@@ -90,9 +125,9 @@ class CheckpointMetadataUnitTest(unittest.TestCase):
 
     def test_duplicate_meta_key_last_wins(self):
         resolved = ckpt_meta.resolve(meta=["stage=pretrain", "stage=sft"])
-        self.assertEqual(resolved, {"meta": {"stage": "sft"}})
+        self.assertEqual(resolved, {"stage": "sft"})
 
-    def test_invalid_numeric_fields_rejected(self):
+    def test_invalid_convenience_numeric_fields_rejected(self):
         for bad in (-1, "-5", "1.5", 1.5, True, False, "", "abc"):
             with self.subTest(field="optimizer_step", bad=bad):
                 with self.assertRaises(ValueError):
@@ -105,20 +140,48 @@ class CheckpointMetadataUnitTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ckpt_meta.resolve(flops=bad)
 
-    def test_invalid_meta_entries_rejected(self):
-        for bad in (
-            "no_equals",
-            "=value",
-            "bad key=value",
-            "-leading-dash=1",
-            "optimizer_step=10",
-            "consumed_tokens=10",
-            "flops=1.0",
-            "meta=foo",
-        ):
+    def test_invalid_meta_keys_rejected(self):
+        for bad in ("no_equals", "=value", "bad key=value", "-leading-dash=1"):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError):
                     ckpt_meta.resolve(meta=[bad])
+
+    def test_validate_accepts_arbitrary_json_keys_and_rejects_non_finite_floats(self):
+        arbitrary = {
+            "custom_step": 42,
+            "training_hours": 18.5,
+            "stage": "rl",
+            "is_ema": True,
+            "nested": {"lr": 1e-5, "warmup": 100},
+        }
+        self.assertEqual(ckpt_meta.validate(arbitrary), arbitrary)
+        with self.assertRaises(ValueError):
+            ckpt_meta.validate({"bad": float("nan")})
+        with self.assertRaises(ValueError):
+            ckpt_meta.validate({"bad key": 1})
+
+    def test_to_cli_args_round_trips_losslessly(self):
+        original = {
+            "optimizer_step": 12000,
+            "consumed_tokens": 50000,
+            "flops": 1.5e22,
+            "epoch": 3,
+            "lr": 1e-5,
+            "is_ema": True,
+            "stage": "sft",
+            "numeric_string": "12345",
+            "leading_zero": "0019374",
+            "tags": ["a", "b"],
+        }
+        argv = ckpt_meta.to_cli_args(original)
+        parser = argparse.ArgumentParser()
+        ckpt_meta.add_cli_args(parser)
+        parsed = ckpt_meta.from_cli_args(parser.parse_args(argv))
+        self.assertEqual(parsed, original)
+        self.assertIs(type(parsed["numeric_string"]), str)
+        self.assertIs(type(parsed["leading_zero"]), str)
+        self.assertIs(type(parsed["is_ema"]), bool)
+        self.assertIs(type(parsed["epoch"]), int)
 
     def test_save_load_merge_and_find(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -129,9 +192,7 @@ class CheckpointMetadataUnitTest(unittest.TestCase):
 
             data = ckpt_meta.resolve(
                 optimizer_step=5000,
-                consumed_tokens=1000000,
-                flops=2.5e20,
-                meta=["stage=sft", "branch=main"],
+                meta=["samples_seen=1000000", "training_hours=12.5", "stage=sft", "branch=main"],
             )
             saved = ckpt_meta.save(tmp_path / "run", data)
             self.assertEqual(Path(saved), tmp_path / "run" / ckpt_meta.FILENAME)
@@ -147,35 +208,34 @@ class CheckpointMetadataUnitTest(unittest.TestCase):
                 merged,
                 {
                     "optimizer_step": 6000,
-                    "consumed_tokens": 1000000,
-                    "flops": 2.5e20,
-                    "meta": {"stage": "rl", "branch": "main", "seed": "42"},
+                    "samples_seen": 1000000,
+                    "training_hours": 12.5,
+                    "stage": "rl",
+                    "branch": "main",
+                    "seed": 42,
                 },
             )
 
-    def test_validate_rejects_unknown_keys(self):
-        with self.assertRaises(ValueError):
-            ckpt_meta.validate({"optimizer_step": 1, "extra_field": 2})
-
-    def test_cli_roundtrip_and_persistence(self):
+    def test_cli_roundtrip_and_persistence_with_file_and_overrides(self):
         with tempfile.TemporaryDirectory() as tmp:
-            out1 = Path(tmp) / "out1"
-            out2 = Path(tmp) / "out2"
+            tmp_path = Path(tmp)
+            src_file = tmp_path / "input_meta.json"
+            src_file.write_text(json.dumps({"samples_seen": 500000, "stage": "pretrain", "lr": 3e-4}))
+            out1 = tmp_path / "out1"
+            out2 = tmp_path / "out2"
             res = subprocess.run(
                 [
                     sys.executable,
                     "-m",
                     "scripts.common.checkpoint_metadata",
-                    "--optimizer-step",
-                    "4200",
-                    "--consumed-tokens",
-                    "987654321",
-                    "--flops",
-                    "3.14e21",
+                    "--checkpoint-metadata",
+                    str(src_file),
                     "--meta",
                     "stage=sft",
                     "--meta",
-                    "dataset=mix-v2",
+                    "epoch=2",
+                    "--optimizer-step",
+                    "4200",
                     "--format",
                     "json",
                 ],
@@ -185,10 +245,16 @@ class CheckpointMetadataUnitTest(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             payload = json.loads(res.stdout)
-            self.assertEqual(payload["optimizer_step"], 4200)
-            self.assertEqual(payload["consumed_tokens"], 987654321)
-            self.assertEqual(payload["flops"], 3.14e21)
-            self.assertEqual(payload["meta"], {"stage": "sft", "dataset": "mix-v2"})
+            self.assertEqual(
+                payload,
+                {
+                    "samples_seen": 500000,
+                    "stage": "sft",
+                    "lr": 3e-4,
+                    "epoch": 2,
+                    "optimizer_step": 4200,
+                },
+            )
 
             persist = subprocess.run(
                 [
@@ -225,13 +291,17 @@ class CheckpointMetadataUnitTest(unittest.TestCase):
 
 
 class WandbMetadataUploadTest(unittest.TestCase):
-    def test_apply_to_wandb_run_records_config_log_and_summary(self):
-        run = _FakeRun(initial_config={"meta": {"existing": "keep"}})
+    def test_apply_to_wandb_run_logs_all_numeric_fields_and_records_all_in_config(self):
+        run = _FakeRun(initial_config={"extra": {"keep": 1}})
         metadata = ckpt_meta.resolve(
-            optimizer_step=15000,
-            consumed_tokens=20000000000,
-            flops=4.2e22,
-            meta=["stage=dpo"],
+            meta=[
+                "epoch=3",
+                "samples_seen=2000000",
+                "learning_rate=1e-5",
+                "is_ema=true",
+                "stage=dpo",
+                'extra={"added": 2}',
+            ],
         )
         ckpt_meta.apply_to_wandb_run(run, metadata)
 
@@ -241,25 +311,29 @@ class WandbMetadataUploadTest(unittest.TestCase):
         self.assertEqual(
             updated,
             {
-                "optimizer_step": 15000,
-                "consumed_tokens": 20000000000,
-                "flops": 4.2e22,
-                "meta": {"existing": "keep", "stage": "dpo"},
+                "epoch": 3,
+                "samples_seen": 2000000,
+                "learning_rate": 1e-5,
+                "is_ema": True,
+                "stage": "dpo",
+                "extra": {"keep": 1, "added": 2},
             },
         )
+        # Every numeric (non-bool) field is logged and written to summary; strings/bools/dicts are not.
         self.assertEqual(
             run.logged,
-            [{"optimizer_step": 15000, "consumed_tokens": 20000000000, "flops": 4.2e22}],
+            [{"epoch": 3, "samples_seen": 2000000, "learning_rate": 1e-5}],
         )
-        self.assertEqual(run.summary["optimizer_step"], 15000)
-        self.assertEqual(run.summary["consumed_tokens"], 20000000000)
-        self.assertEqual(run.summary["flops"], 4.2e22)
-        self.assertNotIn("meta", run.summary)
+        self.assertEqual(
+            run.summary,
+            {"epoch": 3, "samples_seen": 2000000, "learning_rate": 1e-5},
+        )
 
-    def test_apply_to_wandb_run_meta_only_updates_config_without_numeric_log(self):
+    def test_apply_to_wandb_run_non_numeric_only_updates_config_without_numeric_log(self):
         run = _FakeRun()
-        ckpt_meta.apply_to_wandb_run(run, {"meta": {"stage": "sft"}})
-        self.assertEqual(run.config["meta"], {"stage": "sft"})
+        ckpt_meta.apply_to_wandb_run(run, {"stage": "sft", "is_ema": True})
+        self.assertEqual(run.config["stage"], "sft")
+        self.assertEqual(run.config["is_ema"], True)
         self.assertEqual(run.logged, [])
         self.assertEqual(run.summary, {})
 
@@ -270,12 +344,12 @@ class WandbMetadataUploadTest(unittest.TestCase):
         self.assertEqual(run.logged, [])
         self.assertEqual(run.summary, {})
 
-    def test_upload_multi_model_results_applies_checkpoint_metadata(self):
+    def test_upload_multi_model_results_logs_arbitrary_numeric_metadata_in_same_step_as_metrics(self):
         fake_run = _FakeRun()
         model_eval = ModelEvaluation(
             model_name="chonk-iter-1000",
             tasks=[Task(task_name="gsm8k", metrics=[Metric(name="acc", score=0.75)], samples=[])],
-            checkpoint_metadata={"optimizer_step": 1000, "meta": {"stage": "sft"}},
+            checkpoint_metadata={"epoch": 2, "stage": "sft"},
         )
         with (
             mock.patch.object(wandb_alignment_utils.wandb, "init", return_value=fake_run),
@@ -287,75 +361,80 @@ class WandbMetadataUploadTest(unittest.TestCase):
                 model_evaluations=[model_eval],
                 main_metrics=["gsm8k/acc"],
                 eval_duration=60,
-                checkpoint_metadata={"flops": 1.2e21, "meta": {"tag": "eval1"}},
+                checkpoint_metadata={"learning_rate": 1e-5, "tag": "eval1"},
             )
-        self.assertEqual(fake_run.config["optimizer_step"], 1000)
-        self.assertEqual(fake_run.config["flops"], 1.2e21)
-        self.assertEqual(fake_run.config["meta"], {"stage": "sft", "tag": "eval1"})
-        self.assertEqual(fake_run.summary["optimizer_step"], 1000)
-        self.assertEqual(fake_run.summary["flops"], 1.2e21)
-        # Numeric checkpoint metadata is logged in the same W&B step as the task metrics.
-        self.assertIn({"gsm8k/acc": 0.75, "optimizer_step": 1000, "flops": 1.2e21}, fake_run.logged)
+        self.assertEqual(fake_run.config["epoch"], 2)
+        self.assertEqual(fake_run.config["learning_rate"], 1e-5)
+        self.assertEqual(fake_run.config["stage"], "sft")
+        self.assertEqual(fake_run.config["tag"], "eval1")
+        self.assertEqual(fake_run.summary["epoch"], 2)
+        self.assertEqual(fake_run.summary["learning_rate"], 1e-5)
+        self.assertNotIn("stage", fake_run.summary)
+        # All numeric metadata fields are logged in the same W&B step as the task metrics.
+        self.assertIn({"gsm8k/acc": 0.75, "epoch": 2, "learning_rate": 1e-5}, fake_run.logged)
 
     def test_uploaders_auto_discover_and_overlay_metadata(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            # 1. lm-eval: run_root/checkpoint_metadata.json found from run_root/harness/eval_123
             lm_run = root / "lm_run"
             lm_eval_dir = lm_run / "harness" / "eval_123"
             lm_eval_dir.mkdir(parents=True)
-            ckpt_meta.save(lm_run, {"optimizer_step": 500, "meta": {"stage": "sft"}})
+            ckpt_meta.save(lm_run, {"epoch": 1, "stage": "sft"})
             self.assertEqual(
                 ckpt_meta.find_in_dirs(*update_wandb_alignment._search_dirs(lm_eval_dir)),
-                {"optimizer_step": 500, "meta": {"stage": "sft"}},
+                {"epoch": 1, "stage": "sft"},
             )
-            # Eval-dir file takes precedence over run_root file
-            ckpt_meta.save(lm_eval_dir, {"optimizer_step": 550})
+            ckpt_meta.save(lm_eval_dir, {"epoch": 2})
             self.assertEqual(
                 ckpt_meta.find_in_dirs(*update_wandb_alignment._search_dirs(lm_eval_dir)),
-                {"optimizer_step": 550},
+                {"epoch": 2},
             )
 
-            # 2. tau2: <workdir>/checkpoint_metadata.json found from tau2-data/simulations/<run>/results.json
             tau2_dir = root / "tau2_run"
             tau2_results = tau2_dir / "tau2-data" / "simulations" / "retail-1" / "results.json"
             tau2_results.parent.mkdir(parents=True)
             tau2_results.write_text("{}")
-            ckpt_meta.save(tau2_dir, {"consumed_tokens": 99999})
+            ckpt_meta.save(tau2_dir, {"samples_seen": 99999})
             self.assertEqual(
                 ckpt_meta.find_in_dirs(*update_wandb_tau2._search_dirs(tau2_results)),
-                {"consumed_tokens": 99999},
+                {"samples_seen": 99999},
             )
 
-            # 3. inspect: parent dir of .eval log
             inspect_dir = root / "inspect_run"
             inspect_dir.mkdir()
             log_file = inspect_dir / "run.eval"
             log_file.write_text("")
-            ckpt_meta.save(inspect_dir, {"flops": 2.0e20})
+            ckpt_meta.save(inspect_dir, {"training_hours": 4.5})
             self.assertEqual(
                 ckpt_meta.find_in_dirs(*update_wandb_inspect._search_dirs([log_file])),
-                {"flops": 2.0e20},
+                {"training_hours": 4.5},
             )
 
-            # 4. CLI overlay over discovered file
             parser = argparse.ArgumentParser()
             ckpt_meta.add_cli_args(parser, include_file=True)
-            args = parser.parse_args(["--optimizer-step", "777", "--meta", "branch=exp"])
+            args = parser.parse_args(["--meta", "epoch=5", "--meta", "branch=exp"])
             resolved = ckpt_meta.from_cli_args(args, search_dirs=(lm_run,))
-            self.assertEqual(
-                resolved,
-                {"optimizer_step": 777, "meta": {"stage": "sft", "branch": "exp"}},
-            )
+            self.assertEqual(resolved, {"epoch": 5, "stage": "sft", "branch": "exp"})
 
     def test_uploaders_pass_discovered_metadata_to_upload_multi_model_results(self):
         dummy_eval = ModelEvaluation(
             model_name="m",
-            tasks=[Task(task_name="t", metrics=[Metric(name="accuracy", score=0.5), Metric(name="overall", score=0.5), Metric(name="reward", score=0.5), Metric(name="pass^1", score=0.5)], samples=[])],
+            tasks=[
+                Task(
+                    task_name="t",
+                    metrics=[
+                        Metric(name="accuracy", score=0.5),
+                        Metric(name="overall", score=0.5),
+                        Metric(name="reward", score=0.5),
+                        Metric(name="pass^1", score=0.5),
+                    ],
+                    samples=[],
+                )
+            ],
         )
         with tempfile.TemporaryDirectory() as tmp:
             work_dir = Path(tmp)
-            expected = {"optimizer_step": 42, "consumed_tokens": 1000, "flops": 1.0e18, "meta": {"stage": "rl"}}
+            expected = {"epoch": 4, "samples_seen": 1000, "learning_rate": 2e-5, "stage": "rl"}
             ckpt_meta.save(work_dir, expected)
 
             with (
@@ -414,11 +493,11 @@ class WandbMetadataUploadTest(unittest.TestCase):
             (eval_dir / "results_2026-01-01T00-00-00.json").write_text(
                 json.dumps({"results": {"gsm8k": {"acc,none": 0.8}}})
             )
-            ckpt_meta.save(model_dir, {"optimizer_step": 2500, "meta": {"stage": "sft"}})
+            ckpt_meta.save(model_dir, {"epoch": 3, "stage": "sft"})
 
             evals = update_wandb_all_models.scan_all_models(logs_root)
             self.assertEqual(len(evals), 1)
-            self.assertEqual(evals[0].checkpoint_metadata, {"optimizer_step": 2500, "meta": {"stage": "sft"}})
+            self.assertEqual(evals[0].checkpoint_metadata, {"epoch": 3, "stage": "sft"})
 
 
 class LaunchersCheckpointMetadataTest(unittest.TestCase):
@@ -463,13 +542,17 @@ class LaunchersCheckpointMetadataTest(unittest.TestCase):
             env=env,
         )
 
-    def test_all_launchers_accept_valid_checkpoint_metadata_in_preflight(self):
+    def test_all_launchers_accept_arbitrary_metadata_and_file_in_preflight(self):
+        meta_file = self.root / "input_checkpoint_meta.json"
+        meta_file.write_text(json.dumps({"samples_seen": 100000, "training_run": "apertus2"}))
         meta_flags = [
+            "--checkpoint-metadata", str(meta_file),
             "--optimizer-step", "12000",
             "--consumed-tokens", "50000000000",
             "--flops", "1.5e22",
+            "--meta", "epoch=3",
+            "--meta", "learning_rate=1e-5",
             "--meta", "stage=sft",
-            "--meta", "run=apertus2",
         ]
         for runner in self.PREFLIGHT_RUNNERS:
             with self.subTest(runner=runner):
@@ -488,7 +571,7 @@ class LaunchersCheckpointMetadataTest(unittest.TestCase):
                 ["--consumed-tokens", "not-an-int"],
                 ["--flops", "nan"],
                 ["--meta", "missing_equals"],
-                ["--meta", "optimizer_step=1"],
+                ["--checkpoint-metadata", str(self.root / "does_not_exist.json")],
             ):
                 with self.subTest(runner=runner, bad_args=bad_args):
                     res = self._run_preflight(runner, *bad_args)
@@ -502,7 +585,7 @@ class LaunchersCheckpointMetadataTest(unittest.TestCase):
                 str(self.root / "scripts/aaii/run_gdpval.sh"),
                 "--model", "m",
                 "--sandbox-backend", "local",
-                "--optimizer-step", "-1",
+                "--meta", "missing_equals",
             ],
             cwd=self.root,
             capture_output=True,
@@ -510,9 +593,9 @@ class LaunchersCheckpointMetadataTest(unittest.TestCase):
             timeout=60,
         )
         self.assertNotEqual(res.returncode, 0)
-        self.assertIn("optimizer_step", res.stderr)
+        self.assertIn("--meta", res.stderr)
 
-    def test_lm_eval_orchestrator_persists_checkpoint_metadata(self):
+    def test_lm_eval_orchestrator_persists_arbitrary_checkpoint_metadata(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             artifacts_dir = tmp_path / "artifacts"
@@ -521,12 +604,12 @@ class LaunchersCheckpointMetadataTest(unittest.TestCase):
             sbatch = fake_bin / "sbatch"
             sbatch.write_text("#!/bin/bash\necho 99999\n")
             sbatch.chmod(0o755)
-            # Copy requirements/lm-eval-harness.txt so _eval_pinned_harness_commit works.
             req_dir = self.root / "requirements"
             req_dir.mkdir(exist_ok=True)
             shutil.copy(REPO_ROOT / "requirements/lm-eval-harness.txt", req_dir / "lm-eval-harness.txt")
             shutil.copy(REPO_ROOT / "requirements/lm-eval-runtime.lock", req_dir / "lm-eval-runtime.lock")
 
+            expected = {"epoch": 3, "samples_seen": 123456, "learning_rate": 1e-5, "stage": "sft"}
             env = {
                 **os.environ,
                 "PATH": f"{fake_bin}:{os.environ['PATH']}",
@@ -539,13 +622,11 @@ class LaunchersCheckpointMetadataTest(unittest.TestCase):
                 "API_MODEL_NAME": "test-ckpt",
                 "EVAL_FAILURE_POLICY": "fail-fast",
                 "SBATCH_SCRIPT": "scripts/lm_eval_harness/run_lm_eval.sbatch",
-                "CHECKPOINT_METADATA_JSON": json.dumps(
-                    {"optimizer_step": 8000, "consumed_tokens": 123456, "flops": 5e20, "meta": {"stage": "sft"}}
-                ),
+                "CHECKPOINT_METADATA_JSON": json.dumps(expected),
             }
             script = (
                 "set -euo pipefail\n"
-                "LAUNCH_ARGV=(single --task gsm8k --model test-ckpt --optimizer-step 8000)\n"
+                "LAUNCH_ARGV=(single --task gsm8k --model test-ckpt --meta epoch=3)\n"
                 "source scripts/lm_eval_harness/evaluation_orchestrator.sh\n"
                 "submit_evaluation test-ckpt test-ckpt\n"
                 "echo FILE=$CHECKPOINT_METADATA_FILE\n"
@@ -561,12 +642,9 @@ class LaunchersCheckpointMetadataTest(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             meta_file = artifacts_dir / "test-ckpt" / "results" / "lm_eval" / "apertus" / "test-proj" / "test-ckpt" / ckpt_meta.FILENAME
             self.assertTrue(meta_file.is_file(), f"Expected {meta_file}; output:\n{res.stdout}\n{res.stderr}")
-            self.assertEqual(
-                json.loads(meta_file.read_text()),
-                {"optimizer_step": 8000, "consumed_tokens": 123456, "flops": 5e20, "meta": {"stage": "sft"}},
-            )
+            self.assertEqual(json.loads(meta_file.read_text()), expected)
 
-    def test_harbor_evalscope_bfcl_persist_metadata_and_pass_to_wandb_uploader(self):
+    def test_harbor_evalscope_bfcl_persist_arbitrary_metadata_and_pass_to_wandb_uploader(self):
         cases = [
             (
                 "harbor",
@@ -619,10 +697,10 @@ class LaunchersCheckpointMetadataTest(unittest.TestCase):
                         str(self.root / script),
                         *base_args,
                         "--out-dir", str(out_dir),
-                        "--optimizer-step", "3200",
-                        "--consumed-tokens", "9000000",
-                        "--flops", "2.5e21",
+                        "--meta", "epoch=3",
+                        "--meta", "learning_rate=1e-5",
                         "--meta", "stage=sft",
+                        "--optimizer-step", "3200",
                     ],
                     cwd=self.root,
                     env=env,
@@ -635,7 +713,7 @@ class LaunchersCheckpointMetadataTest(unittest.TestCase):
                 self.assertTrue(meta_file.is_file())
                 self.assertEqual(
                     json.loads(meta_file.read_text()),
-                    {"optimizer_step": 3200, "consumed_tokens": 9000000, "flops": 2.5e21, "meta": {"stage": "sft"}},
+                    {"epoch": 3, "learning_rate": 1e-5, "stage": "sft", "optimizer_step": 3200},
                 )
                 calls = invocations.read_text().splitlines()
                 upload_calls = [c for c in calls if uploader_mod in c]
@@ -644,7 +722,7 @@ class LaunchersCheckpointMetadataTest(unittest.TestCase):
 
 
 class SuitesCheckpointMetadataTest(unittest.TestCase):
-    def test_suites_commands_forwards_checkpoint_metadata_to_all_frameworks(self):
+    def test_suites_commands_forwards_arbitrary_checkpoint_metadata_to_all_frameworks(self):
         suite = {
             "name": "meta-test",
             "title": "Meta test",
@@ -665,7 +743,7 @@ class SuitesCheckpointMetadataTest(unittest.TestCase):
                 }
             },
         }
-        metadata = {"optimizer_step": 1000, "consumed_tokens": 50000, "flops": 1.2e20, "meta": {"stage": "sft"}}
+        metadata = {"optimizer_step": 1000, "epoch": 3, "learning_rate": 1e-5, "stage": "sft"}
         with tempfile.TemporaryDirectory() as tmp:
             rows = suites.commands(
                 suite,
@@ -679,15 +757,17 @@ class SuitesCheckpointMetadataTest(unittest.TestCase):
             argv = row["argv"]
             self.assertIn("--optimizer-step", argv, row["framework"])
             self.assertEqual(argv[argv.index("--optimizer-step") + 1], "1000")
-            self.assertEqual(argv[argv.index("--consumed-tokens") + 1], "50000")
-            self.assertEqual(argv[argv.index("--flops") + 1], str(1.2e20))
-            self.assertEqual(argv[argv.index("--meta") + 1], "stage=sft")
+            self.assertIn("epoch=3", argv)
+            self.assertIn("learning_rate=1e-05", argv)
+            self.assertIn("stage=sft", argv)
             # For Inspect with repeats, metadata flags must come BEFORE "--".
             if "--" in argv:
                 self.assertLess(argv.index("--meta"), argv.index("--"))
 
-    def test_suites_cli_run_and_serve_only_rejection(self):
+    def test_suites_cli_run_with_file_and_meta_and_serve_only_rejection(self):
         with tempfile.TemporaryDirectory() as tmp:
+            meta_file = Path(tmp) / "meta.json"
+            meta_file.write_text(json.dumps({"samples_seen": 750000, "stage": "pretrain"}))
             buf = io.StringIO()
             with redirect_stdout(buf):
                 code = suites.main([
@@ -695,21 +775,23 @@ class SuitesCheckpointMetadataTest(unittest.TestCase):
                     "--model", "apertus-1.5-8b=apertus-1.5-8b",
                     "--api-base-url", "http://127.0.0.1:8000/v1",
                     "--artifacts-dir", tmp,
-                    "--optimizer-step", "2000",
-                    "--meta", "stage=pretrain",
+                    "--checkpoint-metadata", str(meta_file),
+                    "--meta", "epoch=2",
                 ])
             self.assertEqual(code, 0)
-            self.assertIn("--optimizer-step 2000", buf.getvalue())
+            self.assertIn("--meta samples_seen=750000", buf.getvalue())
+            self.assertIn("--meta epoch=2", buf.getvalue())
             self.assertIn("--meta stage=pretrain", buf.getvalue())
 
             # --serve-only must reject checkpoint metadata row options.
-            code = suites.main([
-                "serve", "multimodal/smoke",
-                "--setup", "apertus-1.5-8b",
-                "--serve-only",
-                "--optimizer-step", "2000",
-            ])
-            self.assertEqual(code, 1)
+            for flag_args in (["--meta", "epoch=2"], ["--checkpoint-metadata", str(meta_file)]):
+                code = suites.main([
+                    "serve", "multimodal/smoke",
+                    "--setup", "apertus-1.5-8b",
+                    "--serve-only",
+                    *flag_args,
+                ])
+                self.assertEqual(code, 1)
 
 
 if __name__ == "__main__":

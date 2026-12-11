@@ -75,10 +75,10 @@
 #   --wandb-project <project>  WANDB_PROJECT; default apertus/e-p-t-pool).
 #                              Uploaded whenever a W&B key is available, like lm-eval-harness runs.
 #   --no-wandb                 Don't upload (also WANDB_MODE=disabled), e.g. for a smoke test.
-#   --optimizer-step <int>, --consumed-tokens <int>, --flops <float>, --meta <key=value>
-#                              Optional checkpoint metadata (repeatable --meta): persisted to
-#                              <out-dir>/checkpoint_metadata.json and logged to W&B
-#                              (scripts/common/checkpoint_metadata.py).
+#   --meta <key=value>, --checkpoint-metadata <file>, --optimizer-step <int>, --consumed-tokens <int>, --flops <float>
+#                              Optional arbitrary checkpoint metadata (repeatable --meta; numeric values
+#                              keep their type): persisted to <out-dir>/checkpoint_metadata.json and
+#                              logged to W&B (scripts/common/checkpoint_metadata.py).
 #   --temperature V, --top-p V, --top-k V, --min-p V, --repetition-penalty V
 #                              Sampling of the model under test (defaults: configs/sampling_defaults.json,
 #                              0.6 / 0.95; 'none' leaves one out). Passed as Inspect's own --temperature,
@@ -187,7 +187,7 @@ while (( $# > 0 )); do
         --enable-thinking) THINKING_ENABLE_FLAG=--enable-thinking; shift ;;
         --no-enable-thinking) THINKING_ENABLE_FLAG=--no-enable-thinking; shift ;;
         --reasoning-effort) THINKING_EFFORT_FLAG=$2; shift 2 ;;
-        --optimizer-step|--consumed-tokens|--flops|--meta) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
+        --optimizer-step|--consumed-tokens|--flops|--meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         --) shift; EXTRA_ARGS+=("$@"); break ;;
         *) die "Unknown argument: $1 (see --help)" ;;

@@ -82,10 +82,10 @@
 #                                                  (docs/results.md); without it, a notice and no records.
 #   --out-dir <path>           Where the run's data view and results go (default:
 #                               <run folder>/results/tau2/<job id, or the date and time>).
-#   --optimizer-step <int>, --consumed-tokens <int>, --flops <float>, --meta <key=value>
-#                              Optional checkpoint metadata (repeatable --meta): persisted to
-#                              <out-dir>/checkpoint_metadata.json (also picked up by
-#                              scripts/results/update_wandb_tau2.py; scripts/common/checkpoint_metadata.py).
+#   --meta <key=value>, --checkpoint-metadata <file>, --optimizer-step <int>, --consumed-tokens <int>, --flops <float>
+#                              Optional arbitrary checkpoint metadata (repeatable --meta; numeric values
+#                              keep their type): persisted to <out-dir>/checkpoint_metadata.json (also
+#                              picked up by scripts/results/update_wandb_tau2.py; scripts/common/checkpoint_metadata.py).
 #   --cache-dir <path>         Outside the image: where checkouts live (default:
 #                               ${EVAL_ENV_CACHE_ROOT:-$SCRATCH/eval-envs}/tau2-upstream,
 #                               ~/.cache/evals-post-train/eval-envs/tau2-upstream without $SCRATCH).
@@ -177,7 +177,7 @@ while (( $# > 0 )); do
         --artifacts-dir) export ARTIFACTS_DIR=$2; shift 2 ;;
         --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
         --model-id) EEE_MODEL_ID=$2; shift 2 ;;
-        --optimizer-step|--consumed-tokens|--flops|--meta) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
+        --optimizer-step|--consumed-tokens|--flops|--meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         --) shift; EXTRA_ARGS+=("$@"); break ;;
         *) die "Unknown argument: $1 (see --help)" ;;

@@ -11,7 +11,7 @@ Results are uploaded to W&B after evaluation completes (or after aggregation for
 - **`main_results`** table: summary metrics specified in the `*_main_table.txt` config
 - **Flat metrics**: all task metrics logged as `task_name/metric_name`
 - **`eval_duration`**: evaluation-only runtime for a direct/fail-fast evaluation; chunk aggregation sums the runtimes recorded by completed chunks (an explicit `EVAL_DURATION` overrides this for legacy recovery)
-- **Checkpoint metadata** (optional, [checkpoint-metadata.md](checkpoint-metadata.md)): when `--optimizer-step`, `--consumed-tokens`, `--flops`, or `--meta key=value` is passed (or persisted in `checkpoint_metadata.json`), all provided fields are recorded in `wandb.config`, and numeric fields (`optimizer_step`, `consumed_tokens`, `flops`) are also logged to `wandb.log` and `wandb.summary`
+- **Checkpoint metadata** (optional, [checkpoint-metadata.md](checkpoint-metadata.md)): when `--meta key=value`, `--checkpoint-metadata <file>`, or convenience flags (`--optimizer-step`, `--consumed-tokens`, `--flops`) are passed (or persisted in `checkpoint_metadata.json`), all provided fields are recorded in `wandb.config`, and all numeric fields are also logged to `wandb.log` and `wandb.summary`
 
 Because *every* flat metric is uploaded, not just the `*_main_table.txt` subset, the
 [thinking metrics](lm-eval-harness.md#thinking--reasoning-metrics) reach W&B as `task_name/thinking_format_correct`
@@ -76,7 +76,7 @@ python -m scripts.results.update_wandb_all_models \
   --logs_root /path/to/eval-logs
 ```
 
-To upload a finished Inspect AI, Harbor or EvalScope run afterwards (e.g. one run with `--no-wandb`), run the framework's module from that framework's environment: `scripts.results.update_wandb_inspect`, `update_wandb_harbor` or `update_wandb_evalscope` (see [inspect-ai.md](inspect-ai.md), [harbor.md](harbor.md), [evalscope.md](evalscope.md)). Every uploader auto-discovers `checkpoint_metadata.json` in the run output directory and also accepts `--checkpoint-metadata <path>`, `--optimizer-step`, `--consumed-tokens`, `--flops`, and `--meta key=value` ([checkpoint-metadata.md](checkpoint-metadata.md)).
+To upload a finished Inspect AI, Harbor or EvalScope run afterwards (e.g. one run with `--no-wandb`), run the framework's module from that framework's environment: `scripts.results.update_wandb_inspect`, `update_wandb_harbor` or `update_wandb_evalscope` (see [inspect-ai.md](inspect-ai.md), [harbor.md](harbor.md), [evalscope.md](evalscope.md)). Every uploader auto-discovers `checkpoint_metadata.json` in the run output directory and also accepts `--meta key=value`, `--checkpoint-metadata <path>`, and convenience flags (`--optimizer-step`, `--consumed-tokens`, `--flops`) ([checkpoint-metadata.md](checkpoint-metadata.md)).
 
 ---
 
