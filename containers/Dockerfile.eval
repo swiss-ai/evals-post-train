@@ -2,7 +2,9 @@
 # package a run needs. lm-evaluation-harness, apertus-common and IFEval's scorer are not in it: each
 # job fetches the commits in requirements/lm-eval-harness.txt, requirements/apertus2.txt and
 # requirements/inspect-ifeval.txt (scripts/common/pinned_repo.sh, once per commit), so bumping them
-# needs no new image; their dependencies are in the locks below. The image sets
+# needs no new image; their dependencies are in the locks below. Nor is upstream tau2-bench
+# (requirements/tau2-upstream.commit): scripts/custom/run_tau2_bench.sh installs it with upstream's own
+# uv.lock, once per commit, with the image's git, uv and Python 3.12. The image sets
 # EVAL_PREBUILT_ENV=1, which makes the launcher skip the environment-preparation job
 # and run_lm_eval.sbatch / run_inspect_eval.sh use this environment as is.
 #
@@ -102,23 +104,6 @@ RUN python -m venv /opt/harbor-venv \
     && /opt/harbor-adapters/multi-swe-bench/bin/pip install --no-cache-dir -r /tmp/requirements/harbor-adapters.lock \
     && /opt/harbor-adapters/multi-swe-bench/bin/multi-swe-bench --help >/dev/null
 
-# tau2-bench as upstream ships it (scripts/custom/run_tau2_bench.sh, which uses it from here instead of
-# installing at run time): its checkout at the commit requirements/tau2-upstream.commit pins, with the
-# dependencies of upstream's own uv.lock in its .venv (the image's Python 3.12, no downloads).
-FROM base AS tau2-upstream-env
-COPY requirements/tau2-upstream.commit /tmp/requirements/
-RUN set -- $(grep -vE '^[[:space:]]*(#|$)' /tmp/requirements/tau2-upstream.commit) \
-    && test "$#" -eq 2 \
-    && git init --quiet /opt/tau2-upstream \
-    && git -C /opt/tau2-upstream fetch --quiet --depth 1 https://github.com/sierra-research/tau2-bench.git "$2" \
-    && git -C /opt/tau2-upstream checkout --quiet FETCH_HEAD \
-    && test "$(git -C /opt/tau2-upstream rev-parse HEAD)" = "$2" \
-    && rm -rf /opt/tau2-upstream/.git \
-    && (cd /opt/tau2-upstream && UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-cache --extra knowledge --python 3.12) \
-    && grep -vE '^[[:space:]]*(#|$)' /tmp/requirements/tau2-upstream.commit > /opt/tau2-upstream.ref \
-    && TAU2_DATA_DIR=/opt/tau2-upstream/data /opt/tau2-upstream/.venv/bin/python -c "import tau2" \
-    && /opt/tau2-upstream/.venv/bin/tau2 --help >/dev/null
-
 # GDPval-AA (run_gdpval.sh) in its own: the Stirrup agent, the dataset download and
 # the judge-panel clients.
 FROM base AS gdpval-env
@@ -149,8 +134,6 @@ COPY --from=evalscope-env /opt/swe-bench-pro-os.commit /opt/swe-bench-pro-os.com
 COPY --from=bfcl-env /opt/bfcl-venv /opt/bfcl-venv
 COPY --from=harbor-env /opt/harbor-venv /opt/harbor-venv
 COPY --from=harbor-env /opt/harbor-adapters /opt/harbor-adapters
-COPY --from=tau2-upstream-env /opt/tau2-upstream /opt/tau2-upstream
-COPY --from=tau2-upstream-env /opt/tau2-upstream.ref /opt/tau2-upstream.ref
 COPY --from=gdpval-env /opt/gdpval-venv /opt/gdpval-venv
 COPY --from=chisel-env /opt/chisel /opt/chisel
 
@@ -163,8 +146,6 @@ ENV PATH=/opt/lm-eval-venv/bin:$PATH \
     BFCL_VENV=/opt/bfcl-venv \
     HARBOR_VENV=/opt/harbor-venv \
     HARBOR_ADAPTERS_ROOT=/opt/harbor-adapters \
-    TAU2_UPSTREAM_DIR=/opt/tau2-upstream \
-    TAU2_UPSTREAM_REF_FILE=/opt/tau2-upstream.ref \
     GDPVAL_VENV=/opt/gdpval-venv \
     CHISEL_DIR=/opt/chisel
 

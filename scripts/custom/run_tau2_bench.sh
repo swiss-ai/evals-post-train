@@ -7,12 +7,12 @@
 # is the version. The model under test is reached the way run_inspect_eval.sh reaches its model;
 # the defaults are plain tau2-bench's (nothing of any leaderboard's protocol).
 #
-# In the prebuilt image (containers/Dockerfile.eval, EVAL_PREBUILT_ENV=1) the tau2-bench checkout and its
-# dependencies are baked in at the ref of requirements/tau2-upstream.commit: nothing is installed or
-# downloaded, and --git-ref must name that ref. Elsewhere the ref is checked out into a cache keyed by its
-# commit and `uv sync --frozen --extra knowledge` installs upstream's locked dependencies into the
-# checkout's own .venv (Python 3.12); that needs git, uv and network access the first time a commit is used.
-# Either way tau2 reads its data through a writable view in --out-dir and writes its results there.
+# The ref (default: requirements/tau2-upstream.commit, whose commit is used without a lookup) is checked
+# out into a cache keyed by its commit, and `uv sync --frozen --extra knowledge` installs upstream's locked
+# dependencies into the checkout's own .venv (Python 3.12): once per commit, by the first run, which needs
+# git, uv and network access; later runs reuse it. The prebuilt image (containers/Dockerfile.eval,
+# EVAL_PREBUILT_ENV=1) does the same with its own Python, so a bump needs no new image. tau2 reads its data
+# through a writable view in --out-dir and writes its results there.
 #
 # Usage:
 #   scripts/custom/run_tau2_bench.sh --domain <domain> --model <model> [--api-base-url <url>] [options]
@@ -71,9 +71,9 @@
 #   --enable-thinking, --no-enable-thinking, --reasoning-effort <level>
 #                              Thinking and reasoning effort of the agent model (scripts/common/thinking.py).
 #                              The user simulator never gets them (--user-llm-args does).
-#   --git-ref <ref>            tau2-bench tag, branch or full commit (default: v2.0.0). In the prebuilt
-#                               image only the ref (or commit) baked in is accepted.
-#   --repo <url>               Repository the ref is looked up in (default: upstream; not in the image).
+#   --git-ref <ref>            tau2-bench tag, branch or full commit (default: the ref of
+#                               requirements/tau2-upstream.commit, v2.0.0).
+#   --repo <url>               Repository the ref is looked up in (default: upstream).
 #   --save-to <name>           tau2's run name, the results subdirectory (default: <domain>-<date and time>, a new
 #                               run each time). Giving the name of an earlier run resumes it (--auto-resume):
 #                               only with the same domain, model and options, else tau2 refuses.
@@ -82,7 +82,7 @@
 #                                                  (docs/results.md); without it, a notice and no records.
 #   --out-dir <path>           Where the run's data view and results go (default:
 #                               <run folder>/results/tau2/<job id, or the date and time>).
-#   --cache-dir <path>         Outside the image: where checkouts live (default:
+#   --cache-dir <path>         Where checkouts live (default:
 #                               ${EVAL_ENV_CACHE_ROOT:-$SCRATCH/eval-envs}/tau2-upstream,
 #                               ~/.cache/evals-post-train/eval-envs/tau2-upstream without $SCRATCH).
 #   -- <extra args>             Forwarded verbatim to `tau2 run` (e.g. a domain's own options).
@@ -126,8 +126,12 @@ MAX_STEPS=100
 NUM_TASKS=""
 SEED=300
 MAX_CONCURRENCY=4
-TAU_GIT_REF="v2.0.0"
-TAU_REPO="https://github.com/sierra-research/tau2-bench.git"
+# The default ref and its commit: requirements/tau2-upstream.commit, "<ref> <commit>".
+read -r PIN_REF PIN_COMMIT < <(grep -vE '^[[:space:]]*(#|$)' requirements/tau2-upstream.commit)
+[[ "${PIN_COMMIT:-}" =~ ^[0-9a-f]{40}$ ]] || die "requirements/tau2-upstream.commit: expected \"<ref> <full commit>\"."
+DEFAULT_REPO="https://github.com/sierra-research/tau2-bench.git"
+TAU_GIT_REF=$PIN_REF
+TAU_REPO=$DEFAULT_REPO
 SAVE_TO=""
 CACHE_DIR=""
 WORKDIR=""
@@ -282,53 +286,49 @@ resolve_ref() {
     [[ -n "$sha" ]] && echo "$sha"
 }
 
-DEFAULT_REPO="https://github.com/sierra-research/tau2-bench.git"
-if [[ "${EVAL_PREBUILT_ENV:-0}" == "1" && -n "${TAU2_UPSTREAM_DIR:-}" ]]; then
-    # The prebuilt image: upstream's checkout and its .venv are baked in at requirements/tau2-upstream.commit.
-    [[ -x "$TAU2_UPSTREAM_DIR/.venv/bin/tau2" && -f "${TAU2_UPSTREAM_REF_FILE:-}" ]] ||
-        die "EVAL_PREBUILT_ENV=1 but this image has no upstream tau2-bench (TAU2_UPSTREAM_DIR=$TAU2_UPSTREAM_DIR)." \
-            "Use the image built from a commit that has requirements/tau2-upstream.commit."
-    read -r BAKED_REF BAKED_COMMIT < "$TAU2_UPSTREAM_REF_FILE"
-    [[ "$TAU_REPO" == "$DEFAULT_REPO" ]] || die "--repo is not available in the prebuilt image (it has $DEFAULT_REPO@$BAKED_REF)."
-    [[ "$TAU_GIT_REF" == "$BAKED_REF" || "$TAU_GIT_REF" == "$BAKED_COMMIT" ]] ||
-        die "--git-ref $TAU_GIT_REF: this image has tau2-bench $BAKED_REF ($BAKED_COMMIT). Use that ref," \
-            "run outside the image (EVAL_PREBUILT_ENV unset) to install another, or bump requirements/tau2-upstream.commit."
-    COMMIT=$BAKED_COMMIT
-    CHECKOUT=$TAU2_UPSTREAM_DIR
-    echo "EVAL_PREBUILT_ENV=1: tau2-bench@$COMMIT ($BAKED_REF) from $CHECKOUT, no install"
+if [[ "$TAU_REPO" == "$DEFAULT_REPO" && ( "$TAU_GIT_REF" == "$PIN_REF" || "$TAU_GIT_REF" == "$PIN_COMMIT" ) ]]; then
+    COMMIT=$PIN_COMMIT  # the pin: no lookup, so a moved tag cannot change it
 else
-    command -v git >/dev/null 2>&1 || die "git is required."
-    command -v uv >/dev/null 2>&1 || die "uv is required (https://docs.astral.sh/uv/): it installs upstream's uv.lock."
     COMMIT=$(resolve_ref "$TAU_GIT_REF") || die "--git-ref $TAU_GIT_REF: not found in $TAU_REPO"
     [[ -n "$COMMIT" ]] || die "--git-ref $TAU_GIT_REF: not found in $TAU_REPO"
-    ROOT=${CACHE_DIR:-${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}/evals-post-train}/eval-envs}/tau2-upstream}
-    # A venv only works with the machine and Python that built it, so the key has the architecture too.
-    CHECKOUT="$ROOT/$COMMIT-$(uname -m)"
-    mkdir -p "$ROOT"
-
-    # Simultaneous runs wait for the first builder (flock is missing on macOS, where runs rarely race).
-    exec 9>"$ROOT/$COMMIT.lock"
-    if command -v flock >/dev/null 2>&1; then flock 9; fi
-    if [[ ! -f "$CHECKOUT/.complete" ]]; then
-        echo "Installing tau2-bench@$COMMIT ($TAU_GIT_REF) into $CHECKOUT"
-        # Built in place (a venv embeds its path); an interrupted build is kept for diagnosis.
-        if [[ -e "$CHECKOUT" ]]; then mv "$CHECKOUT" "$CHECKOUT.incomplete.$(date +%s).$$"; fi
-        git init --quiet "$CHECKOUT"
-        git -C "$CHECKOUT" fetch --quiet --depth 1 "$TAU_REPO" "$COMMIT"
-        git -C "$CHECKOUT" checkout --quiet FETCH_HEAD
-        # Upstream's own pins (uv.lock); the knowledge extra is banking_knowledge's retrieval.
-        (cd "$CHECKOUT" && uv sync --frozen --quiet --extra knowledge --python 3.12) ||
-            die "uv sync --frozen of tau2-bench@$COMMIT failed (does that ref have a uv.lock and a knowledge extra?)"
-        [[ -x "$CHECKOUT/.venv/bin/tau2" ]] || die "tau2-bench@$COMMIT installed no tau2 command."
-        touch "$CHECKOUT/.complete"
-    fi
-    exec 9>&-
-    touch "$CHECKOUT/.complete"  # also refreshes it for age-based scratch retention
-    echo "tau2-bench@$COMMIT ($TAU_GIT_REF) from $CHECKOUT"
 fi
+ROOT=${CACHE_DIR:-${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}/evals-post-train}/eval-envs}/tau2-upstream}
+# A venv only works with the machine and Python that built it, so the key has the architecture too, and the
+# prebuilt image's own (its Python 3.12, no downloads) is kept apart from one built outside it.
+CHECKOUT="$ROOT/$COMMIT-$(uname -m)"
+if [[ "${EVAL_PREBUILT_ENV:-0}" == "1" ]]; then
+    CHECKOUT+="-image"
+    export UV_PYTHON_DOWNLOADS=never
+fi
+# uv's download cache next to the checkouts, not in HOME (a file quota on Clariden); the same filesystem
+# also lets uv hard-link the packages into the .venv.
+export UV_CACHE_DIR=${UV_CACHE_DIR:-$ROOT/uv-cache}
+mkdir -p "$ROOT"
+
+# Simultaneous runs wait for the first builder (flock is missing on macOS, where runs rarely race).
+exec 9>"$ROOT/$COMMIT.lock"
+if command -v flock >/dev/null 2>&1; then flock 9; fi
+if [[ ! -f "$CHECKOUT/.complete" ]]; then
+    echo "Installing tau2-bench@$COMMIT ($TAU_GIT_REF) into $CHECKOUT"
+    command -v git >/dev/null 2>&1 || die "git is required."
+    command -v uv >/dev/null 2>&1 || die "uv is required (https://docs.astral.sh/uv/): it installs upstream's uv.lock."
+    # Built in place (a venv embeds its path); an interrupted build is kept for diagnosis.
+    if [[ -e "$CHECKOUT" ]]; then mv "$CHECKOUT" "$CHECKOUT.incomplete.$(date +%s).$$"; fi
+    git init --quiet "$CHECKOUT"
+    git -C "$CHECKOUT" fetch --quiet --depth 1 "$TAU_REPO" "$COMMIT"
+    git -C "$CHECKOUT" checkout --quiet FETCH_HEAD
+    # Upstream's own pins (uv.lock); the knowledge extra is banking_knowledge's retrieval.
+    (cd "$CHECKOUT" && uv sync --frozen --quiet --extra knowledge --python 3.12) ||
+        die "uv sync --frozen of tau2-bench@$COMMIT failed (does that ref have a uv.lock and a knowledge extra?)"
+    [[ -x "$CHECKOUT/.venv/bin/tau2" ]] || die "tau2-bench@$COMMIT installed no tau2 command."
+    touch "$CHECKOUT/.complete"
+fi
+exec 9>&-
+touch "$CHECKOUT/.complete"  # also refreshes it for age-based scratch retention
+echo "tau2-bench@$COMMIT ($TAU_GIT_REF) from $CHECKOUT"
 
 # tau2 reads its data from TAU2_DATA_DIR and writes its results next to it: a writable view of the checkout's
-# data in the workdir (the image is read-only), the same way for both sources.
+# data in the workdir, so the checkout in the cache stays as fetched.
 ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "$MODEL") || exit 1
 eval "$ARTIFACTS_OUT"
 WORKDIR=${WORKDIR:-"$RUN_DIR/results/tau2/${SLURM_JOB_ID:-$(date +%Y%m%d-%H%M%S)}"}

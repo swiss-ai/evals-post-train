@@ -283,12 +283,12 @@ if [[ -n "${EVAL_INSPECT_VENV:-}" ]]; then
     export PATH="$EVAL_INSPECT_VENV/bin:$PATH"
 fi
 
-# The prebuilt image has IFEval's scorer package (inspect_evals/ifeval) not baked in: its commit in
-# requirements/inspect-ifeval.txt is fetched once per commit (scripts/common/pinned_repo.sh) and copied to
-# the node, so a bump needs no new image. Its dependencies are in the image's inspect-runtime.lock.
+# The prebuilt image has IFEval's scorer package (inspect_evals/ifeval) not baked in: for a run with that
+# task, its commit in requirements/inspect-ifeval.txt is fetched once per commit (scripts/common/pinned_repo.sh)
+# and copied to the node, so a bump needs no new image. Its dependencies are in the image's inspect-runtime.lock.
 IFEVAL_DIR=""
 remove_ifeval_copy() { [[ -z "$IFEVAL_DIR" ]] || rm -rf "$IFEVAL_DIR"; }
-if [[ "${EVAL_PREBUILT_ENV:-0}" == "1" ]]; then
+if [[ "${EVAL_PREBUILT_ENV:-0}" == "1" && ",$TASKS," =~ ,(inspect_evals/)?ifeval, ]]; then
     # shellcheck source=scripts/common/pinned_repo.sh
     source scripts/common/pinned_repo.sh
     pinned_requirement requirements/inspect-ifeval.txt instruction_following_eval ||

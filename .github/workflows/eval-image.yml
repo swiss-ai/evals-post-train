@@ -22,6 +22,7 @@ on:
       - "!requirements/lm-eval-harness.txt"
       - "!requirements/apertus2.txt"
       - "!requirements/inspect-ifeval.txt"
+      - "!requirements/tau2-upstream.commit"
       - scripts/harbor/fetch_chisel.sh
       - .github/workflows/eval-image.yml
   workflow_dispatch:

@@ -27,6 +27,7 @@ class PreflightTest(unittest.TestCase):
         cls.root = Path(cls._tmp.name)
         shutil.copytree(REPO / "scripts", cls.root / "scripts", ignore=shutil.ignore_patterns("secrets.env", "__pycache__"))
         shutil.copytree(REPO / "configs", cls.root / "configs")
+        shutil.copytree(REPO / "requirements", cls.root / "requirements")
 
     @classmethod
     def tearDownClass(cls):

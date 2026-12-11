@@ -1,4 +1,5 @@
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -18,6 +19,13 @@ class InspectIfevalPinTest(unittest.TestCase):
         self.assertIn("source scripts/common/pinned_repo.sh", SCRIPT)
         self.assertIn("pinned_requirement requirements/inspect-ifeval.txt instruction_following_eval", SCRIPT)
         self.assertIn('export PYTHONPATH="$PYTHONPATH:$IFEVAL_DIR"', SCRIPT)
+
+    def test_only_runs_with_the_ifeval_task_fetch_it(self) -> None:
+        condition = re.search(r'^if \[\[ "\$\{EVAL_PREBUILT_ENV:-0\}" == "1" && (.+) \]\]; then\n    # shellcheck source=scripts/common/pinned_repo.sh',
+                              SCRIPT, flags=re.MULTILINE).group(1)
+        for tasks, fetched in [("ifeval", True), ("gsm8k,inspect_evals/ifeval", True), ("gsm8k", False), ("ifeval_x", False), ("ifbench", False)]:
+            result = subprocess.run(["bash", "-c", f"[[ {condition} ]]"], env={"TASKS": tasks})
+            self.assertEqual(result.returncode == 0, fetched, tasks)
 
     def test_every_exit_trap_removes_the_node_copy(self) -> None:
         # The OpenSandbox cleanup sets its own EXIT trap later: it must keep removing the copy.

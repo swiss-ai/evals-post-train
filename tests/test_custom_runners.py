@@ -3,6 +3,7 @@
 import http.server
 import json
 import os
+import platform
 import subprocess
 import threading
 import sys
@@ -11,17 +12,29 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+PIN_REF, PIN_COMMIT = next(
+    line for line in (REPO / "requirements/tau2-upstream.commit").read_text().splitlines() if line.strip() and not line.startswith("#")
+).split()
+
+
+def cached_checkout(d):
+    """The cache entry the prebuilt image's run uses for the pinned commit, as if a first run had installed it."""
+    entry = Path(d, "cache/tau2-upstream", f"{PIN_COMMIT}-{platform.machine()}-image")
+    entry.mkdir(parents=True)
+    (entry / ".complete").touch()
+    return entry
 
 
 def run(*args):
-    return subprocess.run(
-        ["bash", "scripts/custom/run_tau2_bench.sh", *args],
-        cwd=REPO,
-        env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"},
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    with tempfile.TemporaryDirectory() as cache:  # empty: a run that gets past its checks starts installing
+        return subprocess.run(
+            ["bash", "scripts/custom/run_tau2_bench.sh", *args],
+            cwd=REPO,
+            env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "EVAL_ENV_CACHE_ROOT": cache},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
 
 
 class CustomTau2Test(unittest.TestCase):
@@ -40,7 +53,8 @@ class CustomTau2Test(unittest.TestCase):
         self.assertIn("plain name", run("--domain", "retail", "--model", "m", "--save-to", "../x").stderr)
 
     def test_the_sampling_flags_reach_the_sampling_helper(self):
-        # Past the sampling step the run needs uv, which this environment lacks: that is where it must stop.
+        # Past the sampling step the run installs the pinned commit and needs uv, which this environment lacks:
+        # that is where it must stop.
         result = run("--domain", "retail", "--model", "m", "--api-base-url", "http://x/v1", "--sampling-profile", "thinking",
                      "--temperature", "0.6", "--top-p", "0.95", "--reasoning-effort", "high")
         self.assertNotIn("unrecognized arguments", result.stderr)
@@ -60,21 +74,19 @@ class RetrievalDefaultTest(unittest.TestCase):
 
     def _tau2_args(self, domain, *extra):
         with tempfile.TemporaryDirectory() as d:
-            root = Path(d, "upstream")
+            root = cached_checkout(d)
             (root / ".venv/bin").mkdir(parents=True)
             (root / "data").mkdir()
             (root / "data/x").write_text("")
             stub = root / ".venv/bin/tau2"
             stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {d}/args\nexit 0\n')
             stub.chmod(0o755)
-            ref = Path(d, "ref")
-            ref.write_text("v2.0.0 " + "a" * 40 + "\n")
             subprocess.run(
                 ["bash", "scripts/custom/run_tau2_bench.sh", "--domain", domain, "--model", "m", "--api-base-url", "http://x/v1",
                  "--out-dir", f"{d}/work", *extra],
                 cwd=REPO, capture_output=True, text=True, timeout=60,
                 env={"PATH": "/usr/bin:/bin", "HOME": d, "EVAL_PREBUILT_ENV": "1",
-                     "TAU2_UPSTREAM_DIR": str(root), "TAU2_UPSTREAM_REF_FILE": str(ref)},
+                     "EVAL_ENV_CACHE_ROOT": f"{d}/cache"},
             )
             self.launches = [json.loads(p.read_text()) for p in Path(d, "work/launch_settings").glob("*.json")]
             return Path(d, "args").read_text().split()
@@ -102,21 +114,19 @@ class LlmArgsTest(unittest.TestCase):
 
     def _llm_args(self, *extra, secret=SECRET):
         with tempfile.TemporaryDirectory() as d:
-            root = Path(d, "upstream")
+            root = cached_checkout(d)
             (root / ".venv/bin").mkdir(parents=True)
             (root / "data").mkdir()
             (root / "data/x").write_text("")
             stub = root / ".venv/bin/tau2"
             stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {d}/args\nexit 0\n')
             stub.chmod(0o755)
-            ref = Path(d, "ref")
-            ref.write_text("v2.0.0 " + "a" * 40 + "\n")
             subprocess.run(
                 ["bash", "scripts/custom/run_tau2_bench.sh", "--domain", "retail", "--model", "m", "--api-base-url", "http://x/v1",
                  "--out-dir", f"{d}/work", *extra],
                 cwd=REPO, capture_output=True, text=True, timeout=60,
                 env={"PATH": "/usr/bin:/bin", "HOME": d, "EVAL_PREBUILT_ENV": "1", "TARGET_API_KEY": secret,
-                     "TAU2_UPSTREAM_DIR": str(root), "TAU2_UPSTREAM_REF_FILE": str(ref)},
+                     "EVAL_ENV_CACHE_ROOT": f"{d}/cache"},
             )
             lines = Path(d, "args").read_text().splitlines()
             return lines, json.loads(lines[lines.index("--agent-llm-args") + 1]), json.loads(lines[lines.index("--user-llm-args") + 1])
@@ -166,21 +176,19 @@ class JudgeTest(unittest.TestCase):
 
     def _tau2_env(self, *extra, env_extra=None, base=("--api-base-url", "http://x/v1")):
         with tempfile.TemporaryDirectory() as d:
-            root = Path(d, "upstream")
+            root = cached_checkout(d)
             (root / ".venv/bin").mkdir(parents=True)
             (root / "data").mkdir()
             (root / "data/x").write_text("")
             stub = root / ".venv/bin/tau2"
             stub.write_text(f'#!/bin/sh\nenv | grep -E "^(TAU2_JUDGE|PYTHONPATH)" > {d}/env\nexit 0\n')
             stub.chmod(0o755)
-            ref = Path(d, "ref")
-            ref.write_text("v2.0.0 " + "a" * 40 + "\n")
             result = subprocess.run(
                 ["bash", "scripts/custom/run_tau2_bench.sh", "--domain", "retail", "--model", "m", *base,
                  "--out-dir", f"{d}/work", *extra],
                 cwd=REPO, capture_output=True, text=True, timeout=60,
                 env={"PATH": "/usr/bin:/bin", "HOME": d, "EVAL_PREBUILT_ENV": "1", "TARGET_API_KEY": "sk-test-secret-1234",
-                     "TAU2_UPSTREAM_DIR": str(root), "TAU2_UPSTREAM_REF_FILE": str(ref), **(env_extra or {})},
+                     "EVAL_ENV_CACHE_ROOT": f"{d}/cache", **(env_extra or {})},
             )
             text = Path(d, "env").read_text() if Path(d, "env").exists() else ""
             return dict(line.split("=", 1) for line in text.splitlines()), result.stdout + result.stderr
@@ -319,24 +327,55 @@ class JudgeTest(unittest.TestCase):
             self.assertEqual(run({}).strip(), "untouched")
 
 
+class PinnedCommitTest(unittest.TestCase):
+    """tau2-bench is not in the image: the run installs the commit of requirements/tau2-upstream.commit once and reuses it."""
+
+    def test_the_image_has_no_tau2_bench(self):
+        dockerfile = (REPO / "containers/Dockerfile.eval").read_text()
+        self.assertNotIn("tau2-bench.git", dockerfile)
+        self.assertNotIn("requirements/tau2-upstream.commit /tmp", dockerfile)
+
+    def test_the_default_and_the_pinned_ref_use_the_cached_commit_without_a_lookup(self):
+        for extra in ([], ["--git-ref", PIN_REF]):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as d:
+                root = cached_checkout(d)
+                (root / ".venv/bin").mkdir(parents=True)
+                (root / "data").mkdir()
+                stub = root / ".venv/bin/tau2"
+                stub.write_text("#!/bin/sh\nexit 0\n")
+                stub.chmod(0o755)
+                # A git that fails: a lookup of the ref (git ls-remote) or an install would fail the run.
+                fake = Path(d, "bin")
+                fake.mkdir()
+                (fake / "git").write_text("#!/bin/sh\necho git was called >&2\nexit 99\n")
+                (fake / "git").chmod(0o755)
+                result = subprocess.run(
+                    ["bash", "scripts/custom/run_tau2_bench.sh", "--domain", "retail", "--model", "m", "--api-base-url", "http://x/v1",
+                     "--out-dir", f"{d}/work", *extra],
+                    cwd=REPO, capture_output=True, text=True, timeout=60,
+                    env={"PATH": f"{fake}:/usr/bin:/bin", "HOME": d, "EVAL_PREBUILT_ENV": "1",
+                         "EVAL_ENV_CACHE_ROOT": f"{d}/cache"},
+                )
+                self.assertIn(f"tau2-bench@{PIN_COMMIT} ({PIN_REF}) from {root}", result.stdout, result.stderr)
+                self.assertNotIn("Installing", result.stdout)
+
+
 class RelativeWorkdirTest(unittest.TestCase):
     def test_a_relative_workdir_is_resolved_before_tau2_runs_from_its_checkout(self):
         with tempfile.TemporaryDirectory() as d:
-            root = Path(d, "upstream")
+            root = cached_checkout(d)
             (root / ".venv/bin").mkdir(parents=True)
             (root / "data").mkdir()
             (root / "data/x").write_text("")
             stub = root / ".venv/bin/tau2"
             stub.write_text(f'#!/bin/sh\nprintf "%s" "$TAU2_DATA_DIR" > {d}/data_dir\nexit 0\n')
             stub.chmod(0o755)
-            ref = Path(d, "ref")
-            ref.write_text("v2.0.0 " + "a" * 40 + "\n")
             subprocess.run(
                 ["bash", "scripts/custom/run_tau2_bench.sh", "--domain", "retail", "--model", "m", "--api-base-url", "http://x/v1",
                  "--out-dir", os.path.relpath(f"{d}/work", REPO)],
                 cwd=REPO, capture_output=True, text=True, timeout=60,
                 env={"PATH": "/usr/bin:/bin", "HOME": d, "EVAL_PREBUILT_ENV": "1",
-                     "TAU2_UPSTREAM_DIR": str(root), "TAU2_UPSTREAM_REF_FILE": str(ref)},
+                     "EVAL_ENV_CACHE_ROOT": f"{d}/cache"},
             )
             data_dir = Path(d, "data_dir").read_text()
             self.assertTrue(os.path.isabs(data_dir), data_dir)
@@ -348,7 +387,7 @@ class SummaryTest(unittest.TestCase):
 
     def _run(self, sims, *extra):
         with tempfile.TemporaryDirectory() as d:
-            root = Path(d, "upstream")
+            root = cached_checkout(d)
             (root / ".venv/bin").mkdir(parents=True)
             (root / "data").mkdir()
             (root / "data/x").write_text("")
@@ -357,14 +396,12 @@ class SummaryTest(unittest.TestCase):
             stub = root / ".venv/bin/tau2"
             stub.write_text(f'#!/bin/sh\nmkdir -p "$TAU2_DATA_DIR/simulations/t" && cp {results} "$TAU2_DATA_DIR/simulations/t/results.json"\n')
             stub.chmod(0o755)
-            ref = Path(d, "ref")
-            ref.write_text("v2.0.0 " + "a" * 40 + "\n")
             return subprocess.run(
                 ["bash", "scripts/custom/run_tau2_bench.sh", "--domain", "retail", "--model", "m", "--api-base-url", "http://x/v1",
                  "--out-dir", f"{d}/work", "--save-to", "t", *extra],
                 cwd=REPO, capture_output=True, text=True, timeout=60,
                 env={"PATH": "/usr/bin:/bin", "HOME": d, "EVAL_PREBUILT_ENV": "1",
-                     "TAU2_UPSTREAM_DIR": str(root), "TAU2_UPSTREAM_REF_FILE": str(ref)},
+                     "EVAL_ENV_CACHE_ROOT": f"{d}/cache"},
             )
 
     @staticmethod

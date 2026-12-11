@@ -1,4 +1,4 @@
-# The tau2-bench that the prebuilt image (containers/Dockerfile.eval) bakes in for
-# scripts/custom/run_tau2_bench.sh: "<ref> <commit>", the ref being the name --git-ref may give.
-# Upstream's own uv.lock pins its dependencies. A bump is a deliberate change of this file.
+# The tau2-bench scripts/custom/run_tau2_bench.sh runs by default: "<ref> <commit>", the ref being the
+# name --git-ref may give. Installed once per commit with upstream's own uv.lock (also on the prebuilt
+# image, so a bump needs no new image). A bump is a deliberate change of this file.
 v2.0.0 989d3285ae669e49503324bdb9981bf14fccedeb
