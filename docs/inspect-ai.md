@@ -151,6 +151,13 @@ scripts/inspect_ai/run_inspect_eval.sh --task scripts/aaii/aa_critpt.py \
   --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
   --limit 2 -- --epochs 1
 
+# AIME 2026 with the DAPO prompt of the lm-eval aime24_think/aime25_think rows (scripts/inspect_ai/tasks/aime26_think.py:
+# math-ai/aime26 at inspect_evals' pinned revision, the lm-eval AIME answer extraction, max_tokens task arg, default
+# 131072). The pinned lm-eval harness has no AIME 2026 task; apertus2/chonk/posttrain/stem_sft runs it with 4 epochs:
+scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/aime26_think.py \
+  --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
+  --limit 2 -- --epochs 4
+
 # IFEval (inspect_evals/ifeval, 541 prompts, no judge): its scorer is the GitHub-only package
 # instruction_following_eval, pinned in requirements/inspect-ifeval.txt and installed without
 # dependencies after the lock (locked_venv.sh, Dockerfile.eval). The package looks for NLTK's data

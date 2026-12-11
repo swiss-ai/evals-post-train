@@ -17,6 +17,7 @@ from scripts.common.suites import REPO_ROOT
 SUITE = "apertus2/chonk/posttrain/sft"
 SWE_SUITE = "apertus2/chonk/posttrain/swe_expert"
 TERMINAL_SUITE = "apertus2/chonk/posttrain/terminal_expert"
+STEM_SUITE = "apertus2/chonk/posttrain/stem_sft"
 THINK = "apertus-1.5-70b-thinking"
 PRETRAIN_SUITE = "apertus2/chonk/pretrain/base_sft"
 
@@ -79,6 +80,29 @@ class SuiteTests(unittest.TestCase):
             for model, setup in picked.items():
                 self.assertEqual(setup, full[model])
 
+    def test_the_stem_suite_compares_the_stem_expert_with_its_start_checkpoint(self):
+        # CPTL-415: the shared setups, the STEM expert served exactly like the v0.3 checkpoint it was trained from
+        full = suites.load(SUITE)["setups"]
+        stem = suites.load(STEM_SUITE)
+        self.assertEqual(list(stem["setups"]), ["chonk-lc-131k-v0.3-iter_0017903", "sftv03-stem-64k-49n"])
+        base, expert = full["chonk-lc-131k-v0.3-iter_0017903"], full["sftv03-stem-64k-49n"]
+        for key in ("sampling", "reasoning_effort", "tokenizer", "serving", "flags"):
+            self.assertEqual(expert[key], base[key], key)
+        self.assertEqual({**expert["launch"], "model_path": None}, {**base["launch"], "model_path": None})
+        # GPQA Diamond and AIME 24/25 are the sft suite's rows, unchanged
+        sft_rows = {b["task"]: b for b in suites.load(SUITE)["benchmarks"]}
+        rows = {b["task"]: b for b in stem["benchmarks"]}
+        for task in ("gpqa_diamond_think", "aime24_think", "aime25_think"):
+            self.assertEqual(rows[task], sft_rows[task], task)
+        self.assertEqual(suites.flags_for(stem, "sftv03-stem-64k-49n", "scripts/inspect_ai/tasks/aime26_think.py"),
+                         ["--reasoning-effort", "high", "--", "--epochs", "4"])
+        self.assertEqual(suites.flags_for(stem, "sftv03-stem-64k-49n", "scripts/aaii/aa_critpt.py"),
+                         ["--reasoning-effort", "high", "--", "--epochs", "5"])
+        hle = rows["scripts/aaii/hle.py"]
+        self.assertEqual(hle["env"]["GATEWAY_BASE_URL"], "{judge_url}")
+        self.assertIn("grader=openai-api/gateway/google/gemma-4-31B-it", hle["flags"])
+        self.assertEqual(stem["helpers"]["judge"]["served_name"], "google/gemma-4-31B-it")
+
     def test_the_swe_suite_serves_the_shared_setups_with_its_own_sampling_defaults(self):
         # a copy (swe_expert_models_serving.json): a change to a setup in sft_models_serving.json belongs in both
         full = suites.load(SUITE)["setups"]
@@ -96,7 +120,7 @@ class SuiteTests(unittest.TestCase):
             if "launch" in setup:
                 self.assertEqual((setup["launch"]["nodes"], setup["launch"]["replicas"]), (1, 20), name)
                 flags = setup["flags"]["lm_eval"]
-                concurrency = "2560" if name.startswith(("chonk", "r1")) else "640"  # the Chonks serve 128 sequences
+                concurrency = "2560" if name.startswith(("chonk", "r1", "sftv03")) else "640"  # the Chonks serve 128 sequences
                 self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], concurrency, name)
 
     def test_models_picks_setups_and_refuses_unknown_or_repeated_ones(self):
@@ -583,7 +607,7 @@ class SuiteTests(unittest.TestCase):
     def test_a_setups_reasoning_effort_reaches_all_its_lm_eval_and_inspect_rows(self):
         suite = with_inspect_row(suites.load(SUITE))
         chonk = "chonk-lc-16k-v0.2-sft"
-        chonks = (chonk, "chonk-lc-16k-v0.1-ep1", "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18")
+        chonks = (chonk, "chonk-lc-16k-v0.1-ep1", "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18", "sftv03-stem-64k-49n")
         for name in chonks:
             self.assertEqual(suite["setups"][name]["reasoning_effort"], "high")
             for bench in suite["benchmarks"]:

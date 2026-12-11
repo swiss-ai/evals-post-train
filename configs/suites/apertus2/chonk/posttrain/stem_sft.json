@@ -1,0 +1,35 @@
+{
+  "name": "stem-sft",
+  "wandb_project": "apertus2-chonk-posttrain-stem-sft",
+  "title": "Compare the Chonk STEM expert with its start checkpoint on math, science and physics reasoning",
+  "artifacts_dir": "/capstor/store/cscs/swissai/infra01/evals/evals-post-train_results/suites/apertus2/chonk/posttrain/stem-sft",
+  "description": "STEM benchmarks for the STEM RL expert sftv03-stem-64k-49n and its start checkpoint chonk-lc-131k-v0.3-iter_0017903 (both setups from sft_models_serving.json, unchanged: apertus-common format, thinking sampling, effort high, max_length 131072). GPQA Diamond, AIME 24 and AIME 25 are the rows of apertus2/chonk/posttrain/sft, same tasks, repeats and keys (gpqa_diamond_think: 4 samples inside the task; aime24_think and aime25_think: the DAPO prompt, repeated 4 times by the launcher). AIME 26 has no task in the pinned lm-eval harness, so it runs scripts/inspect_ai/tasks/aime26_think.py: math-ai/aime26 at inspect_evals' pinned revision, the same DAPO prompt and the lm-eval AIME answer extraction, up to 131072 tokens per reply, 4 epochs (mean@4). HLE runs scripts/aaii/hle.py (inspect_evals/hle on the cais/hle revision inspect_evals pins, gated on Hugging Face: the run's HF_TOKEN must have accepted its terms): the text-only subset (2,158 questions), the official HLE judge prompt (judge_prompt=original, strict JSON-schema answer) and one grader, pass@1; the grader is google/gemma-4-31B-it, the suite's judge helper at --judge-url (an Inspect model role through the gateway provider, GATEWAY_BASE_URL), not Artificial Analysis's GPT judge, so the numbers are not comparable with theirs. CritPt runs scripts/aaii/aa_critpt.py: the 70 challenges, the reference two-step prompt (solve, then fill the challenge's code template), 5 epochs; its answers are private, so the score comes only from Artificial Analysis's grading API when CRITPT_API_KEY is set in the launching shell or scripts/secrets.env (10 graded batches a day, one per epoch); without a key each epoch's batch is written next to the eval log for later submission and the row has no score. The Inspect rows send no window of their own: HLE and CritPt replies may run to the served --max-model-len (262144) minus the prompt.",
+  "groups": ["Math", "Knowledge", "Physics"],
+  "helpers": {
+    "judge": {
+      "served_name": "google/gemma-4-31B-it",
+      "description": "The HLE grader (--judge-url), the same judge model as apertus2/chonk/posttrain/sft.",
+      "launch": {"model_path": "/capstor/store/cscs/swissai/infra01/hf_models/models/google/gemma-4-31B-it", "environment": "containers/env_vllm_0.30.0.toml", "nodes": 1, "time": "12:00:00", "framework_args": ["--tensor-parallel-size", "4", "--max-model-len", "131072"]}
+    }
+  },
+  "benchmarks": [
+    {"label": "GPQA Diamond", "group": "Knowledge", "task": "gpqa_diamond_think", "framework": "lm_eval",
+     "repeats": {"n": 4, "via": "task"}, "metric": {"label": "mean@4", "key": "acc,mean@4"}},
+    {"label": "AIME 24", "group": "Math", "task": "aime24_think", "framework": "lm_eval",
+     "repeats": {"n": 4, "via": "flag"}, "metric": {"label": "mean@4", "key": "exact_match_mean_repeats,score-first"}},
+    {"label": "AIME 25", "group": "Math", "task": "aime25_think", "framework": "lm_eval",
+     "repeats": {"n": 4, "via": "flag"}, "metric": {"label": "mean@4", "key": "exact_match_mean_repeats,score-first"}},
+    {"label": "AIME 26", "group": "Math", "task": "scripts/inspect_ai/tasks/aime26_think.py", "framework": "inspect",
+     "repeats": {"n": 4, "via": "flag"}, "metric": {"label": "mean@4", "key": "accuracy"},
+     "env": {"INSPECT_HTTP_REQUEST_TIMEOUT": "21600"}},
+    {"label": "HLE (text-only)", "group": "Knowledge", "task": "scripts/aaii/hle.py", "framework": "inspect",
+     "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": null},
+     "flags": ["--model-role", "grader=openai-api/gateway/google/gemma-4-31B-it"],
+     "env": {"GATEWAY_BASE_URL": "{judge_url}", "INSPECT_HTTP_REQUEST_TIMEOUT": "21600"}},
+    {"label": "CritPt", "group": "Physics", "task": "scripts/aaii/aa_critpt.py", "framework": "inspect",
+     "repeats": {"n": 5, "via": "flag"}, "metric": {"label": "mean@5", "key": null},
+     "env": {"INSPECT_HTTP_REQUEST_TIMEOUT": "21600"}}
+  ],
+  "setups": "sft_models_serving.json",
+  "models": ["chonk-lc-131k-v0.3-iter_0017903", "sftv03-stem-64k-49n"]
+}

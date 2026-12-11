@@ -242,5 +242,31 @@
         "model_info={\"max_input_tokens\": 32768}"
       ]
     }
+  },
+  "sftv03-stem-64k-49n": {
+    "model_id": "swiss-ai/sftv03-stem-64k-49n",
+    "description": "The STEM expert sftv03-stem-64k-49n: GRPO from chonk-lc-131k-v0.3-iter_0017903 on the STEM RL mix (DAPO math, chemistry, open science QA; 64k generation window, 49 nodes), step 135, exported to HF (experts/STEM/apertus2_stem_rl_checkpoints/sftv03-stem-64k-49n/hf; CONVERSION_SOURCES.txt there). Same settings as its start checkpoint chonk-lc-131k-v0.3-iter_0017903 (apertus-common format, thinking sampling, effort high, tokenizer, serving options and layout, max_length 131072, the checkpoint's max_position_embeddings), so the two rows compare like for like; the RL run itself generated up to 65536 tokens.",
+    "sampling": "thinking",
+    "reasoning_effort": "high",
+    "tokenizer": {"repo": "https://github.com/swiss-ai/apertus-omni-tokenizer.git", "revision": "b801ff1b00d933d10bba90b0c22307157299faa7", "path": "tokenizers/Apertus_2_instruct"},
+    "serving": ["--tokenizer-mode", "apertus2", "--reasoning-parser", "apertus2", "--enable-auto-tool-choice", "--tool-call-parser", "apertus2"],
+    "launch": {
+      "model_path": "/capstor/store/cscs/swissai/infra01/datasets/experts/STEM/apertus2_stem_rl_checkpoints/sftv03-stem-64k-49n/hf",
+      "environment": "containers/env_vllm_apertus2.toml",
+      "install": ["requirements/apertus2.txt"],
+      "nodes": 1,
+      "replicas": 20,
+      "parallel": 4,
+      "time": "24:00:00",
+      "env": {"VLLM_ALLOW_LONG_MAX_MODEL_LEN": "1"},
+      "framework_args": ["--trust-remote-code", "--dtype", "bfloat16", "--max-model-len", "262144", "--tensor-parallel-size", "1", "--data-parallel-size", "4", "--data-parallel-size-local", "4", "--data-parallel-backend", "mp", "--enable-expert-parallel", "--all2all-backend", "allgather_reducescatter", "--moe-backend", "triton", "--numa-bind", "--load-format", "runai_streamer", "--gpu-memory-utilization", "0.90", "--max-num-seqs", "128", "--max-num-batched-tokens", "4096", "--api-server-count", "4"]
+    },
+    "flags": {
+      "lm_eval": ["--chat-format", "apertus2", "--max-length", "131072", "--api-num-concurrent", "2560", "--api-request-timeout", "21600"],
+      "inspect": [],
+      "bfcl": [],
+      "tau2": [],
+      "harbor": ["--agent-kwarg", "model_info={\"max_input_tokens\": 131072}"]
+    }
   }
 }
