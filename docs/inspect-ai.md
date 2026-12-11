@@ -151,6 +151,14 @@ scripts/inspect_ai/run_inspect_eval.sh --task scripts/aaii/aa_critpt.py \
   --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
   --limit 2 -- --epochs 1
 
+# HLE-Diamond (scripts/inspect_ai/tasks/hle_diamond.py): cais/hle-diamond, the HLE authors' refined 1,000-question
+# subset (500 reasoning, 500 knowledge: task arg partition), gated like cais/hle, text-only by default, with
+# inspect_evals/hle's prompt, judge (judge_prompt original, one "grader" role) and metrics. A grader served with vLLM
+# answers the strict JSON-schema judge request directly; apertus2/chonk/posttrain/stem_sft uses gemma-4-31B-it:
+scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/hle_diamond.py \
+  --model <served model> --api-base-url <its URL> \
+  --model-role grader=openai-api/gateway/google/gemma-4-31B-it --limit 5      # GATEWAY_BASE_URL=<judge URL>
+
 # AIME 2026 with the DAPO prompt of the lm-eval aime24_think/aime25_think rows (scripts/inspect_ai/tasks/aime26_think.py:
 # math-ai/aime26 at inspect_evals' pinned revision, the lm-eval AIME answer extraction, max_tokens task arg, default
 # 131072). The pinned lm-eval harness has no AIME 2026 task; apertus2/chonk/posttrain/stem_sft runs it with 4 epochs:

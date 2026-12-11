@@ -98,7 +98,7 @@ class SuiteTests(unittest.TestCase):
                          ["--reasoning-effort", "high", "--", "--epochs", "4"])
         self.assertEqual(suites.flags_for(stem, "sftv03-stem-64k-49n", "scripts/aaii/aa_critpt.py"),
                          ["--reasoning-effort", "high", "--", "--epochs", "5"])
-        hle = rows["scripts/aaii/hle.py"]
+        hle = rows["scripts/inspect_ai/tasks/hle_diamond.py"]
         self.assertEqual(hle["env"]["GATEWAY_BASE_URL"], "{judge_url}")
         self.assertIn("grader=openai-api/gateway/google/gemma-4-31B-it", hle["flags"])
         self.assertEqual(stem["helpers"]["judge"]["served_name"], "google/gemma-4-31B-it")
