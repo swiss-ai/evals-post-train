@@ -102,6 +102,10 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(hle["env"]["GATEWAY_BASE_URL"], "{judge_url}")
         self.assertIn("grader=openai-api/gateway/google/gemma-4-31B-it", hle["flags"])
         self.assertEqual(stem["helpers"]["judge"]["served_name"], "google/gemma-4-31B-it")
+        # every Inspect row caps the reply at the trained window (a CritPt solve step once filled the 262144 served window)
+        for b in stem["benchmarks"]:
+            if b["framework"] == "inspect":
+                self.assertEqual(b["env"]["INSPECT_EVAL_MAX_TOKENS"], "131072", b["label"])
         # SciCode: the AA wrapper (3 epochs inside the task), its code run in OpenSandbox
         self.assertEqual(suites.flags_for(stem, "sftv03-stem-64k-49n", "scripts/aaii/scicode.py"),
                          ["--reasoning-effort", "high", "--sandbox", "opensandbox"])
