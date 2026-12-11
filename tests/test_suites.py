@@ -102,6 +102,11 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(hle["env"]["GATEWAY_BASE_URL"], "{judge_url}")
         self.assertIn("grader=openai-api/gateway/google/gemma-4-31B-it", hle["flags"])
         self.assertEqual(stem["helpers"]["judge"]["served_name"], "google/gemma-4-31B-it")
+        # LAB-Bench text-only: the six subsets without images, one inspect_evals row each
+        lab = [b["task"] for b in stem["benchmarks"] if b["task"].startswith("lab_bench_")]
+        self.assertEqual(lab, ["lab_bench_litqa", "lab_bench_suppqa", "lab_bench_dbqa", "lab_bench_protocolqa",
+                               "lab_bench_seqqa", "lab_bench_cloning_scenarios"])
+        self.assertEqual(suites.flags_for(stem, "sftv03-stem-64k-49n", "lab_bench_seqqa"), ["--reasoning-effort", "high"])
 
     def test_the_swe_suite_serves_the_shared_setups_with_its_own_sampling_defaults(self):
         # a copy (swe_expert_models_serving.json): a change to a setup in sft_models_serving.json belongs in both
