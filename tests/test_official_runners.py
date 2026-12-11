@@ -1,0 +1,78 @@
+"""The official-repository runners (framework `official`, scripts/custom/run_official.sh): the suite command each row
+becomes, and the parts of the HLE shim that are ours (request settings, metrics parsing), offline."""
+
+import asyncio
+import json
+import os
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from scripts.common import suites
+from scripts.common.suites.runners import commands
+from scripts.custom.official import hle
+
+STEM = "apertus2/chonk/posttrain/stem_sft"
+REPO = Path(__file__).resolve().parents[1]
+
+
+class SuiteCommandTests(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, {"ARTIFACTS_DIR": "/art"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_each_official_row_is_one_sbatch_of_run_official_with_its_benchmark(self):
+        suite = suites.load(STEM)
+        rows = [r for r in commands(suite, {"sftv03-stem-64k-49n": "m"}, api_base_url="http://h:8000/v1",
+                                    judge_url="http://judge:8080/v1", artifacts_dir="/art") if r["framework"] == "official"]
+        benchmarks = [r["argv"][r["argv"].index("--benchmark") + 1] for r in rows]
+        self.assertEqual(benchmarks, ["hle_diamond", "critpt", "scicode", "labbench_litqa2", "labbench_suppqa",
+                                      "labbench_dbqa", "labbench_protocolqa", "labbench_seqqa", "labbench_cloningscenarios"])
+        for r in rows:
+            argv = r["argv"]
+            self.assertIn("scripts/custom/run_official.sbatch", argv)
+            self.assertEqual(argv[argv.index("--reasoning-effort") + 1], "high")
+            self.assertEqual(argv[argv.index("--sampling-profile") + 1], "thinking")
+            self.assertNotIn("--wandb-project", argv)
+        hle_row = rows[0]["argv"]
+        self.assertEqual(hle_row[:3], ["env", "OFFICIAL_JUDGE_BASE_URL=http://judge:8080/v1", "OFFICIAL_JUDGE_MODEL=google/gemma-4-31B-it"])
+        critpt = rows[1]["argv"]
+        self.assertEqual(critpt[critpt.index("--max-tokens") + 1], "122880")
+        self.assertEqual(critpt[critpt.index("--epochs") + 1], "5")
+
+    def test_every_official_benchmark_has_a_pinned_commit_and_a_lock(self):
+        for name in ("hle", "scicode", "critpt", "labbench"):
+            repo, commit = [l for l in (REPO / f"requirements/{name}_official.commit").read_text().splitlines()
+                            if l and not l.startswith("#")][0].split()
+            self.assertRegex(commit, r"^[0-9a-f]{40}$", name)
+            self.assertTrue((REPO / f"requirements/{name}-official.lock").exists(), name)
+
+
+class HleShimTests(unittest.TestCase):
+    def test_the_request_settings_are_added_to_every_prediction_call(self):
+        seen = {}
+
+        class Inner:
+            async def create(self, **kwargs):
+                seen.update(kwargs)
+                return "ok"
+        client = hle.SamplingClient(SimpleNamespace(chat=SimpleNamespace(completions=Inner())),
+                                    {"temperature": 0.6, "top_p": 0.95, "reasoning_effort": "high",
+                                     "extra_body": {"a": 1}})
+        asyncio.run(client.chat.completions.create(model="m", messages=[], max_completion_tokens=5))
+        self.assertEqual(seen, {"model": "m", "messages": [], "max_completion_tokens": 5, "temperature": 0.6,
+                                "top_p": 0.95, "reasoning_effort": "high", "extra_body": {"a": 1}})
+
+    def test_the_official_metrics_lines_are_read(self):
+        text = "*** Metrics ***\nAccuracy: 12.5% +/- 2.4% | n = 728\nCalibration Error: 61.0\n"
+        self.assertEqual(hle.parse_metrics(text), {"accuracy": 12.5, "ci95": 2.4, "n": 728, "calibration_error": 61.0})
+        self.assertEqual(hle.parse_metrics("Accuracy: 0.0% +/- 0.0% | n = 5\nCalibration Error: nan (needs 100 judged answers)")["n"], 5)
+
+    def test_the_dataset_is_the_pinned_text_only_diamond(self):
+        self.assertEqual((hle.DATASET, len(hle.REVISION)), ("cais/hle-diamond", 40))
+
+
+if __name__ == "__main__":
+    unittest.main()
