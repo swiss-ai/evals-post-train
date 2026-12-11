@@ -8,8 +8,8 @@
   "helpers": {
     "judge": {
       "served_name": "google/gemma-4-31B-it",
-      "description": "The HLE-Diamond grader (--judge-url), the same judge model as apertus2/chonk/posttrain/sft.",
-      "launch": {"model_path": "/capstor/store/cscs/swissai/infra01/hf_models/models/google/gemma-4-31B-it", "environment": "containers/env_vllm_0.30.0.toml", "nodes": 1, "time": "12:00:00", "framework_args": ["--tensor-parallel-size", "4", "--max-model-len", "131072"]}
+      "description": "The HLE-Diamond grader (--judge-url), the same judge model as apertus2/chonk/posttrain/sft, served with xgrammar structured outputs that allow no free whitespace: the official HLE judge schema ends in a required strict: true field, and with free whitespace allowed gemma-4-31B-it pads newlines instead of writing it until the token limit (every verdict lost in a smoke; 62 tokens with the flag).",
+      "launch": {"model_path": "/capstor/store/cscs/swissai/infra01/hf_models/models/google/gemma-4-31B-it", "environment": "containers/env_vllm_0.30.0.toml", "nodes": 1, "time": "12:00:00", "framework_args": ["--tensor-parallel-size", "4", "--max-model-len", "131072", "--structured-outputs-config.backend", "xgrammar", "--structured-outputs-config.disable_any_whitespace", "true"]}
     }
   },
   "benchmarks": [
