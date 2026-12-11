@@ -37,7 +37,15 @@ from inspect_ai.dataset import MemoryDataset, Sample
 from inspect_ai.scorer import CORRECT, INCORRECT, Score, Scorer, Target, accuracy, scorer, stderr
 from inspect_ai.solver import TaskState
 
-from scripts.aaii.aa_critpt import critpt_two_step_solver
+try:   # as a package (tests, the repo root on sys.path)
+    from scripts.aaii.aa_critpt import critpt_two_step_solver
+except ModuleNotFoundError:   # `inspect eval scripts/aaii/aa_critpt_example.py` puts only this file's folder in reach
+    import importlib.util
+
+    _spec = importlib.util.spec_from_file_location("aa_critpt", Path(__file__).with_name("aa_critpt.py"))
+    _aa_critpt = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_aa_critpt)
+    critpt_two_step_solver = _aa_critpt.critpt_two_step_solver
 
 REPO_COMMIT = "c998cd7658795ceaea7230ad0928a2061cc583e3"
 EXAMPLE_PATH = "data/example_challenges/json/quantum_error_correction_main.json"
