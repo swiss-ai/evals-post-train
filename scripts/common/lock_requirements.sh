@@ -31,8 +31,6 @@ lock harbor-runtime 3.12 --generate-hashes "$@"
 lock bfcl-runtime 3.11 --generate-hashes --torch-backend cpu "$@"
 # No hashes: the adapter is a git install, which cannot be hashed. The lock pins its commit instead.
 lock harbor-adapters 3.12 "$@"
-# No hashes either: tau2-bench is a git install (not on PyPI); the lock pins its commit.
-lock tau2-runtime 3.12 "$@"
 lock gdpval-runtime 3.12 --generate-hashes "$@"
 # The Kimina Lean Server of the miniF2F tasks (scripts/kimina/run_kimina.sbatch), without the server itself.
 lock kimina-runtime 3.11 --generate-hashes "$@"

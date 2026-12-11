@@ -105,23 +105,6 @@ RUN python -m venv /opt/harbor-venv \
     && /opt/harbor-adapters/multi-swe-bench/bin/pip install --no-cache-dir -r /tmp/requirements/harbor-adapters.lock \
     && /opt/harbor-adapters/multi-swe-bench/bin/multi-swe-bench --help >/dev/null
 
-# tau2-bench (tau-bench, run_tau2_bench.sh) in a fifth: Python >= 3.12 and its own
-# dependency set. It is not on PyPI and reads its tasks from a data directory next to
-# the code, so that directory is checked out at the commit the lock pins
-# (TAU2_DATA_DIR); run_tau2_bench.sh compares --git-ref against TAU2_COMMIT_FILE.
-FROM base AS tau2-env
-COPY requirements/tau2-runtime.lock /tmp/requirements/
-RUN python -m venv /opt/tau2-venv \
-    && /opt/tau2-venv/bin/pip install --no-cache-dir -r /tmp/requirements/tau2-runtime.lock \
-    && commit=$(grep -oE 'tau2-bench@[0-9a-f]{40}' /tmp/requirements/tau2-runtime.lock | cut -d@ -f2) \
-    && test -n "$commit" \
-    && git init --quiet /opt/tau2-bench \
-    && git -C /opt/tau2-bench fetch --quiet --depth 1 https://github.com/sierra-research/tau2-bench.git "$commit" \
-    && git -C /opt/tau2-bench checkout --quiet FETCH_HEAD \
-    && printf '%s\n' "$commit" > /opt/tau2-bench.commit \
-    && rm -rf /opt/tau2-bench/.git \
-    && TAU2_DATA_DIR=/opt/tau2-bench/data /opt/tau2-venv/bin/python -c "import tau2"
-
 # Upstream tau2-bench as it ships (scripts/custom/run_tau2_bench.sh, which uses it from here instead of
 # installing at run time): its checkout at the commit requirements/tau2-upstream.commit pins, with the
 # dependencies of upstream's own uv.lock in its .venv (the image's Python 3.12, no downloads).
@@ -139,7 +122,7 @@ RUN set -- $(grep -vE '^[[:space:]]*(#|$)' /tmp/requirements/tau2-upstream.commi
     && TAU2_DATA_DIR=/opt/tau2-upstream/data /opt/tau2-upstream/.venv/bin/python -c "import tau2" \
     && /opt/tau2-upstream/.venv/bin/tau2 --help >/dev/null
 
-# GDPval-AA (run_gdpval.sh) in a sixth: the Stirrup agent, the dataset download and
+# GDPval-AA (run_gdpval.sh) in its own: the Stirrup agent, the dataset download and
 # the judge-panel clients.
 FROM base AS gdpval-env
 COPY requirements/gdpval-runtime.lock /tmp/requirements/
@@ -169,9 +152,6 @@ COPY --from=evalscope-env /opt/swe-bench-pro-os.commit /opt/swe-bench-pro-os.com
 COPY --from=bfcl-env /opt/bfcl-venv /opt/bfcl-venv
 COPY --from=harbor-env /opt/harbor-venv /opt/harbor-venv
 COPY --from=harbor-env /opt/harbor-adapters /opt/harbor-adapters
-COPY --from=tau2-env /opt/tau2-venv /opt/tau2-venv
-COPY --from=tau2-env /opt/tau2-bench /opt/tau2-bench
-COPY --from=tau2-env /opt/tau2-bench.commit /opt/tau2-bench.commit
 COPY --from=tau2-upstream-env /opt/tau2-upstream /opt/tau2-upstream
 COPY --from=tau2-upstream-env /opt/tau2-upstream.ref /opt/tau2-upstream.ref
 COPY --from=gdpval-env /opt/gdpval-venv /opt/gdpval-venv
@@ -186,9 +166,6 @@ ENV PATH=/opt/lm-eval-venv/bin:$PATH \
     BFCL_VENV=/opt/bfcl-venv \
     HARBOR_VENV=/opt/harbor-venv \
     HARBOR_ADAPTERS_ROOT=/opt/harbor-adapters \
-    TAU2_VENV=/opt/tau2-venv \
-    TAU2_DATA_DIR=/opt/tau2-bench/data \
-    TAU2_COMMIT_FILE=/opt/tau2-bench.commit \
     TAU2_UPSTREAM_DIR=/opt/tau2-upstream \
     TAU2_UPSTREAM_REF_FILE=/opt/tau2-upstream.ref \
     GDPVAL_VENV=/opt/gdpval-venv \
