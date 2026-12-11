@@ -104,8 +104,13 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(stem["helpers"]["judge"]["served_name"], "google/gemma-4-31B-it")
         # every Inspect row caps the reply at the trained window (a CritPt solve step once filled the 262144 served window)
         for b in stem["benchmarks"]:
-            if b["framework"] == "inspect":
+            if b["framework"] == "inspect" and b["label"] != "CritPt":
                 self.assertEqual(b["env"]["INSPECT_EVAL_MAX_TOKENS"], "131072", b["label"])
+        # CritPt's parse step re-sends the solve step: both replies and the prompts must fit the 262144 window together,
+        # and one failed sample must not cancel the others
+        critpt = rows["scripts/aaii/aa_critpt.py"]["env"]
+        self.assertLessEqual(2 * int(critpt["INSPECT_EVAL_MAX_TOKENS"]) + 8192, 262144)
+        self.assertEqual(critpt["INSPECT_EVAL_NO_FAIL_ON_ERROR"], "true")
         # SciCode: the AA wrapper (3 epochs inside the task), its code run in Inspect's local sandbox on the eval node
         self.assertEqual(suites.flags_for(stem, "sftv03-stem-64k-49n", "scripts/aaii/scicode.py"),
                          ["--reasoning-effort", "high", "--sandbox", "local"])
