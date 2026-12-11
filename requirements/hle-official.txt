@@ -6,3 +6,4 @@ datasets
 tqdm
 numpy
 pydantic
+pillow   # cais/hle-diamond has image-typed columns (image_preview, rationale_image): datasets decodes them

@@ -66,6 +66,12 @@ export HF_TOKEN=${HF_TOKEN:-}
 export TARGET_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
 TARGET_API_KEY=${TARGET_API_KEY:-local}   # a server of our own takes any key; the clients refuse an empty one
 source scripts/common/cache_dirs.sh 2>/dev/null || true
+if [[ "$BENCH" == hle_diamond ]]; then
+    : "${OFFICIAL_JUDGE_BASE_URL:?hle_diamond needs OFFICIAL_JUDGE_BASE_URL (the judge server; the suite row sets it from --judge-url)}"
+    : "${OFFICIAL_JUDGE_MODEL:?hle_diamond needs OFFICIAL_JUDGE_MODEL}"
+fi
+source scripts/common/preflight.sh
+preflight_done   # a serving job's preflight stops here, before anything is installed or fetched
 
 # The run's request settings: the sampling profile (configs/sampling_defaults.json, framework `official`), the
 # thinking effort and the reply cap, as one JSON object of chat-completion fields.
