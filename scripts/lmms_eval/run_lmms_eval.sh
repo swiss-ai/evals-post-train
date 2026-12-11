@@ -28,10 +28,10 @@
 #                                                  (docs/results.md); without it, a notice and no records.
 #   --out-dir <path>           Where this benchmark's runs go (default: <run folder>/results/lmms_eval/<task>).
 #                               Every run gets a folder of its own below it.
-#   --meta <key=value>, --checkpoint-metadata <file>, --optimizer-step <int>, --consumed-tokens <int>, --flops <float>
-#                              Optional arbitrary checkpoint metadata (repeatable --meta; numeric values
-#                              keep their type): persisted to checkpoint_metadata.json in --out-dir and
-#                              in the run's folder (scripts/common/checkpoint_metadata.py).
+#   --meta <key=value>, --checkpoint-metadata <file>
+#                              Optional arbitrary checkpoint metadata (repeatable --meta; numeric/bool/JSON
+#                              values keep their types): persisted to checkpoint_metadata.json in --out-dir
+#                              and in the run's folder (scripts/common/checkpoint_metadata.py).
 #   --cache-dir <path>         Where lmms-eval is fetched to (default: ${EVAL_ENV_CACHE_ROOT:-$SCRATCH/eval-envs}).
 #
 # Environment: HF_TOKEN (the tasks ask for one; environment or scripts/secrets.env) and LMMS_EVAL_PYTHON,
@@ -81,7 +81,7 @@ while (( $# > 0 )); do
         --sampling-profile) SAMPLING_ARGS+=(--profile "$2"); shift 2 ;;
         --sampling-config) SAMPLING_ARGS+=(--config "$2"); shift 2 ;;
         --cache-dir) export EVAL_ENV_CACHE_ROOT=$2; shift 2 ;;
-        --optimizer-step|--consumed-tokens|--flops|--meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
+        --meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) die "Unknown argument: $1 (see --help)" ;;
     esac

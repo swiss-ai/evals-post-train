@@ -1,13 +1,10 @@
-"""Optional checkpoint metadata shared across all evaluation launchers and W&B uploaders.
+"""Optional, schema-free checkpoint metadata shared across all evaluation launchers and W&B uploaders.
 
-Accepts arbitrary key=value checkpoint metadata (plus optional convenience flags for common
-training-progress fields):
-    --meta <key=value>               any metadata entry (repeatable; numeric/bool/JSON values
-                                     keep their types, other values stay strings)
-    --checkpoint-metadata <file>     JSON object of arbitrary metadata (CLI flags override it)
-    --optimizer-step <int>           convenience flag for `optimizer_step` (integer >= 0)
-    --consumed-tokens <int>          convenience flag for `consumed_tokens` (integer >= 0)
-    --flops <float>                  convenience flag for `flops` (finite number >= 0, e.g. 1.5e22)
+Accepts arbitrary key=value metadata without hardcoding any field names:
+    --meta <key=value>               any metadata entry (repeatable; valid JSON ints, finite floats,
+                                     booleans, lists, objects, and quoted strings keep their types;
+                                     everything else stays a string)
+    --checkpoint-metadata <file>     JSON object of arbitrary metadata (CLI --meta flags override it)
 
 Persisted as a flat JSON object `<out-dir>/checkpoint_metadata.json` whenever any field is
 provided (never written when empty), and uploaded to W&B:
@@ -16,7 +13,7 @@ provided (never written when empty), and uploaded to W&B:
     so W&B runs can plot and filter by any numeric checkpoint metric.
 
 CLI usage (called by shell launchers to validate and persist):
-    python3 -m scripts.common.checkpoint_metadata --meta epoch=3 --meta lr=1e-5 --meta stage=sft --format json
+    python3 -m scripts.common.checkpoint_metadata --meta optimizer_step=12000 --meta stage=sft --format json
     python3 -m scripts.common.checkpoint_metadata --from-json "$JSON" --out-dir "$OUT_DIR" --format path
 
 No third-party dependencies, and Python 3.6-compatible so compute/login nodes can run it
@@ -31,8 +28,6 @@ import re
 import sys
 
 FILENAME = "checkpoint_metadata.json"
-_CONVENIENCE_INT_FIELDS = ("optimizer_step", "consumed_tokens")
-_CONVENIENCE_FLOAT_FIELDS = ("flops",)
 _KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./-]*$")
 
 
@@ -64,52 +59,6 @@ def _validate_json_value(key, value):
             out[sub_key] = _validate_json_value(key, sub_val)
         return out
     raise ValueError("metadata value for %r must be JSON-serializable (got %s)" % (key, type(value).__name__))
-
-
-def parse_int_field(name, value):
-    """Validate and parse a non-negative integer convenience field; None stays None."""
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        raise ValueError("%s must be a non-negative integer (got %r)" % (name, value))
-    if isinstance(value, int):
-        parsed = value
-    elif isinstance(value, str):
-        text = value.strip()
-        if not text:
-            raise ValueError("%s must be a non-negative integer (got %r)" % (name, value))
-        try:
-            parsed = int(text, 10)
-        except ValueError:
-            raise ValueError("%s must be a non-negative integer (got %r)" % (name, value))
-    else:
-        raise ValueError("%s must be a non-negative integer (got %r)" % (name, value))
-    if parsed < 0:
-        raise ValueError("%s must be a non-negative integer (got %r)" % (name, value))
-    return parsed
-
-
-def parse_float_field(name, value):
-    """Validate and parse a finite non-negative float convenience field; None stays None."""
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        raise ValueError("%s must be a finite non-negative number (got %r)" % (name, value))
-    if isinstance(value, (int, float)):
-        parsed = float(value)
-    elif isinstance(value, str):
-        text = value.strip()
-        if not text:
-            raise ValueError("%s must be a finite non-negative number (got %r)" % (name, value))
-        try:
-            parsed = float(text)
-        except ValueError:
-            raise ValueError("%s must be a finite non-negative number (got %r)" % (name, value))
-    else:
-        raise ValueError("%s must be a finite non-negative number (got %r)" % (name, value))
-    if not math.isfinite(parsed) or parsed < 0:
-        raise ValueError("%s must be a finite non-negative number (got %r)" % (name, value))
-    return parsed
 
 
 def parse_meta_value(raw):
@@ -144,7 +93,7 @@ def parse_meta_entry(entry):
     return key, val
 
 
-def resolve(optimizer_step=None, consumed_tokens=None, flops=None, meta=None):
+def resolve(meta=None):
     """Validate and normalize checkpoint metadata into a flat dict (empty dict if nothing set)."""
     result = {}
     if meta:
@@ -156,15 +105,6 @@ def resolve(optimizer_step=None, consumed_tokens=None, flops=None, meta=None):
             for item in meta:
                 parsed_key, parsed_val = parse_meta_entry(item)
                 result[parsed_key] = parsed_val
-    step = parse_int_field("optimizer_step", optimizer_step)
-    if step is not None:
-        result["optimizer_step"] = step
-    tokens = parse_int_field("consumed_tokens", consumed_tokens)
-    if tokens is not None:
-        result["consumed_tokens"] = tokens
-    fl = parse_float_field("flops", flops)
-    if fl is not None:
-        result["flops"] = fl
     return result
 
 
@@ -224,18 +164,12 @@ def _format_cli_meta_value(value):
 
 
 def to_cli_args(metadata):
-    """Render normalized metadata back into CLI flags for forwarding to a launcher."""
+    """Render normalized metadata back into repeatable `--meta key=value` CLI flags."""
     if not metadata:
         return []
     args = []
     for key in sorted(metadata):
-        val = metadata[key]
-        if key in _CONVENIENCE_INT_FIELDS and not isinstance(val, bool) and isinstance(val, int) and val >= 0:
-            args += ["--" + key.replace("_", "-"), str(val)]
-        elif key in _CONVENIENCE_FLOAT_FIELDS and is_numeric(val) and val >= 0:
-            args += ["--" + key.replace("_", "-"), str(val)]
-        else:
-            args += ["--meta", "%s=%s" % (key, _format_cli_meta_value(val))]
+        args += ["--meta", "%s=%s" % (key, _format_cli_meta_value(metadata[key]))]
     return args
 
 
@@ -305,30 +239,12 @@ def add_cli_args(parser, include_file=False):
         metavar="KEY=VALUE",
         help="Checkpoint metadata entry (repeatable; accepts any key, auto-types numbers/bools/JSON).",
     )
-    parser.add_argument(
-        "--optimizer-step",
-        dest="optimizer_step",
-        default=None,
-        help="Convenience flag for `optimizer_step` metadata (non-negative integer).",
-    )
-    parser.add_argument(
-        "--consumed-tokens",
-        dest="consumed_tokens",
-        default=None,
-        help="Convenience flag for `consumed_tokens` metadata (non-negative integer).",
-    )
-    parser.add_argument(
-        "--flops",
-        dest="flops",
-        default=None,
-        help="Convenience flag for `flops` metadata (non-negative float, e.g. 1.5e22).",
-    )
     if include_file:
         parser.add_argument(
             "--checkpoint-metadata",
             dest="checkpoint_metadata",
             default=None,
-            help="Path to a JSON file of checkpoint metadata (CLI flags override file values).",
+            help="Path to a JSON file of checkpoint metadata (--meta flags override file values).",
         )
 
 
@@ -341,12 +257,7 @@ def from_cli_args(args, search_dirs=()):
         base = find_in_dirs(*search_dirs)
     else:
         base = {}
-    overlay = resolve(
-        optimizer_step=getattr(args, "optimizer_step", None),
-        consumed_tokens=getattr(args, "consumed_tokens", None),
-        flops=getattr(args, "flops", None),
-        meta=getattr(args, "meta", None),
-    )
+    overlay = resolve(meta=getattr(args, "meta", None))
     return merge(base, overlay)
 
 
@@ -377,12 +288,7 @@ def main(argv=None):
             base = validate(json.loads(args.from_json))
         if args.checkpoint_metadata:
             base = merge(base, load(args.checkpoint_metadata))
-        overlay = resolve(
-            optimizer_step=args.optimizer_step,
-            consumed_tokens=args.consumed_tokens,
-            flops=args.flops,
-            meta=args.meta,
-        )
+        overlay = resolve(meta=args.meta)
         metadata = merge(base, overlay)
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         print("Error: %s" % exc, file=sys.stderr)

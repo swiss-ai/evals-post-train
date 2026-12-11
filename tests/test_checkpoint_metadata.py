@@ -1,4 +1,4 @@
-"""Tests for flexible checkpoint metadata parsing, persistence, W&B logging, launchers, and suites."""
+"""Tests for schema-free checkpoint metadata parsing, persistence, W&B logging, launchers, and suites."""
 
 import argparse
 import io
@@ -57,12 +57,12 @@ class _FakeRun:
 
 
 class CheckpointMetadataUnitTest(unittest.TestCase):
-    def test_resolve_arbitrary_and_convenience_fields_flat(self):
+    def test_resolve_arbitrary_keys_and_value_types(self):
         resolved = ckpt_meta.resolve(
-            optimizer_step="12000",
-            consumed_tokens="50000000000",
-            flops="1.5e22",
             meta=[
+                "optimizer_step=12000",
+                "consumed_tokens=50000000000",
+                "flops=1.5e22",
                 "epoch=3",
                 "learning_rate=1e-5",
                 "delta=-0.25",
@@ -100,25 +100,10 @@ class CheckpointMetadataUnitTest(unittest.TestCase):
         self.assertIs(type(resolved["iter"]), str)
         self.assertIs(type(resolved["tag"]), str)
 
-    def test_meta_accepts_any_key_including_common_names_and_convenience_overrides(self):
-        # Passing optimizer_step via --meta works the same as --optimizer-step.
-        via_meta = ckpt_meta.resolve(meta=["optimizer_step=500", "samples_seen=1000000"])
-        self.assertEqual(via_meta, {"optimizer_step": 500, "samples_seen": 1000000})
-
-        # Convenience flag overrides --meta of the same key.
-        overridden = ckpt_meta.resolve(optimizer_step="900", meta=["optimizer_step=500"])
-        self.assertEqual(overridden, {"optimizer_step": 900})
-
-    def test_zero_values_allowed(self):
-        resolved = ckpt_meta.resolve(optimizer_step=0, consumed_tokens=0, flops=0.0, meta=["epoch=0"])
-        self.assertEqual(
-            resolved,
-            {"optimizer_step": 0, "consumed_tokens": 0, "flops": 0.0, "epoch": 0},
-        )
-        self.assertEqual(
-            ckpt_meta.numeric_fields(resolved),
-            {"optimizer_step": 0, "consumed_tokens": 0, "flops": 0.0, "epoch": 0},
-        )
+    def test_zero_values_preserved(self):
+        resolved = ckpt_meta.resolve(meta=["step=0", "loss=0.0", "epoch=0"])
+        self.assertEqual(resolved, {"step": 0, "loss": 0.0, "epoch": 0})
+        self.assertEqual(ckpt_meta.numeric_fields(resolved), {"step": 0, "loss": 0.0, "epoch": 0})
 
     def test_empty_returns_empty_dict(self):
         self.assertEqual(ckpt_meta.resolve(), {})
@@ -127,20 +112,7 @@ class CheckpointMetadataUnitTest(unittest.TestCase):
         resolved = ckpt_meta.resolve(meta=["stage=pretrain", "stage=sft"])
         self.assertEqual(resolved, {"stage": "sft"})
 
-    def test_invalid_convenience_numeric_fields_rejected(self):
-        for bad in (-1, "-5", "1.5", 1.5, True, False, "", "abc"):
-            with self.subTest(field="optimizer_step", bad=bad):
-                with self.assertRaises(ValueError):
-                    ckpt_meta.resolve(optimizer_step=bad)
-            with self.subTest(field="consumed_tokens", bad=bad):
-                with self.assertRaises(ValueError):
-                    ckpt_meta.resolve(consumed_tokens=bad)
-        for bad in (-0.1, "-1e10", "nan", "inf", "-inf", float("nan"), float("inf"), True, False, "", "abc"):
-            with self.subTest(field="flops", bad=bad):
-                with self.assertRaises(ValueError):
-                    ckpt_meta.resolve(flops=bad)
-
-    def test_invalid_meta_keys_rejected(self):
+    def test_invalid_meta_entries_rejected(self):
         for bad in ("no_equals", "=value", "bad key=value", "-leading-dash=1"):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError):
@@ -174,6 +146,7 @@ class CheckpointMetadataUnitTest(unittest.TestCase):
             "tags": ["a", "b"],
         }
         argv = ckpt_meta.to_cli_args(original)
+        self.assertTrue(all(flag == "--meta" for flag in argv[::2]))
         parser = argparse.ArgumentParser()
         ckpt_meta.add_cli_args(parser)
         parsed = ckpt_meta.from_cli_args(parser.parse_args(argv))
@@ -191,8 +164,7 @@ class CheckpointMetadataUnitTest(unittest.TestCase):
             self.assertFalse((tmp_path / "empty").exists())
 
             data = ckpt_meta.resolve(
-                optimizer_step=5000,
-                meta=["samples_seen=1000000", "training_hours=12.5", "stage=sft", "branch=main"],
+                meta=["step=5000", "samples_seen=1000000", "training_hours=12.5", "stage=sft", "branch=main"],
             )
             saved = ckpt_meta.save(tmp_path / "run", data)
             self.assertEqual(Path(saved), tmp_path / "run" / ckpt_meta.FILENAME)
@@ -202,12 +174,12 @@ class CheckpointMetadataUnitTest(unittest.TestCase):
 
             merged = ckpt_meta.merge(
                 data,
-                ckpt_meta.resolve(optimizer_step=6000, meta=["stage=rl", "seed=42"]),
+                ckpt_meta.resolve(meta=["step=6000", "stage=rl", "seed=42"]),
             )
             self.assertEqual(
                 merged,
                 {
-                    "optimizer_step": 6000,
+                    "step": 6000,
                     "samples_seen": 1000000,
                     "training_hours": 12.5,
                     "stage": "rl",
@@ -234,8 +206,8 @@ class CheckpointMetadataUnitTest(unittest.TestCase):
                     "stage=sft",
                     "--meta",
                     "epoch=2",
-                    "--optimizer-step",
-                    "4200",
+                    "--meta",
+                    "step=4200",
                     "--format",
                     "json",
                 ],
@@ -252,7 +224,7 @@ class CheckpointMetadataUnitTest(unittest.TestCase):
                     "stage": "sft",
                     "lr": 3e-4,
                     "epoch": 2,
-                    "optimizer_step": 4200,
+                    "step": 4200,
                 },
             )
 
@@ -281,13 +253,13 @@ class CheckpointMetadataUnitTest(unittest.TestCase):
 
     def test_cli_invalid_exits_nonzero(self):
         res = subprocess.run(
-            [sys.executable, "-m", "scripts.common.checkpoint_metadata", "--optimizer-step", "-1"],
+            [sys.executable, "-m", "scripts.common.checkpoint_metadata", "--meta", "missing_equals"],
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
         )
         self.assertNotEqual(res.returncode, 0)
-        self.assertIn("optimizer_step", res.stderr)
+        self.assertIn("--meta", res.stderr)
 
 
 class WandbMetadataUploadTest(unittest.TestCase):
@@ -547,9 +519,9 @@ class LaunchersCheckpointMetadataTest(unittest.TestCase):
         meta_file.write_text(json.dumps({"samples_seen": 100000, "training_run": "apertus2"}))
         meta_flags = [
             "--checkpoint-metadata", str(meta_file),
-            "--optimizer-step", "12000",
-            "--consumed-tokens", "50000000000",
-            "--flops", "1.5e22",
+            "--meta", "optimizer_step=12000",
+            "--meta", "consumed_tokens=50000000000",
+            "--meta", "flops=1.5e22",
             "--meta", "epoch=3",
             "--meta", "learning_rate=1e-5",
             "--meta", "stage=sft",
@@ -567,10 +539,9 @@ class LaunchersCheckpointMetadataTest(unittest.TestCase):
     def test_all_launchers_reject_invalid_checkpoint_metadata_in_preflight(self):
         for runner in self.PREFLIGHT_RUNNERS:
             for bad_args in (
-                ["--optimizer-step", "-10"],
-                ["--consumed-tokens", "not-an-int"],
-                ["--flops", "nan"],
                 ["--meta", "missing_equals"],
+                ["--meta", "=missing_key"],
+                ["--meta", "bad key=1"],
                 ["--checkpoint-metadata", str(self.root / "does_not_exist.json")],
             ):
                 with self.subTest(runner=runner, bad_args=bad_args):
@@ -700,7 +671,7 @@ class LaunchersCheckpointMetadataTest(unittest.TestCase):
                         "--meta", "epoch=3",
                         "--meta", "learning_rate=1e-5",
                         "--meta", "stage=sft",
-                        "--optimizer-step", "3200",
+                        "--meta", "optimizer_step=3200",
                     ],
                     cwd=self.root,
                     env=env,
@@ -755,8 +726,7 @@ class SuitesCheckpointMetadataTest(unittest.TestCase):
         self.assertEqual(len(rows), 7)
         for row in rows:
             argv = row["argv"]
-            self.assertIn("--optimizer-step", argv, row["framework"])
-            self.assertEqual(argv[argv.index("--optimizer-step") + 1], "1000")
+            self.assertIn("optimizer_step=1000", argv, row["framework"])
             self.assertIn("epoch=3", argv)
             self.assertIn("learning_rate=1e-05", argv)
             self.assertIn("stage=sft", argv)

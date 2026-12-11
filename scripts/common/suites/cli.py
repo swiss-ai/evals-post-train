@@ -101,7 +101,6 @@ def _serve(args):
         raise ValueError("--served-name goes with one setup and its own rows; `evaluate` calls a model by its setup's name")
     if args.serve_only and (
         args.framework or args.task or args.parallel or args.helper_url or args.judge_url or args.limit or args.no_wandb
-        or args.optimizer_step is not None or args.consumed_tokens is not None or args.flops is not None
         or args.meta or args.checkpoint_metadata is not None
     ):
         raise ValueError("--serve-only runs no rows: give the row options to `evaluate`")

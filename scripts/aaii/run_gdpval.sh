@@ -52,9 +52,9 @@
 #                               default. The judges never get them.
 #   --out-dir <path>            Scratch dir for generated deliverables (default: a temp dir
 #                               under /tmp).
-#   --meta <key=value>, --checkpoint-metadata <file>, --optimizer-step <int>, --consumed-tokens <int>, --flops <float>
-#                               Optional arbitrary checkpoint metadata (repeatable --meta; numeric values
-#                               keep their type): persisted to <out-dir>/checkpoint_metadata.json
+#   --meta <key=value>, --checkpoint-metadata <file>
+#                               Optional arbitrary checkpoint metadata (repeatable --meta; numeric/bool/JSON
+#                               values keep their types): persisted to <out-dir>/checkpoint_metadata.json
 #                               (scripts/common/checkpoint_metadata.py).
 #   --no-grade                  Skip pairwise grading even if judge credentials are set --
 #                               deliverables are still generated.
@@ -118,7 +118,7 @@ while (( $# > 0 )); do
         --no-grade) NO_GRADE=1; shift ;;
         --enable-thinking|--no-enable-thinking) THINKING_ARGS+=("$1"); shift ;;
         --reasoning-effort) THINKING_ARGS+=("$1" "$2"); shift 2 ;;
-        --optimizer-step|--consumed-tokens|--flops|--meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
+        --meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) die "Unknown argument: $1 (see --help)" ;;
     esac
