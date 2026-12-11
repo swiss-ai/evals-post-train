@@ -1,0 +1,8 @@
+# Input to hle-official.lock (scripts/common/lock_requirements.sh): what centerforaisafety/hle's hle_eval scripts import
+# (run_model_predictions.py, run_judge_results.py; the repository has no requirements file of its own). The scripts
+# themselves run from a pinned checkout (scripts/custom/run_official.sh, hle_official.commit).
+openai
+datasets
+tqdm
+numpy
+pydantic

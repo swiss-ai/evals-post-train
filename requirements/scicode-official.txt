@@ -1,0 +1,4 @@
+# Input to scicode-official.lock (scripts/common/lock_requirements.sh): the scicode package of scicode-bench/SciCode at the
+# commit its eval/inspect_ai/scicode.py task is run from (scripts/custom/run_official.sh, scicode_official.commit), with
+# the dependencies its pyproject.toml declares (inspect-ai among them).
+scicode @ git+https://github.com/scicode-bench/SciCode@e3158ea011d4235245a547460d3688d7ccbf9900

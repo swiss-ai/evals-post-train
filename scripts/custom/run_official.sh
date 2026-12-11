@@ -1,0 +1,133 @@
+#!/bin/bash
+# run_official.sh - Run a benchmark with its authors' own code, from a pinned checkout (requirements/<name>_official.commit)
+# in its own locked environment (requirements/<name>-official.lock), against a served model:
+#
+#   hle_diamond         centerforaisafety/hle hle_eval/run_model_predictions.py + run_judge_results.py on cais/hle-diamond,
+#                       text-only (scripts/custom/official/hle.py); the judge is OFFICIAL_JUDGE_MODEL at OFFICIAL_JUDGE_BASE_URL
+#   scicode             scicode-bench/SciCode eval/inspect_ai/scicode.py (its own Inspect task, test split), test cases run
+#                       with the environment's python against test_data.h5 (SCICODE_H5, else inspect_evals' cached copy)
+#   critpt              CritPt-Benchmark/CritPt critpt_generate (config multiturn_without_answer_without_tool, the 70 test
+#                       challenges; scripts/custom/official/critpt.py); graded only with CRITPT_API_KEY
+#   labbench_<subset>   Future-House/LAB-Bench labbench.Evaluator + OpenAIZeroShotAgent, subset litqa2, suppqa, dbqa,
+#                       protocolqa, seqqa or cloningscenarios (scripts/custom/official/labbench.py)
+#
+# Usage: bash scripts/custom/run_official.sh --benchmark B --model M --api-base-url URL [--limit N]
+#          [--sampling-profile P] [--reasoning-effort E] [--max-tokens N] [--epochs N] [--out-dir D]
+#          [--artifacts-dir D --model-serve-id ID] [--model-id ID] [--no-wandb | --wandb-project P]
+# Results: <out-dir>/summary.json and the benchmark's own files; one OFFICIAL_<BENCH> line with the summary in the log.
+# No W&B upload (--wandb-project is accepted and ignored). The suites call it as framework `official`.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+die() { echo "$*" >&2; exit 1; }
+
+BENCH=""; MODEL=""; API_BASE_URL=${API_BASE_URL:-""}; WORKDIR=""; LIMIT=""; PROFILE=""; EFFORT=""; MAX_TOKENS=""; EPOCHS=""
+while (( $# > 0 )); do
+    case "$1" in
+        --benchmark) BENCH=$2; shift 2 ;;
+        --model) MODEL=$2; shift 2 ;;
+        --api-base-url) API_BASE_URL=$2; shift 2 ;;
+        --out-dir) WORKDIR=$2; shift 2 ;;
+        --artifacts-dir) export ARTIFACTS_DIR=$2; shift 2 ;;
+        --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
+        --limit) LIMIT=$2; shift 2 ;;
+        --sampling-profile) PROFILE=$2; shift 2 ;;
+        --reasoning-effort) EFFORT=$2; shift 2 ;;
+        --max-tokens) MAX_TOKENS=$2; shift 2 ;;
+        --epochs) EPOCHS=$2; shift 2 ;;
+        --model-id) shift 2 ;;
+        --wandb-project|--wandb-entity) shift 2 ;;
+        --no-wandb) shift ;;
+        -h|--help) sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) die "Unknown argument: $1 (see --help)" ;;
+    esac
+done
+[[ -n "$BENCH" && -n "$MODEL" && -n "$API_BASE_URL" ]] || die "Need --benchmark, --model and --api-base-url (see --help)."
+[[ "$API_BASE_URL" == */v1 || "$API_BASE_URL" == */v1/ ]] || API_BASE_URL="${API_BASE_URL%/}/v1"
+case "$BENCH" in
+    hle_diamond) NAME=hle ;;
+    scicode) NAME=scicode ;;
+    critpt) NAME=critpt ;;
+    labbench_*) NAME=labbench
+        case "${BENCH#labbench_}" in
+            litqa2) SUBSET=LitQA2 ;; suppqa) SUBSET=SuppQA ;; dbqa) SUBSET=DbQA ;; protocolqa) SUBSET=ProtocolQA ;;
+            seqqa) SUBSET=SeqQA ;; cloningscenarios) SUBSET=CloningScenarios ;;
+            *) die "LAB-Bench subset must be one of litqa2 suppqa dbqa protocolqa seqqa cloningscenarios (text-only)" ;;
+        esac ;;
+    *) die "--benchmark must be hle_diamond, scicode, critpt or labbench_<subset>" ;;
+esac
+unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
+
+ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "$MODEL") || exit 1
+eval "$ARTIFACTS_OUT"
+WORKDIR=${WORKDIR:-"$RUN_DIR/results/official/$BENCH"}
+mkdir -p "$WORKDIR"
+source scripts/common/secrets.sh
+export HF_TOKEN=${HF_TOKEN:-}
+export TARGET_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
+source scripts/common/cache_dirs.sh 2>/dev/null || true
+
+# The run's request settings: the sampling profile (configs/sampling_defaults.json, framework `official`), the
+# thinking effort and the reply cap, as one JSON object of chat-completion fields.
+SAMPLING=$(python3 -m scripts.common.sampling --framework official ${PROFILE:+--profile "$PROFILE"} --format json)
+REQUEST=$(python3 -c '
+import json, sys
+r = json.loads(sys.argv[1])
+if sys.argv[2]: r["reasoning_effort"] = sys.argv[2]
+if sys.argv[3]: r["max_tokens"] = int(sys.argv[3])
+print(json.dumps(r))' "$SAMPLING" "$EFFORT" "$MAX_TOKENS")
+echo "official $BENCH: model $MODEL at $API_BASE_URL, request $REQUEST${LIMIT:+, limit $LIMIT}, out $WORKDIR"
+
+# shellcheck source=scripts/common/locked_venv.sh
+source scripts/common/locked_venv.sh
+locked_venv "requirements/$NAME-official.lock" 3.11 || die "Installing requirements/$NAME-official.lock failed."
+# shellcheck source=scripts/common/pinned_repo.sh
+source scripts/common/pinned_repo.sh
+read -r REPO COMMIT < <(grep -v '^#' "requirements/${NAME}_official.commit")
+CHECKOUT="${SLURM_TMPDIR:-${TMPDIR:-/tmp}}/official-$NAME-$$"
+pinned_checkout "$REPO" "$COMMIT" "$CHECKOUT" || die "Fetching $REPO@$COMMIT failed."
+trap 'rm -rf "$CHECKOUT"' EXIT
+PY="$LOCKED_VENV/bin/python"
+export PATH="$LOCKED_VENV/bin:$PATH"   # SciCode's scorer runs the test cases with `python`
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
+
+case "$BENCH" in
+    hle_diamond)
+        : "${OFFICIAL_JUDGE_BASE_URL:?hle_diamond needs OFFICIAL_JUDGE_BASE_URL (the judge server; the suite row sets it from --judge-url)}"
+        : "${OFFICIAL_JUDGE_MODEL:?hle_diamond needs OFFICIAL_JUDGE_MODEL}"
+        "$PY" -m scripts.custom.official.hle --checkout "$CHECKOUT" --model "$MODEL" --api-base-url "$API_BASE_URL" \
+            --api-key "$TARGET_API_KEY" --judge-model "$OFFICIAL_JUDGE_MODEL" --judge-base-url "$OFFICIAL_JUDGE_BASE_URL" \
+            --judge-api-key "$(serving_key "$OFFICIAL_JUDGE_BASE_URL")" --out-dir "$WORKDIR" ${LIMIT:+--limit "$LIMIT"} \
+            ${MAX_TOKENS:+--max-tokens "$MAX_TOKENS"} --request-json "$(python3 -c 'import json,sys; r=json.loads(sys.argv[1]); r.pop("max_tokens",None); print(json.dumps(r))' "$REQUEST")" ;;
+    scicode)
+        H5=${SCICODE_H5:-${XDG_CACHE_HOME:-$HOME/.cache}/inspect_evals/scicode/data/test_data.h5}
+        [[ -s "$H5" ]] || die "SciCode needs test_data.h5 (SCICODE_H5; inspect_evals' scicode task downloads it to $H5)"
+        export OFFICIAL_BASE_URL=$API_BASE_URL OFFICIAL_API_KEY=$TARGET_API_KEY
+        GEN=$(python3 -c '
+import json, sys
+r = json.loads(sys.argv[1]); out = []
+for k, flag in (("temperature", "--temperature"), ("top_p", "--top-p"), ("reasoning_effort", "--reasoning-effort"), ("max_tokens", "--max-tokens")):
+    if k in r: out += [flag, str(r[k])]
+print(" ".join(out))' "$REQUEST")
+        # shellcheck disable=SC2086
+        (cd "$CHECKOUT/eval/inspect_ai" && "$LOCKED_VENV/bin/inspect" eval scicode.py --model "openai-api/official/$MODEL" \
+            -T split=test -T with_background=False -T "h5py_file=$H5" -T "output_dir=$WORKDIR/code" --log-dir "$WORKDIR/logs" \
+            ${EPOCHS:+--epochs "$EPOCHS"} ${LIMIT:+--limit "$LIMIT"} --max-connections 64 --no-fail-on-error --display plain $GEN)
+        "$PY" - "$WORKDIR" <<'EOF'
+import glob, json, sys
+from inspect_ai.log import read_eval_log
+log = read_eval_log(sorted(glob.glob(f"{sys.argv[1]}/logs/*.eval"))[-1])
+m = {s.name: {k: v.value for k, v in s.metrics.items()} for s in (log.results.scores if log.results else [])}
+summary = {"benchmark": "scicode", "status": log.status, "samples": len(log.samples or []), "metrics": m}
+json.dump(summary, open(f"{sys.argv[1]}/summary.json", "w"), indent=1)
+print("OFFICIAL_SCICODE " + json.dumps(summary))
+EOF
+        ;;
+    critpt)
+        export OFFICIAL_BASE_URL=$API_BASE_URL OFFICIAL_API_KEY=$TARGET_API_KEY
+        "$PY" -m scripts.custom.official.critpt --checkout "$CHECKOUT" --model "$MODEL" --out-dir "$WORKDIR" \
+            --epochs "${EPOCHS:-5}" ${LIMIT:+--limit "$LIMIT"} --generate-json "$REQUEST" ;;
+    labbench_*)
+        export OPENAI_BASE_URL=$API_BASE_URL OPENAI_API_KEY=$TARGET_API_KEY
+        "$PY" -m scripts.custom.official.labbench --checkout "$CHECKOUT" --subset "$SUBSET" --model "$MODEL" \
+            --out-dir "$WORKDIR" ${LIMIT:+--limit "$LIMIT"} --request-json "$REQUEST" ;;
+esac

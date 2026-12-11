@@ -324,7 +324,7 @@ class SuiteTests(unittest.TestCase):
             (lambda s: s["setups"][THINK].update(serving="--reasoning-parser x"), "serving must be a list"),
             (lambda s: s["setups"][THINK]["flags"].pop("lm_eval"), "no entry for 'lm_eval'"),
             (lambda s: s["benchmarks"][1].update(task_args={"cot": "true"}), "inspect framework only"),
-            (lambda s: s["benchmarks"][1].update(framework="harbor", env={"X": "1"}), "lm_eval and inspect frameworks only"),
+            (lambda s: s["benchmarks"][1].update(framework="harbor", env={"X": "1"}), "lm_eval, inspect and official frameworks only"),
             (lambda s: s["benchmarks"][0].update(env={"X": 1}), "env must be an object of strings"),
             (lambda s: s["benchmarks"][0].update(env={"JUDGE_API_KEY": "sk-x"}), "may not hold a secret"),
         ):

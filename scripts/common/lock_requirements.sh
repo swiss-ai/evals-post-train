@@ -38,3 +38,9 @@ lock gdpval-runtime 3.12 --generate-hashes "$@"
 lock kimina-runtime 3.11 --generate-hashes "$@"
 # No hashes either: model-launch is a git install (not on PyPI); the lock pins its commit.
 lock direct-serving 3.11 "$@"
+# The official-repository runners (scripts/custom/run_official.sh): one environment per benchmark. No hashes for the
+# one with a git install (SciCode): the lock pins its commit.
+lock hle-official 3.11 --generate-hashes "$@"
+lock critpt-official 3.11 --generate-hashes "$@"
+lock scicode-official 3.11 "$@"
+lock labbench-official 3.11 --generate-hashes "$@"

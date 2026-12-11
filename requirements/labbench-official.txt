@@ -1,0 +1,14 @@
+# Input to labbench-official.lock (scripts/common/lock_requirements.sh): the dependencies of Future-House/LAB-Bench's
+# labbench package (its pyproject.toml at the commit in labbench_official.commit). The package itself runs from the
+# pinned checkout (scripts/custom/run_official.sh): its Evaluator reads the questions from the checkout's own folders.
+anthropic
+chembench
+datasets
+google-auth>=2.31
+openai~=1.0
+pydantic~=2.0
+python-dotenv
+Pillow
+tenacity
+tqdm
+vertexai

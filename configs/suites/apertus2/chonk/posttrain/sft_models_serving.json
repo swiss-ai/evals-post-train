@@ -159,6 +159,7 @@
       "inspect": [],
       "bfcl": [],
       "tau2": [],
+      "official": [],
       "harbor": ["--agent-kwarg", "model_info={\"max_input_tokens\": 131072}"]
     }
   },
@@ -266,6 +267,7 @@
       "inspect": [],
       "bfcl": [],
       "tau2": [],
+      "official": [],
       "harbor": ["--agent-kwarg", "model_info={\"max_input_tokens\": 131072}"]
     }
   }

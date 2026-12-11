@@ -1,0 +1,78 @@
+"""CritPt with the official generation code: CritPt-Benchmark/CritPt's critpt_generate() from a pinned checkout
+(scripts/custom/run_official.sh), run the way its own CLI does (`python -m critpt generate task_config=<config>
+model=...`: critpt_generate(**config), then inspect_ai.eval(task, ...)), with typed arguments instead of the CLI's
+string ones.
+
+The config is the repository's .config/multiturn_without_answer_without_tool.json (no golden previous steps, no
+parsing shortcut, no tools) with its reader_paths set to the 70 public test challenges (data/public_test_challenges/
+*.ipynb) instead of the example. The model under test is reached through Inspect's openai-api provider
+(OFFICIAL_BASE_URL / OFFICIAL_API_KEY). Submissions land in <out-dir>/generations/<model>/<epoch>/<problem id>.json
+(critpt_generate's own layout). Grading is the repository's evaluate_all_results.py against Artificial Analysis's
+server, run only with CRITPT_API_KEY set; there is no local grader for the test set.
+
+  python -m scripts.custom.official.critpt --checkout DIR --model M --out-dir D [--epochs 5] [--limit N]
+         [--generate-json '{"temperature": 0.6, "top_p": 0.95, "reasoning_effort": "high", "max_tokens": 122880}']
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--checkout", required=True, type=Path)
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--out-dir", required=True, type=Path)
+    ap.add_argument("--epochs", type=int, default=5)
+    ap.add_argument("--limit", type=int, default=None, help="critpt_generate's debug_num_samples")
+    ap.add_argument("--max-connections", type=int, default=64)
+    ap.add_argument("--generate-json", default="{}", help="GenerateConfig fields for inspect_ai.eval")
+    a = ap.parse_args(argv)
+
+    src = a.checkout / "src"
+    sys.path.insert(0, str(src))
+    os.environ["PYTHONPATH"] = f"{src}{os.pathsep}{os.environ.get('PYTHONPATH', '')}"
+    from inspect_ai import eval as inspect_eval
+    from critpt.critpt_generate import critpt_generate
+
+    config = json.loads((a.checkout / ".config" / "multiturn_without_answer_without_tool.json").read_text())
+    notebooks = sorted((a.checkout / "data" / "public_test_challenges").glob("*.ipynb"))
+    assert len(notebooks) == 70, f"expected the 70 test challenges, found {len(notebooks)}"
+    config["reader_paths"] = [str(p) for p in notebooks]
+    config["output_dir_prefix"] = a.out_dir / "generations"
+    if a.limit:
+        config["debug_num_samples"] = a.limit
+    a.out_dir.mkdir(parents=True, exist_ok=True)
+    (a.out_dir / "task_config.json").write_text(json.dumps({**config, "output_dir_prefix": str(config["output_dir_prefix"])}, indent=1))
+    os.chdir(a.checkout)   # the CLI runs from the repository root (templates and paths are resolved from there)
+
+    task = critpt_generate(**config)
+    model = f"openai-api/official/{a.model}"
+    logs = inspect_eval(task, model=model, epochs=a.epochs, log_dir=str(a.out_dir / "logs"),
+                        max_connections=a.max_connections, fail_on_error=False, display="plain",
+                        **json.loads(a.generate_json))
+    status = logs[0].status if logs else "none"
+    written = sorted(str(p.relative_to(a.out_dir)) for p in (a.out_dir / "generations").rglob("*.json"))
+    summary = {"benchmark": "critpt", "status": status, "epochs": a.epochs, "submissions": len(written),
+               "graded": False}
+    key = os.environ.get("CRITPT_API_KEY", "")
+    if key and not a.limit:
+        done = subprocess.run([sys.executable, str(a.checkout / "evaluate_all_results.py"), "--api-key", key,
+                               "--results-dir", str(a.out_dir / "generations")], capture_output=True, text=True)
+        (a.out_dir / "evaluate_all_results.log").write_text(done.stdout + done.stderr)
+        summary["graded"] = done.returncode == 0
+    elif not key:
+        summary["note"] = "no CRITPT_API_KEY: submissions written, not graded (Artificial Analysis grading server)"
+    (a.out_dir / "summary.json").write_text(json.dumps(summary, indent=1))
+    print("OFFICIAL_CRITPT " + json.dumps(summary), flush=True)
+    return 0 if status == "success" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

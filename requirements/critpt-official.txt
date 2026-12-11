@@ -1,0 +1,14 @@
+# Input to critpt-official.lock (scripts/common/lock_requirements.sh): CritPt-Benchmark/CritPt's requirements.txt
+# (generation side: the web-server lines are for its private grader) plus what its generation CLI imports and does not
+# list (jinja2, pyyaml for the prompt templates, nbformat for the notebook reader, openai for inspect's openai-api
+# provider). The package runs from a pinned checkout (scripts/custom/run_official.sh, critpt_official.commit).
+inspect-ai
+pydantic>=2.0.0
+python-dotenv>=1.0.0
+sympy>=1.12
+numpy>=1.24.0
+httpx>=0.25.0
+jinja2
+pyyaml
+nbformat
+openai

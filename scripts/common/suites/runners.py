@@ -51,6 +51,10 @@ RUNNERS = {
                    sampling_profile=True),
     "tau2": Runner("scripts/custom/run_tau2_bench.sbatch", "--domain", wandb=False, sampling_profile=True),
     "lmms_eval": Runner("scripts/lmms_eval/run_lmms_eval.sbatch", "--task", wandb=False, sampling_profile=True),
+    # a benchmark with its authors' own code from a pinned checkout (scripts/custom/run_official.sh): hle_diamond,
+    # scicode, critpt, labbench_<subset>
+    "official": Runner("scripts/custom/run_official.sbatch", "--benchmark", task_value=lambda task: task.removeprefix("official_"),
+                       wandb=False, sampling_profile=True),
 }
 
 

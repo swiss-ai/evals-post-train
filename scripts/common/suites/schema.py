@@ -8,7 +8,7 @@ from pathlib import Path
 from scripts.common import sampling, thinking
 
 SUITES_DIR = Path(__file__).resolve().parents[3] / "configs" / "suites"
-FRAMEWORKS = ("lm_eval", "inspect", "evalscope", "harbor", "tau2", "bfcl", "lmms_eval")
+FRAMEWORKS = ("lm_eval", "inspect", "evalscope", "harbor", "tau2", "bfcl", "lmms_eval", "official")
 VIA = ("flag", "task")
 HELPERS = ("helper", "judge")  # the models rows call besides the one under test, filled in by --<name>-url
 LAUNCH_KEYS = ("model_path", "environment", "nodes", "time", "framework_args")
@@ -31,7 +31,8 @@ RESERVED = {"lm_eval": {"--repeats", "--reasoning-effort"},
             "inspect": {"--task-arg", "--epochs", "--", "--reasoning-effort"},
             "evalscope": set(), "harbor": {"--reasoning-effort"}, "tau2": {"--reasoning-effort", "--sampling-profile"},
             "bfcl": {"--reasoning-effort", "--version", "--sampling-profile"},
-            "lmms_eval": {"--sampling-profile"}}
+            "lmms_eval": {"--sampling-profile"},
+            "official": {"--reasoning-effort", "--sampling-profile"}}
 
 
 def _profile(where, name, profiles):
@@ -142,8 +143,8 @@ def validate(suite):
             _no_reserved(f"{where}: flags", bench["framework"], {}, bench["flags"])
         if "env" in bench:
             env = bench["env"]
-            if bench["framework"] not in ("lm_eval", "inspect"):
-                raise ValueError(f"{where}: env is for the lm_eval and inspect frameworks only (their judge settings)")
+            if bench["framework"] not in ("lm_eval", "inspect", "official"):
+                raise ValueError(f"{where}: env is for the lm_eval, inspect and official frameworks only (their judge settings)")
             if not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
                 raise ValueError(f"{where}: env must be an object of strings")
             secret = sorted(k for k in env if k.endswith(("_KEY", "_TOKEN")))
