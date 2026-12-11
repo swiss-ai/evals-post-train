@@ -664,7 +664,8 @@ The cache is disposable. If `$SCRATCH` retention removes either tier, the next l
 `containers/Dockerfile.eval` bakes the packages an OpenAI-compatible-backend run
 needs into one image: one environment per framework, each installed from its
 `requirements/*.lock`. lm-evaluation-harness and `apertus-common` are not in the image: each lm-eval job
-fetches the commits pinned in `requirements/lm-eval-harness.txt` (or `--harness-branch`) and `requirements/apertus2.txt`, installed
+fetches the commit pinned in `requirements/lm-eval-harness.txt` (or `--harness-branch`), and a `--chat-format apertus2` job also
+the one in `requirements/apertus2.txt`, installed
 `--no-deps`, through `scripts/common/pinned_repo.sh`. The first job on a commit fetches it into
 `$EVAL_ENV_CACHE_ROOT/pinned/<owner>/<repo>/<commit>/` (default
 `$SCRATCH/evals-post-train/eval-envs`), kept there as one tar; every job unpacks that tar on its

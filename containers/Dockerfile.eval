@@ -1,6 +1,7 @@
 # Prebuilt evaluation image: every Python
 # package a run needs. lm-evaluation-harness and apertus-common are not in it: each lm-eval
-# job fetches the commits in requirements/lm-eval-harness.txt and requirements/apertus2.txt
+# job fetches the commit in requirements/lm-eval-harness.txt, and a --chat-format apertus2 job
+# also requirements/apertus2.txt's
 # (scripts/common/pinned_repo.sh, once per commit), so bumping them needs no new image; their
 # dependencies are in requirements/lm-eval-runtime.lock, below. The image sets
 # EVAL_PREBUILT_ENV=1, which makes the launcher skip the environment-preparation job
