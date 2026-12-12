@@ -100,6 +100,10 @@
 #                               W&B key is available, also when some evaluations failed (n_errors >
 #                               0: the accuracy is then too low); not for --gold runs.
 #   --no-wandb                  Don't upload (also WANDB_MODE=disabled).
+#   --meta <key=value>, --checkpoint-metadata <file>
+#                               Optional arbitrary checkpoint metadata (repeatable --meta; numeric/bool/JSON
+#                               values keep their types): persisted to <out-dir>/checkpoint_metadata.json
+#                               and logged to W&B (scripts/common/checkpoint_metadata.py).
 #
 # Environment (keys also from scripts/secrets.env, see scripts/common/secrets.sh):
 #   TARGET_API_KEY   key for --api-base-url (default: the CSCS key for that URL,
@@ -150,6 +154,9 @@ NO_WANDB=0
 RUN_ARGS=()
 EEE_MODEL_ID=""
 LAUNCH_SETTINGS=""
+CHECKPOINT_META_ARGS=()
+CHECKPOINT_METADATA_JSON=""
+CHECKPOINT_METADATA_FILE=""
 LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
@@ -173,6 +180,7 @@ while (( $# > 0 )); do
         --temperature|--top-p|--top-k|--min-p|--repetition-penalty|--sampling-profile|--sampling-config|\
         --reasoning-effort)
             RUN_ARGS+=("$1" "$2"); shift 2 ;;
+        --meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) die "Unknown argument: $1 (see --help)" ;;
     esac
@@ -215,6 +223,9 @@ if [[ "$SANDBOX" == opensandbox ]]; then
     [[ -n "${OPENSANDBOX_API_KEY:-}" ]] || die "--sandbox opensandbox needs OPENSANDBOX_API_KEY (environment or scripts/secrets.env)"
     export OPENSANDBOX_API_KEY
 fi
+if (( ${#CHECKPOINT_META_ARGS[@]} > 0 )); then
+    CHECKPOINT_METADATA_JSON=$(python3 -m scripts.common.checkpoint_metadata --format json "${CHECKPOINT_META_ARGS[@]}") || exit 1
+fi
 
 NAME=${NAME:-$(echo "${MODEL:-gold}" | tr '/: ' '---')}
 ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "${MODEL:-gold}") || exit 1
@@ -237,6 +248,10 @@ preflight_done
 [[ "$GOLD" == "1" ]] || LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$WORK_DIR" \
     --framework evalscope --tasks "$BENCHMARK" --launcher scripts/evalscope/run_evalscope_eval.sh \
     -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || exit 1
+if [[ -n "$CHECKPOINT_METADATA_JSON" ]]; then
+    CHECKPOINT_METADATA_FILE=$(python3 -m scripts.common.checkpoint_metadata \
+        --from-json "$CHECKPOINT_METADATA_JSON" --out-dir "$WORK_DIR" --format path) || exit 1
+fi
 
 if [[ "${SKIP_INSTALL:-0}" == "1" ]]; then
     PY=python3
@@ -295,6 +310,7 @@ eee_export "$PY"
 if (( WANDB_UPLOAD )); then
     UPLOAD_CMD=("$PY" -m scripts.results.update_wandb_evalscope --entity "$WANDB_ENTITY"
                 --project "$WANDB_PROJECT" --name "$NAME" --out-dir "$WORK_DIR")
+    [[ -n "$CHECKPOINT_METADATA_FILE" ]] && UPLOAD_CMD+=(--checkpoint-metadata "$CHECKPOINT_METADATA_FILE")
     echo ""
     echo "Uploading results to wandb"
     echo "Running: ${UPLOAD_CMD[*]}"

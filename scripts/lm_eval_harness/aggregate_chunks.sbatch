@@ -62,6 +62,14 @@ mkdir -p "$MERGED_DIR"
 if [[ -f "${EVAL_RUN_CONFIG:-}" ]]; then
     cp "$EVAL_RUN_CONFIG" "$MERGED_DIR/.eval-run-config.json"
 fi
+if [[ -n "${CHECKPOINT_METADATA_FILE:-}" && -f "$CHECKPOINT_METADATA_FILE" ]]; then
+    cp "$CHECKPOINT_METADATA_FILE" "$MERGED_DIR/checkpoint_metadata.json"
+elif [[ -n "${CHECKPOINT_METADATA_JSON:-}" ]]; then
+    python3 -m scripts.common.checkpoint_metadata --from-json "$CHECKPOINT_METADATA_JSON" \
+        --out-dir "$MERGED_DIR" --format path >/dev/null
+elif [[ -f "$RUN_ROOT/checkpoint_metadata.json" ]]; then
+    cp "$RUN_ROOT/checkpoint_metadata.json" "$MERGED_DIR/checkpoint_metadata.json"
+fi
 
 echo "Merging results into: $MERGED_DIR"
 
@@ -105,6 +113,9 @@ if [[ "${WANDB_MODE:-}" == disabled || -z "${WANDB_API_KEY:-}" ]]; then
 else
     echo "Uploading merged results to wandb"
     WANDB_CMD="cd $PWD && python -m scripts.results.update_wandb_alignment --entity $WANDB_ENTITY --project $WANDB_PROJECT --logs_root $MERGED_DIR --name $NAME --main_metrics $TABLE_METRICS --eval_duration $DURATION"
+    if [[ -f "$MERGED_DIR/checkpoint_metadata.json" ]]; then
+        WANDB_CMD="$WANDB_CMD --checkpoint-metadata '$MERGED_DIR/checkpoint_metadata.json'"
+    fi
     echo "Running: $WANDB_CMD"
     # Run in the evaluation environment, like run_lm_eval.sbatch: the image's own python has no wandb
     # (enroot/pyxis keep the base image's PATH, so its venv, LM_EVAL_VENV, is not first on it).

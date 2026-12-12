@@ -97,6 +97,10 @@
 #                               a W&B key is available, also when some trials were not scored
 #                               (n_errors > 0); not for --gold runs.
 #   --no-wandb                  Don't upload (also WANDB_MODE=disabled).
+#   --meta <key=value>, --checkpoint-metadata <file>
+#                               Optional arbitrary checkpoint metadata (repeatable --meta; numeric/bool/JSON
+#                               values keep their types): persisted to <out-dir>/checkpoint_metadata.json
+#                               and logged to W&B (scripts/common/checkpoint_metadata.py).
 #
 # Environment (keys also from scripts/secrets.env, see scripts/common/secrets.sh):
 #   TARGET_API_KEY   key for --api-base-url (default: the CSCS key for that URL,
@@ -145,6 +149,9 @@ RUN_ARGS=()
 BENCHMARKS=""
 EEE_MODEL_ID=""
 LAUNCH_SETTINGS=""
+CHECKPOINT_META_ARGS=()
+CHECKPOINT_METADATA_JSON=""
+CHECKPOINT_METADATA_FILE=""
 LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
@@ -168,6 +175,7 @@ while (( $# > 0 )); do
         --enable-thinking|--no-enable-thinking|--model-tunnel) RUN_ARGS+=("$1"); shift ;;
         --chisel-dir|--sandbox-storage-request) RUN_ARGS+=("$1" "$2"); shift 2 ;;
         --reasoning-effort) RUN_ARGS+=("$1" "$2"); shift 2 ;;
+        --meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) die "Unknown argument: $1 (see --help)" ;;
     esac
@@ -202,6 +210,9 @@ if [[ -z "$SANDBOX" ]]; then
 fi
 [[ "$SANDBOX" == docker || "$SANDBOX" == k8s || "$SANDBOX" == opensandbox ]] ||
     die "--sandbox must be docker, k8s or opensandbox, got: $SANDBOX"
+if (( ${#CHECKPOINT_META_ARGS[@]} > 0 )); then
+    CHECKPOINT_METADATA_JSON=$(python3 -m scripts.common.checkpoint_metadata --format json "${CHECKPOINT_META_ARGS[@]}") || exit 1
+fi
 
 NAME=${NAME:-$(echo "${MODEL:-gold}" | tr '/: ' '---')}
 ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "${MODEL:-gold}") || exit 1
@@ -247,6 +258,10 @@ mkdir -p "$WORK_DIR"
 # Not for --gold: the reference solutions are no model's result.
 (( GOLD )) || LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$WORK_DIR" --framework harbor \
     --tasks "$BENCHMARKS" --launcher scripts/harbor/run_harbor_eval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || exit 1
+if [[ -n "$CHECKPOINT_METADATA_JSON" ]]; then
+    CHECKPOINT_METADATA_FILE=$(python3 -m scripts.common.checkpoint_metadata \
+        --from-json "$CHECKPOINT_METADATA_JSON" --out-dir "$WORK_DIR" --format path) || exit 1
+fi
 CMD=("$PY" -m scripts.harbor.run "${MODEL_ARGS[@]}" --out-dir "$WORK_DIR" --sandbox "$SANDBOX"
      ${RUN_ARGS[@]+"${RUN_ARGS[@]}"})
 echo "Running: ${CMD[*]}"
@@ -275,6 +290,7 @@ eee_export "$PY"
 if (( WANDB_UPLOAD )) && [[ -f "$WORK_DIR/summary.json" ]]; then
     UPLOAD_CMD=("$PY" -m scripts.results.update_wandb_harbor --entity "$WANDB_ENTITY"
                 --project "$WANDB_PROJECT" --name "$NAME" --out-dir "$WORK_DIR")
+    [[ -n "$CHECKPOINT_METADATA_FILE" ]] && UPLOAD_CMD+=(--checkpoint-metadata "$CHECKPOINT_METADATA_FILE")
     echo ""
     echo "Uploading results to wandb"
     echo "Running: ${UPLOAD_CMD[*]}"

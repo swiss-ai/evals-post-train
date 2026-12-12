@@ -43,6 +43,10 @@
 #   --wandb-entity <entity>    W&B entity and project to upload summary.json to (also WANDB_ENTITY, WANDB_PROJECT;
 #   --wandb-project <project>   default apertus/e-p-t-pool), when WANDB_API_KEY is set (scripts/common/wandb.sh).
 #   --no-wandb                 Don't upload (also WANDB_MODE=disabled).
+#   --meta <key=value>, --checkpoint-metadata <file>
+#                              Optional arbitrary checkpoint metadata (repeatable --meta; numeric/bool/JSON
+#                              values keep their types): persisted to <out-dir>/checkpoint_metadata.json
+#                              and logged to W&B (scripts/common/checkpoint_metadata.py).
 #   --cache-dir <path>         Outside the image: where the venv is cached (default:
 #                               ${EVAL_ENV_CACHE_ROOT:-$SCRATCH/eval-envs}).
 #
@@ -76,6 +80,9 @@ THINKING_ARGS=(--format json)
 NAME=""
 NO_WANDB=0
 EEE_MODEL_ID=""
+CHECKPOINT_META_ARGS=()
+CHECKPOINT_METADATA_JSON=""
+CHECKPOINT_METADATA_FILE=""
 LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
@@ -103,6 +110,7 @@ while (( $# > 0 )); do
         --wandb-entity) WANDB_ENTITY=$2; shift 2 ;;
         --wandb-project) WANDB_PROJECT=$2; shift 2 ;;
         --no-wandb) NO_WANDB=1; shift ;;
+        --meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         --cache-dir) export EVAL_ENV_CACHE_ROOT=$2; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) die "Unknown argument: $1 (see --help)" ;;
@@ -124,11 +132,18 @@ source scripts/common/wandb.sh
 if (( NO_WANDB )); then wandb_setup "--no-wandb"; else wandb_setup || exit 1; fi
 NAME=${NAME:-$(echo "$MODEL" | tr '/: ' '---')}
 export TARGET_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
+if (( ${#CHECKPOINT_META_ARGS[@]} > 0 )); then
+    CHECKPOINT_METADATA_JSON=$(python3 -m scripts.common.checkpoint_metadata --format json "${CHECKPOINT_META_ARGS[@]}") || exit 1
+fi
 # shellcheck source=scripts/common/preflight.sh
 source scripts/common/preflight.sh
 preflight_done
 LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$WORKDIR" --framework bfcl --tasks "bfcl_$VERSION" \
     --launcher scripts/custom/run_bfcl.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || exit 1
+if [[ -n "$CHECKPOINT_METADATA_JSON" ]]; then
+    CHECKPOINT_METADATA_FILE=$(python3 -m scripts.common.checkpoint_metadata \
+        --from-json "$CHECKPOINT_METADATA_JSON" --out-dir "$WORKDIR" --format path) || exit 1
+fi
 
 # Sampling (scripts/common/sampling.py), then thinking and reasoning effort (scripts/common/thinking.py), as the
 # keyword arguments of every request: temperature goes to the handler, the rest to chat.completions.create.
@@ -175,6 +190,8 @@ eee_export "$LOCKED_VENV/bin/python"
 if (( WANDB_UPLOAD )); then
     echo ""
     echo "Uploading results to wandb"
-    PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" "$LOCKED_VENV/bin/python" -m scripts.results.update_wandb_bfcl \
-        --entity "$WANDB_ENTITY" --project "$WANDB_PROJECT" --name "$NAME" --out-dir "$WORKDIR"
+    UPLOAD_CMD=("$LOCKED_VENV/bin/python" -m scripts.results.update_wandb_bfcl
+                --entity "$WANDB_ENTITY" --project "$WANDB_PROJECT" --name "$NAME" --out-dir "$WORKDIR")
+    [[ -n "$CHECKPOINT_METADATA_FILE" ]] && UPLOAD_CMD+=(--checkpoint-metadata "$CHECKPOINT_METADATA_FILE")
+    PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" "${UPLOAD_CMD[@]}"
 fi
