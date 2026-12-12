@@ -125,6 +125,7 @@ def main(argv=None):
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--max-tokens", type=int, default=None, help="the scripts' --max_completion_tokens")
     ap.add_argument("--num-workers", type=int, default=64)
+    ap.add_argument("--rounds", type=int, default=3, help="runs of each official script, for failed requests (it redoes only those)")
     ap.add_argument("--judge-max-tokens", type=int, default=16384, help="replaces the judge call's hard-coded 4096 (0 keeps it)")
     ap.add_argument("--request-json", default="{}", help="sampling and thinking settings added to each prediction request")
     ap.add_argument("--revision", default=REVISION)
@@ -146,9 +147,26 @@ def main(argv=None):
                                  json.loads(a.request_json))
     pred.args = SimpleNamespace(dataset=DATASET, model=a.model, max_completion_tokens=a.max_tokens, temperature=0.0,
                                 num_workers=a.num_workers, max_samples=a.limit)
-    print(f"predictions: {DATASET}@{a.revision[:8]} text-only, model {a.model} at {a.api_base_url}, limit {a.limit}", flush=True)
-    pred.main(pred.args)
+    expected = [row["id"] for row in loader(DATASET, split="test")]
+    if a.limit:
+        expected = expected[:a.limit]
+    expected_set = set(expected)
     predictions = Path(f"hle_{os.path.basename(a.model)}.json")
+
+    def ids(path):
+        return set(json.loads(path.read_text())) if path.exists() else set()
+
+    # The official script drops a request that fails and asks again, on its next run, only for the questions without
+    # an answer ("You can rerun this script multiple times if there are failed API calls"): run it until every
+    # expected question has one, at most --rounds times.
+    print(f"predictions: {DATASET}@{a.revision[:8]} text-only ({len(expected)} questions), model {a.model} at "
+          f"{a.api_base_url}", flush=True)
+    for round_ in range(1, a.rounds + 1):
+        pred.main(pred.args)
+        missing = expected_set - ids(predictions)
+        print(f"predictions round {round_}: {len(expected_set) - len(missing)}/{len(expected)} answered", flush=True)
+        if not missing:
+            break
 
     judge = load_script(scripts / "run_judge_results.py", "hle_run_judge_results")
     judge.load_dataset = loader
@@ -162,32 +180,46 @@ def main(argv=None):
         def limited(path, split="test", **kwargs):
             return full(path, split=split, **kwargs).select(range(a.limit))
         judge.load_dataset = limited
-    print(f"judging with {a.judge_model} at {a.judge_base_url}", flush=True)
-    buf = io.StringIO()
-    try:
-        with contextlib.redirect_stdout(buf):
-            judge.main(judge.args)
-    except IndexError:
-        # the official calib_err bins by 100: with under 100 judged answers (a --limit smoke) it fails after the
-        # judgements are saved; the accuracy line is then the official formula, without a calibration error
-        import math
-        judged = json.loads(Path(f"judged_{predictions.name}.json").read_text())
-        n = a.limit or len(judged)
-        acc = round(100 * sum("yes" in v["judge_response"]["correct"] for v in judged.values()) / n, 2)
-        buf.write(f"Accuracy: {acc}% +/- {round(1.96 * math.sqrt(acc * (100 - acc) / n), 2)}% | n = {n}\n"
-                  "Calibration Error: nan (needs 100 judged answers)\n")
-    text = buf.getvalue()
-    print(text, flush=True)
-    answered = len(json.loads(predictions.read_text()))
     judged_file = Path(f"judged_{predictions.name}.json")
-    judged = len(json.loads(judged_file.read_text())) if judged_file.exists() else 0
+    print(f"judging with {a.judge_model} at {a.judge_base_url}", flush=True)
+    text = ""
+    for round_ in range(1, a.rounds + 1):   # the judge script likewise judges only what is not judged yet
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                judge.main(judge.args)
+        except IndexError:
+            # the official calib_err bins by 100: with under 100 judged answers it fails after the judgements are
+            # saved; the accuracy line is then the official formula over every expected question (not over the judged
+            # ones), without a calibration error
+            import math
+            judged_now = json.loads(judged_file.read_text()) if judged_file.exists() else {}
+            n = len(expected)
+            acc = round(100 * sum("yes" in v["judge_response"]["correct"] for k, v in judged_now.items() if k in expected_set) / n, 2)
+            buf.write(f"Accuracy: {acc}% +/- {round(1.96 * math.sqrt(acc * (100 - acc) / n), 2)}% | n = {n}\n"
+                      "Calibration Error: nan (needs 100 judged answers)\n")
+        text = buf.getvalue()
+        if not (ids(predictions) & expected_set) - ids(judged_file):
+            break
+    print(text, flush=True)
+
+    predicted, judged = ids(predictions) & expected_set, ids(judged_file) & expected_set
     summary = {"benchmark": "hle_diamond_text_only", "dataset": DATASET, "revision": a.revision, "model": a.model,
-               "judge": a.judge_model, "answered": answered, "judged": judged, **parse_metrics(text)}
+               "judge": a.judge_model, "expected": len(expected), "answered": len(predicted), "judged": len(judged),
+               **parse_metrics(text)}
+    problems = []
+    if expected_set - predicted:
+        problems.append(f"{len(expected_set - predicted)} of {len(expected)} questions have no answer after {a.rounds} rounds "
+                        f"(failed requests): {sorted(expected_set - predicted)[:10]}")
+    if predicted - judged:
+        problems.append(f"{len(predicted - judged)} answers not judged: {sorted(predicted - judged)[:10]}")
+    if summary.get("n") != len(expected):
+        problems.append(f"the official metrics divided by n = {summary.get('n')}, not by the {len(expected)} expected questions")
+    if problems:
+        summary["incomplete"] = "; ".join(problems) + ": the score is not valid"
     Path("summary.json").write_text(json.dumps(summary, indent=1))
     print("OFFICIAL_HLE " + json.dumps(summary), flush=True)
-    if judged < answered:
-        summary["incomplete"] = f"{answered - judged} of {answered} answers not judged: the score is not valid"
-        Path("summary.json").write_text(json.dumps(summary, indent=1))
+    if problems:
         print(f"OFFICIAL_HLE_INCOMPLETE {summary['incomplete']}", flush=True)
         return 1
     return 0 if "accuracy" in summary else 1

@@ -50,6 +50,19 @@ class SuiteCommandTests(unittest.TestCase):
             self.assertTrue((REPO / f"requirements/{name}-official.lock").exists(), name)
 
 
+class SciCodeSummaryTests(unittest.TestCase):
+    def test_skipped_given_steps_are_reported_both_ways(self):
+        from scripts.custom.official.scicode_summary import summarize
+        rows = [("62", {"Problem Correctness": 0, "Total Correct": 4, "Total Steps": 5}),   # all tested steps pass
+                ("1", {"Problem Correctness": 1, "Total Correct": 3, "Total Steps": 3}),
+                ("2", {"Problem Correctness": 0, "Total Correct": 1, "Total Steps": 4})]
+        s = summarize(rows)
+        self.assertEqual((s["upstream_inspect"]["steps_correct"], s["upstream_inspect"]["steps_total"],
+                          s["upstream_inspect"]["problems_solved"]), (8, 12, 1))
+        self.assertEqual((s["script_consistent"]["steps_tested"], s["script_consistent"]["problems_solved"]), (11, 2))
+        self.assertFalse(s["complete"])
+
+
 class HleShimTests(unittest.TestCase):
     def test_the_request_settings_are_added_to_every_prediction_call(self):
         seen = {}

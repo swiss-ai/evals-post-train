@@ -37,6 +37,26 @@ class CheckTests(unittest.TestCase):
         self.assertIn("generated code failed", ex.check(broken, REFERENCE)["why"])
 
 
+class AstraReviewTests(unittest.TestCase):
+    """CPTL-415 review: a non-finite answer is never correct, and what the generated code's process returns cannot
+    smuggle code into the grading process."""
+
+    def test_non_finite_answers_are_wrong(self):
+        import sympy as sp
+        p = sp.symbols("p")
+        expected = 1 - sp.Rational(16, 25) * p**2 / (1 - sp.Rational(68, 15) * p)
+        for bad in (sp.nan, sp.nan * p, sp.zoo, sp.oo * p):
+            self.assertFalse(ex.compare(bad, expected)["correct"], bad)
+        for code in ("float('nan')", "sp.nan", "sp.oo"):
+            self.assertFalse(ex.check(ex.extract_code(filled(code)), REFERENCE)["correct"], code)
+
+    def test_only_plain_arithmetic_in_p_is_parsed(self):
+        self.assertIsNotNone(ex.parse_answer("1 - 16*p**2/(25*(1 - 68*p/15))"))
+        self.assertIsNotNone(ex.parse_answer("sqrt(2)*p + pi"))
+        for text in ("__import__('os').system('x')", "p.__class__", "open('f')", "[p]", "exec('1')", "nan"):
+            self.assertIsNone(ex.parse_answer(text), text)
+
+
 class TwoStepRunTests(unittest.TestCase):
     def _run(self, parse_reply):
         sample = Sample(id="ex", input="Problem", target=REFERENCE, metadata={"code_template": TEMPLATE})

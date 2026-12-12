@@ -111,6 +111,10 @@ case "$BENCH" in
         export OFFICIAL_BASE_URL=$API_BASE_URL OFFICIAL_API_KEY=$TARGET_API_KEY
         # the checkout's src/ first, as the README's editable install: the built wheel leaves out scicode.utils
         export PYTHONPATH="$CHECKOUT/src:$PYTHONPATH"
+        # the scorer runs each generated test script with `python` from PATH: a bwrap sandbox (scripts/custom/official/
+        # sandbox_bin/python: read-only filesystem, no network); checked here so a missing sandbox fails before generating
+        export OFFICIAL_REAL_PYTHON="$PY" PATH="$PWD/scripts/custom/official/sandbox_bin:$PATH"
+        python -c "import scicode.parse.parse" || die "the SciCode test sandbox does not run here (bwrap; see sandbox_bin/python)"
         GEN=$(python3 -c '
 import json, sys
 r = json.loads(sys.argv[1]); out = []
@@ -121,15 +125,7 @@ print(" ".join(out))' "$REQUEST")
         (cd "$CHECKOUT/eval/inspect_ai" && "$LOCKED_VENV/bin/inspect" eval scicode.py --model "openai-api/official/$MODEL" \
             -T split=test -T with_background=False -T "h5py_file=$H5" -T "output_dir=$WORKDIR/code" --log-dir "$WORKDIR/logs" \
             ${EPOCHS:+--epochs "$EPOCHS"} ${LIMIT:+--limit "$LIMIT"} --max-connections 64 --no-fail-on-error --display plain $GEN)
-        "$PY" - "$WORKDIR" <<'EOF'
-import glob, json, sys
-from inspect_ai.log import read_eval_log
-log = read_eval_log(sorted(glob.glob(f"{sys.argv[1]}/logs/*.eval"))[-1])
-m = {s.name: {k: v.value for k, v in s.metrics.items()} for s in (log.results.scores if log.results else [])}
-summary = {"benchmark": "scicode", "status": log.status, "samples": len(log.samples or []), "metrics": m}
-json.dump(summary, open(f"{sys.argv[1]}/summary.json", "w"), indent=1)
-print("OFFICIAL_SCICODE " + json.dumps(summary))
-EOF
+        "$PY" -m scripts.custom.official.scicode_summary "$WORKDIR"
         ;;
     critpt)
         export OFFICIAL_BASE_URL=$API_BASE_URL OFFICIAL_API_KEY=$TARGET_API_KEY

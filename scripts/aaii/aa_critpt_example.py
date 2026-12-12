@@ -9,12 +9,13 @@ template; critpt_two_step_solver, imported) -- and grades the filled template he
 extraction and grading can be checked end to end without an API key:
 
 - the last ```python block of the parse-step reply is the generated code (as the reference client extracts it)
-- it is run in a separate Python process (`sys.executable`, timeout `timeout` s; the inspect environment has sympy),
-  `answer(p)` is called with p a SymPy symbol, and the result is compared with the reference expression:
-  correct when sympy.simplify(answer - reference) == 0, or when the two agree to a relative 1e-9 at 7 points of
-  p in (0, 0.3) (CritPt's own grader checks symbolic answers by SymPy equivalence; the numeric check catches
-  equivalent forms simplify misses)
-- the generated code runs unisolated: run this on a job node, not a login node
+- it runs alone in a process of its own (`sys.executable`, timeout `timeout` s), inside bubblewrap (read-only
+  filesystem, no network; without a working bwrap the check refuses to run unless CRITPT_EXAMPLE_ALLOW_UNSANDBOXED=1),
+  and returns only `answer(p)` as text, p a SymPy symbol; that text is parsed here only if it is plain arithmetic in p
+- the reference is evaluated here, never in that process, and the two are compared: correct when
+  sympy.simplify(answer - reference) == 0, or when they agree to a relative 1e-9 at 7 points of p in (0, 0.3)
+  (CritPt's own grader checks symbolic answers by SymPy equivalence; the numeric check catches equivalent forms
+  simplify misses); an answer with nan or an infinity anywhere, or a non-finite value at a point, is wrong
 
 One sample; repeat it with `-- --epochs n` (the stem_sft suite: 5, like CritPt). Importing aa_critpt.py also
 registers its grading-server hook, which writes this run's one-sample batch to a local JSON file and posts nothing
@@ -52,36 +53,23 @@ EXAMPLE_PATH = "data/example_challenges/json/quantum_error_correction_main.json"
 EXAMPLE_URL = f"https://raw.githubusercontent.com/CritPt-Benchmark/CritPt/{REPO_COMMIT}/{EXAMPLE_PATH}"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "critpt" / REPO_COMMIT / Path(EXAMPLE_PATH).name
 
-# Runs in a child process: exec the generated code and the reference, compare the two expressions of p.
-_CHECK = r'''
-import json, random, sys
+# Runs in its own process, alone: exec the generated code and print its answer(p) as text. The process sees no
+# reference and decides nothing; it runs inside bubblewrap (read-only filesystem, no network) when bwrap works here.
+_RUN_GENERATED = r"""
+import json, sys
 import sympy as sp
-gen, ref = json.load(open(sys.argv[1]))
 p = sp.symbols("p")
-g_ns, r_ns = {}, {}
-exec(ref, r_ns)
-expected = r_ns["real_answer"](p)
+ns = {}
 try:
-    exec(gen, g_ns)
-    got = sp.sympify(g_ns["answer"](p))
+    exec(open(sys.argv[1]).read(), ns)
+    print(json.dumps({"ok": True, "expr": str(sp.sympify(ns["answer"](p)))}))
 except Exception as e:
-    print(json.dumps({"correct": False, "why": f"generated code failed: {type(e).__name__}: {e}"[:500]})); sys.exit()
-why = ""
-try:
-    if sp.simplify(got - expected) == 0:
-        print(json.dumps({"correct": True, "why": "symbolically equal"})); sys.exit()
-except Exception as e:
-    why = f"simplify failed: {e}; "
-ok = True
-for x in [sp.Rational(k, 70) for k in (1, 3, 5, 8, 11, 15, 20)]:
-    try:
-        a, b = complex(got.subs(p, x).evalf(30)), complex(expected.subs(p, x).evalf(30))
-    except Exception as e:
-        ok = False; why += f"evaluation failed: {e}"; break
-    if abs(a - b) > 1e-9 * max(1.0, abs(b)):
-        ok = False; why += f"differs at p={x}: {a} vs {b}"; break
-print(json.dumps({"correct": ok, "why": why or "numerically equal at 7 points", "got": str(got)[:500]}))
-'''
+    print(json.dumps({"ok": False, "why": f"generated code failed: {type(e).__name__}: {e}"[:500]}))
+"""
+# what may appear in the text the generated code's process returns before it is parsed here: numbers, p, operators
+# and a few named functions and constants (no attribute access, strings, brackets or other names)
+_EXPR_OK = re.compile(r"^[0-9p+\-*/().\s]*$")
+_NAMES_OK = {"p", "sqrt", "exp", "log", "pi", "I", "E", "sin", "cos", "tan", "Abs"}
 
 
 def load_example() -> dict:
@@ -102,20 +90,87 @@ def extract_code(reply: str) -> str | None:
     return blocks[-1] if blocks else None
 
 
-def check(code: str, reference: str, timeout: int = 60) -> dict:
+def _sandboxed(argv: list[str], cwd: str) -> list[str]:
+    import shutil
+    if shutil.which("bwrap") and subprocess.run(["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "true"],
+                                                capture_output=True).returncode == 0:
+        return ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--bind", cwd, cwd,
+                "--chdir", cwd, "--unshare-net", "--unshare-pid", "--unshare-ipc", "--die-with-parent", "--new-session",
+                "--setenv", "HOME", "/tmp", *argv]
+    if os.environ.get("CRITPT_EXAMPLE_ALLOW_UNSANDBOXED") == "1":
+        return argv
+    raise RuntimeError("no usable bwrap: refusing to run generated code unsandboxed (CRITPT_EXAMPLE_ALLOW_UNSANDBOXED=1 to override)")
+
+
+def run_generated(code: str, timeout: int = 60) -> dict:
+    """The generated code's answer(p) as text, from a process of its own: {"ok": True, "expr"} or {"ok": False, "why"}."""
     with tempfile.TemporaryDirectory() as tmp:
-        args = Path(tmp) / "args.json"
-        args.write_text(json.dumps([code, reference]))
+        src = Path(tmp) / "generated.py"
+        src.write_text(code)
         try:
-            done = subprocess.run([sys.executable, "-c", _CHECK, str(args)], capture_output=True, text=True,
-                                  timeout=timeout, cwd=tmp)
+            done = subprocess.run(_sandboxed([sys.executable, "-c", _RUN_GENERATED, str(src)], tmp), capture_output=True,
+                                  text=True, timeout=timeout, cwd=tmp)
         except subprocess.TimeoutExpired:
-            return {"correct": False, "why": f"timed out after {timeout} s"}
+            return {"ok": False, "why": f"timed out after {timeout} s"}
     lines = done.stdout.strip().splitlines()
     try:
-        return json.loads(lines[-1])
+        out = json.loads(lines[-1])
     except (IndexError, ValueError):
-        return {"correct": False, "why": f"checker crashed: {done.stderr.strip()[-500:]}"}
+        return {"ok": False, "why": f"generated code crashed: {done.stderr.strip()[-500:]}"}
+    return out if isinstance(out, dict) else {"ok": False, "why": "unexpected output"}
+
+
+def parse_answer(text: str):
+    """The returned expression, parsed only if it is plain arithmetic in p (else None)."""
+    import sympy as sp
+    names = set(re.findall(r"[A-Za-z_]\w*", text))
+    if not isinstance(text, str) or len(text) > 20000 or names - _NAMES_OK or not _EXPR_OK.match(re.sub(r"[A-Za-z]+", "", text)):
+        return None
+    try:
+        return sp.sympify(text, locals={"p": sp.symbols("p")})
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def compare(got, expected) -> dict:
+    """SymPy equivalence, else agreement to a relative 1e-9 at 7 points of p; a non-finite value is never correct."""
+    import cmath
+    import sympy as sp
+    p = sp.symbols("p")
+    if got.has(sp.nan, sp.zoo, sp.oo, -sp.oo):
+        return {"correct": False, "why": "the answer is not finite"}
+    why = ""
+    try:
+        if sp.simplify(got - expected) == 0:
+            return {"correct": True, "why": "symbolically equal"}
+    except Exception as e:  # noqa: BLE001
+        why = f"simplify failed: {e}; "
+    for x in [sp.Rational(k, 70) for k in (1, 3, 5, 8, 11, 15, 20)]:
+        try:
+            a, b = complex(got.subs(p, x).evalf(30)), complex(expected.subs(p, x).evalf(30))
+        except Exception as e:  # noqa: BLE001
+            return {"correct": False, "why": why + f"evaluation failed: {e}"}
+        if not (cmath.isfinite(a) and cmath.isfinite(b)):
+            return {"correct": False, "why": why + f"not finite at p={x}: {a} vs {b}"}
+        if abs(a - b) > 1e-9 * max(1.0, abs(b)):
+            return {"correct": False, "why": why + f"differs at p={x}: {a} vs {b}"}
+    return {"correct": True, "why": why + "numerically equal at 7 points"}
+
+
+def check(code: str, reference: str, timeout: int = 60) -> dict:
+    """Grade generated code against the reference: the generated code runs alone in a sandboxed process and returns
+    only its expression; the reference (from the pinned repository) is evaluated and compared here."""
+    import sympy as sp
+    out = run_generated(code, timeout)
+    if not out.get("ok"):
+        return {"correct": False, "why": out.get("why", "generated code failed")}
+    got = parse_answer(out.get("expr", ""))
+    if got is None:
+        return {"correct": False, "why": "the answer is not a plain expression in p", "got": str(out.get("expr"))[:500]}
+    ns = {}
+    exec(reference, ns)   # noqa: S102 - the published reference of the pinned CritPt commit
+    result = compare(got, sp.sympify(ns["real_answer"](sp.symbols("p"))))
+    return {**result, "got": str(got)[:500]}
 
 
 @scorer(metrics=[accuracy(), stderr()])
