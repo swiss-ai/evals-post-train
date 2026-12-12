@@ -146,14 +146,11 @@ BENCHMARKS: Dict[str, Dict[str, Any]] = {
         "missing_reward_is_zero": True,
     },
 }
-# The datasets an agent that runs inside the sandbox (OpenHands, OpenCode) is compared on, under a second name: its
+# The datasets an agent that runs inside the sandbox (OpenHands, OpenCode, Pi) is compared on, under a second name: its
 # summary entry, W&B metrics and work directory then sit next to terminus-2's instead of replacing them.
-for _name in ("swe_bench", "terminal_bench_2"):
-    for _agent in ("openhands", "opencode"):
+for _name in ("swe_bench", "terminal_bench_2", "multi_swe_bench", "deep_swe"):
+    for _agent in ("openhands", "opencode", "pi"):
         BENCHMARKS[f"{_name}_{_agent}"] = dict(BENCHMARKS[_name])
-# The two other SWE suites run with OpenHands only, under their own names likewise.
-for _name in ("multi_swe_bench", "deep_swe"):
-    BENCHMARKS[f"{_name}_openhands"] = dict(BENCHMARKS[_name])
 
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
@@ -356,7 +353,7 @@ def tunnel_base_url() -> str:
 
 # In-sandbox agents that take the endpoint from OPENAI_BASE_URL (harbor_env sets it) and reject an
 # api_base kwarg ("Unknown option 'api_base'").
-AGENTS_WITHOUT_API_BASE_KWARG = ("opencode", OPENHANDS)
+AGENTS_WITHOUT_API_BASE_KWARG = ("opencode", OPENHANDS, "pi")
 
 
 def tunnel_agent_kwargs(args: argparse.Namespace, kwargs: List[str]) -> List[str]:
@@ -387,8 +384,11 @@ def opencode_kwargs(args: argparse.Namespace, kwargs: List[str], values: dict, t
     `build` agent, the one `opencode run` uses; without them OpenCode sends none and the server samples at
     its own defaults (1.0 and 1.0). It has no way to carry the other samplers, which are refused. The
     thinking flags travel as the model's `chat_template_kwargs` request option, like terminus-2's
-    extra_body. The user's own opencode_config (for instance {"compaction": {"auto": false}}) is merged
-    over the generated one, key by key down to the leaves."""
+    extra_body; when thinking is on (`--enable-thinking` or `--reasoning-effort` other than `none`), the
+    model also gets `reasoning: true` and `interleaved: {"field": "reasoning_content"}` so OpenCode resends
+    each earlier reply's reasoning back on subsequent turns (OpenCode defaults `interleaved` to `false` for
+    non-DeepSeek `@ai-sdk/openai-compatible` models). The user's own opencode_config (for instance
+    {"compaction": {"auto": false}}) is merged over the generated one, key by key down to the leaves."""
     from scripts.common import sampling, thinking
 
     unsupported = [n for n in sampling.SAMPLERS if n in values and n not in ("temperature", "top_p")]
@@ -399,6 +399,9 @@ def opencode_kwargs(args: argparse.Namespace, kwargs: List[str], values: dict, t
     model = {"temperature": True} if "temperature" in values else {}  # else OpenCode sends no temperature for a model it does not know
     if thinking_values:
         model["options"] = thinking.extra_body(thinking_values)
+    if thinking_values.get("enable_thinking") is True or thinking_values.get("reasoning_effort") not in (None, "none"):
+        model["reasoning"] = True
+        model["interleaved"] = {"field": "reasoning_content"}
     config = {
         "provider": {
             OPENCODE_PROVIDER: {
@@ -472,13 +475,33 @@ def openhands_kwargs(kwargs, explicit, values, thinking_values, chosen) -> List[
     return [f"{key}={value}" for key, value in kwargs.items()]
 
 
+def pi_kwargs(kwargs: Dict[str, str], thinking_values: dict, chosen: bool) -> List[str]:
+    """Pi's --ak entries: the user's own, plus `model_api=openai-completions` (Harbor's Pi adapter requires
+    an explicit model_api for custom OPENAI_BASE_URL endpoints so it writes models.json) and --reasoning-effort
+    (mapping 'none' to Pi's 'off'). Pi has no sampling kwargs or chat_template_kwargs in Harbor: explicit
+    sampling flags and --enable-thinking are refused, and an unconfigured run relies on the server's sampling
+    defaults. The setup's `model_info` kwarg (terminus-2's window) is dropped, since Pi rejects unknown options."""
+    if chosen:
+        raise ValueError("the pi agent takes no sampling flags (it uses the server's sampling defaults)")
+    if "enable_thinking" in thinking_values:
+        raise ValueError("the pi agent takes --reasoning-effort, not --enable-thinking / --no-enable-thinking")
+    kwargs.pop("model_info", None)
+    kwargs.setdefault("model_api", "openai-completions")
+    if "reasoning_effort" in thinking_values:
+        effort = thinking_values["reasoning_effort"]
+        kwargs["reasoning_effort"] = "off" if effort == "none" else effort
+    return [f"{key}={value}" for key, value in kwargs.items()]
+
+
 def agent_kwargs(args: argparse.Namespace) -> List[str]:
     """The --ak entries: the user's own, plus the model's sampling and thinking settings.
 
     terminus-2 reads `temperature` and `llm_kwargs` (extra LLM call kwargs); everything but the
     temperature goes in llm_kwargs' extra_body, which the OpenAI-compatible server reads. Over the
     sampling defaults the user's own --agent-kwarg wins; the sampling flags win over both. OpenHands gets the
-    same profile through openhands_kwargs; other agents are not wired: they get no defaults, and refuse the flags.
+    same profile through openhands_kwargs, OpenCode through opencode_kwargs, and Pi takes --reasoning-effort
+    (plus model_api=openai-completions) through pi_kwargs; other agents are not wired: they get no defaults,
+    and refuse the flags.
 
     The thinking flags (scripts/common/thinking.py) add terminus-2's `reasoning_effort` kwarg and the
     chat-template kwargs in llm_kwargs' extra_body; they win over the user's own --agent-kwarg.
@@ -497,13 +520,15 @@ def agent_kwargs(args: argparse.Namespace) -> List[str]:
         }
         chosen = bool(explicit or args.sampling_profile or args.sampling_config)
         thinking_values = thinking.resolve(args.enable_thinking, args.reasoning_effort)
-        if args.gold or args.agent not in ("terminus-2", OPENHANDS, "opencode"):
+        if args.gold or args.agent not in ("terminus-2", OPENHANDS, "opencode", "pi"):
             if chosen or thinking_values:
                 raise ValueError(
-                    f"the sampling and thinking flags apply to a model run with the terminus-2, {OPENHANDS} or opencode agent; "
+                    f"the sampling and thinking flags apply to a model run with the terminus-2, {OPENHANDS}, opencode or pi agent; "
                     "for another agent pass --agent-kwarg yourself"
                 )
             return tunnel_agent_kwargs(args, list(args.agent_kwarg))
+        if args.agent == "pi":
+            return pi_kwargs(kwargs, thinking_values, chosen)
         values = sampling.resolve(
             "harbor",
             config=sampling.read_config(args.sampling_config),
@@ -726,6 +751,29 @@ def opencode_server_failing(trial: Dict[str, Any], trial_dir: Path) -> bool:
     return False
 
 
+def pi_last_error(trial_dir: Path) -> Optional[str]:
+    """The errorMessage of Pi's last assistant turn if it ended with stopReason=='error', else None.
+    Pi exits with code 0 even when a model request fails (HTTP 4xx/5xx, connection error), so
+    Harbor records no exception and the session JSONL is the only place that shows it."""
+    session_dir = trial_dir / "agent" / "pi" / "sessions"
+    sessions = sorted(session_dir.glob("*.jsonl"), key=lambda p: (p.stat().st_mtime_ns, p.name)) if session_dir.is_dir() else []
+    if not sessions:
+        return None
+    last_assistant: Optional[Dict[str, Any]] = None
+    for line in sessions[-1].read_text(errors="replace").splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "message":
+            msg = event.get("message")
+            if isinstance(msg, dict) and msg.get("role") == "assistant":
+                last_assistant = msg
+    if last_assistant and last_assistant.get("stopReason") == "error":
+        return str(last_assistant.get("errorMessage") or "error")
+    return None
+
+
 def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[str]:
     """Why the reward of a trial is not the model's, or None. Harbor grades whatever a failed agent left
     behind. A pass always counts, and so do a timeout and a context overflow."""
@@ -746,6 +794,10 @@ def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[s
             return None
         # A model that never stops, unless the server was failing (OpenHands: since its last reply).
         return kind if server_failing else None
+    if agent == "pi" and kind is None:
+        pi_err = pi_last_error(trial_dir)
+        if pi_err and not CONTEXT_OVERFLOW.search(pi_err):
+            return "ApiError"
     if kind not in AGENT_EXIT_ERRORS:  # none, or raised after the agent was done (e.g. closing the sandbox)
         return None
     # After the command, which quotes the task.
@@ -812,12 +864,15 @@ def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False, ks: Optio
                 no_reward_file.append({"task": trial.get("task_name"), "trial": trial.get("trial_name")})
             continue
         exc = trial.get("exception_info") or {}
+        message = exc.get("exception_message") or (
+            pi_last_error(Path(path).parent) if (trial.get("agent_info") or {}).get("name") == "pi" else ""
+        ) or ""
         errors_by_type[error_type] = errors_by_type.get(error_type, 0) + 1
         errors.append(
             {
                 "task": trial.get("task_name"),
                 "trial": trial.get("trial_name"),
-                "error": f"{error_type}: {(exc.get('exception_message') or '')[:500]}",
+                "error": f"{error_type}: {message[:500]}",
             }
         )
     has_reward = "reward" in metrics

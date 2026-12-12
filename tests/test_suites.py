@@ -71,25 +71,19 @@ class SuiteTests(unittest.TestCase):
         full = suites.load(SUITE)["setups"]
         for name in ("chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"):
             self.assertIn(name, full)
-        # the expert suites pick theirs from it, as the same setups
-        v02_v03 = ["chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903"]
-        for name, models in ((TERMINAL_SUITE, [*v02_v03, "r1-2026-11-18"]),):
-            picked = suites.load(name)["setups"]
-            self.assertEqual(list(picked), models, name)
-            for model, setup in picked.items():
-                self.assertEqual(setup, full[model])
 
-    def test_the_swe_suite_serves_the_shared_setups_with_its_own_sampling_defaults(self):
+    def test_the_swe_and_terminal_suites_serve_the_shared_setups_with_their_own_sampling_defaults(self):
         # a copy (swe_expert_models_serving.json): a change to a setup in sft_models_serving.json belongs in both
         full = suites.load(SUITE)["setups"]
-        picked = suites.load(SWE_SUITE)["setups"]
-        self.assertEqual(list(picked), ["chonk-lc-16k-v0.1-ep1", "chonk-lc-16k-v0.2-sft",
-                                        "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"])
-        for model, setup in picked.items():
-            *serving, flag, defaults = setup["serving"]
-            self.assertEqual(flag, "--override-generation-config", model)
-            self.assertEqual(json.loads(defaults), {"temperature": 1.0, "top_p": 0.95, "top_k": 20}, model)
-            self.assertEqual({**setup, "serving": serving}, full[model], model)
+        expected = ["chonk-lc-16k-v0.1-ep1", "chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"]
+        for suite_name in (SWE_SUITE, TERMINAL_SUITE):
+            picked = suites.load(suite_name)["setups"]
+            self.assertEqual(list(picked), expected, suite_name)
+            for model, setup in picked.items():
+                *serving, flag, defaults = setup["serving"]
+                self.assertEqual(flag, "--override-generation-config", (suite_name, model))
+                self.assertEqual(json.loads(defaults), {"temperature": 1.0, "top_p": 0.95, "top_k": 20}, (suite_name, model))
+                self.assertEqual({**setup, "serving": serving}, full[model], (suite_name, model))
 
     def test_every_launched_model_is_served_on_20_one_node_replicas(self):
         for name, setup in suites.load(SUITE)["setups"].items():
@@ -132,73 +126,99 @@ class SuiteTests(unittest.TestCase):
         # The default of the runner, written down: the agent reaches package indexes only, not the
         # code hosts that have the fix. The flag exists for SWE-bench Verified and Pro only.
         rows = harbor_rows()
-        flags = rows["swe_bench_openhands"]["flags"]
-        self.assertEqual(flags[flags.index("--agent-network") + 1], "allowlist")
+        swe_verified = {"swe_bench_openhands", "swe_bench_opencode", "swe_bench_pi"}
+        for task in swe_verified:
+            flags = rows[task]["flags"]
+            self.assertEqual(flags[flags.index("--agent-network") + 1], "allowlist", task)
         for task, row in rows.items():
-            if task != "swe_bench_openhands":
+            if task not in swe_verified:
                 self.assertNotIn("--agent-network", row["flags"], task)
 
-    def test_openhands_rows_differ_from_their_terminus_rows_only_in_the_agent(self):
-        # Comparable by construction: the same sandbox, concurrency, attempts, repeats, metric and network policy;
-        # the agent, its pinned version, the tunnel to the model and the install's dependency date are what differ.
+    def test_openhands_rows_pin_agent_sampling_and_reasoning(self):
         rows = harbor_rows()
-        agent_only = {"--agent", "--model-tunnel", "--agent-kwarg", "--agent-env"}
-
-        def common(flags):
-            out, i = [], 0
-            while i < len(flags):
-                if flags[i] in agent_only:
-                    i += 1 if flags[i] == "--model-tunnel" else 2
-                else:
-                    out.append(flags[i])
-                    i += 1
-            return out
-
-        for plain in ("terminal_bench_2",):
-            row, oh = rows[plain], rows[f"{plain}_openhands"]
-            self.assertEqual(common(oh["flags"]), common(row["flags"]), plain)
-            self.assertEqual((oh["repeats"], oh["metric"]), (row["repeats"], row["metric"]), plain)
-            flags = oh["flags"]
-            self.assertEqual(flags[flags.index("--agent") + 1], "openhands-sdk")
-            self.assertIn("--model-tunnel", flags)
-            self.assertRegex(flags[flags.index("--agent-env") + 1], r"^UV_EXCLUDE_NEWER=\d{4}-\d\d-\d\dT00:00:00Z$")
-            self.assertRegex(flags[flags.index("--agent-kwarg") + 1], r"^version=\d+\.\d+\.\d+$")
-            # it sends each earlier reply's reasoning back (the Apertus 2 format keeps earlier thinking)
-            configs = [json.loads(f.partition("=")[2]) for f in flags if f.startswith("config=")]
-            self.assertEqual([c["capability_overrides"] for c in configs], [{"send_reasoning_content": True}])
-            # and gives a request 600 s, so a reply that runs to the 16384-token cap ends there, not in a timeout
-            self.assertEqual([c["timeout"] for c in configs], [600])
-        # SWE-bench Verified has only the OpenHands row: 3 attempts (pass@1, pass@3, mean@3), capped at 100 steps,
-        # the setup's sampling profile (no sampling flags of its own)
+        tb_oh = rows["terminal_bench_2_openhands"]
+        self.assertEqual(tb_oh["repeats"]["n"], 4)
+        self.assertEqual(tb_oh["metric"]["label"], "pass@1, pass@4, mean@4")
+        self.assertEqual(tb_oh["flags"][tb_oh["flags"].index("--attempts") + 1], "4")
+        self.assertNotIn("--pass-at-k", tb_oh["flags"])
+        # SWE-bench Verified runs OpenHands (capped at 100 steps), OpenCode and Pi (their own step limits):
+        # 3 attempts (pass@1, pass@3), sampling temperature 1.0 and top_p 0.95 on OpenHands and OpenCode
         swe = rows["swe_bench_openhands"]
         self.assertEqual(swe["repeats"]["n"], 3)
         self.assertEqual(swe["metric"]["label"], "pass@1, pass@3")
         self.assertEqual(swe["flags"][swe["flags"].index("--attempts") + 1], "3")
         self.assertEqual(swe["flags"][swe["flags"].index("--pass-at-k") + 1], "2,3")
         self.assertIn("max_iterations=100", swe["flags"])
-        for task in ("swe_bench_openhands", "multi_swe_bench_openhands", "deep_swe_openhands"):
-            (config,) = [json.loads(f.partition("=")[2]) for f in rows[task]["flags"] if f.startswith("config=")]
+        for task in ("swe_bench_openhands", "multi_swe_bench_openhands", "deep_swe_openhands", "terminal_bench_2_openhands"):
+            flags = rows[task]["flags"]
+            self.assertEqual(flags[flags.index("--agent") + 1], "openhands-sdk", task)
+            self.assertIn("--model-tunnel", flags, task)
+            self.assertRegex(flags[flags.index("--agent-env") + 1], r"^UV_EXCLUDE_NEWER=\d{4}-\d\d-\d\dT00:00:00Z$")
+            self.assertRegex(flags[flags.index("--agent-kwarg") + 1], r"^version=\d+\.\d+\.\d+$")
+            # sends earlier reasoning back (Apertus 2 keeps earlier thinking) and gives requests 600 s
+            (config,) = [json.loads(f.partition("=")[2]) for f in flags if f.startswith("config=")]
             self.assertEqual(config, {"top_p": 0.95, "timeout": 600, "capability_overrides": {"send_reasoning_content": True}}, task)
+            self.assertIn("temperature=1.0", flags, task)
         self.assertFalse({"--temperature", "--top-p", "--top-k"} & set(swe["flags"]))
         self.assertNotIn("swe_bench", rows)
-        self.assertNotIn("swe_bench_opencode", rows)
-        # the setup's own window and effort reach the agent through the same flags (run.py drops the window for OpenHands)
-        for task in ("swe_bench_openhands",):
-            composed = suites.flags_for(suites.load(SWE_SUITE), "chonk-lc-16k-v0.2-sft", task)
-            self.assertIn("--reasoning-effort", composed, task)
-            self.assertIn('model_info={"max_input_tokens": 32768}', composed, task)
+        self.assertNotIn("terminal_bench_2", rows)
+        # the setup's own window and effort reach the agent through the same flags (run.py drops the window for OpenHands, OpenCode and Pi)
+        for suite_name, tasks in (
+            (SWE_SUITE, ("swe_bench_openhands", "swe_bench_opencode", "swe_bench_pi",
+                         "multi_swe_bench_openhands", "multi_swe_bench_opencode", "multi_swe_bench_pi",
+                         "deep_swe_openhands", "deep_swe_opencode", "deep_swe_pi")),
+            (TERMINAL_SUITE, ("terminal_bench_2_openhands", "terminal_bench_2_opencode", "terminal_bench_2_pi")),
+        ):
+            suite = suites.load(suite_name)
+            for task in tasks:
+                composed = suites.flags_for(suite, "chonk-lc-16k-v0.2-sft", task)
+                self.assertIn("--reasoning-effort", composed, task)
+                self.assertIn('model_info={"max_input_tokens": 32768}', composed, task)
 
-    def test_opencode_rows_differ_from_their_terminus_rows_only_in_the_agent_and_run_without_compaction(self):
+    def test_opencode_and_pi_rows_match_their_openhands_rows_and_run_without_compaction(self):
         rows = harbor_rows()
-        for plain in ("terminal_bench_2",):
-            row, oc = rows[plain], rows[f"{plain}_opencode"]
-            self.assertEqual((oc["repeats"], oc["metric"]), (row["repeats"], row["metric"]), plain)
-            flags = oc["flags"]
-            self.assertEqual(flags[flags.index("--agent") + 1], "opencode")
-            self.assertIn("--model-tunnel", flags)
-            self.assertEqual(json.loads(flags[flags.index("--agent-kwarg") + 1].partition("=")[2]), {"compaction": {"auto": False}})
-            self.assertEqual([f for f in flags if f in ("--sandbox", "--max-concurrency", "--attempts", "--agent-network")],
-                             [f for f in row["flags"] if f in ("--sandbox", "--max-concurrency", "--attempts", "--agent-network")])
+        for base, oc_task, attempts, pass_at_k in (("swe_bench_openhands", "swe_bench_opencode", "3", "2,3"),
+                                                   ("multi_swe_bench_openhands", "multi_swe_bench_opencode", "3", "2,3"),
+                                                   ("deep_swe_openhands", "deep_swe_opencode", "3", "2,3"),
+                                                   ("terminal_bench_2_openhands", "terminal_bench_2_opencode", "4", None)):
+            oh_row, oc_row = rows[base], rows[oc_task]
+            self.assertEqual((oc_row["repeats"], oc_row["metric"]), (oh_row["repeats"], oh_row["metric"]), oc_task)
+            flags = oc_row["flags"]
+            self.assertEqual(flags[flags.index("--agent") + 1], "opencode", oc_task)
+            self.assertIn("--model-tunnel", flags, oc_task)
+            self.assertEqual(flags[flags.index("--attempts") + 1], attempts, oc_task)
+            if pass_at_k is not None:
+                self.assertEqual(flags[flags.index("--pass-at-k") + 1], pass_at_k, oc_task)
+            else:
+                self.assertNotIn("--pass-at-k", flags, oc_task)
+            self.assertEqual(flags[flags.index("--max-concurrency") + 1], "500", oc_task)
+            self.assertEqual(flags[flags.index("--sandbox-storage-request") + 1], "500M", oc_task)
+            self.assertEqual(
+                json.loads(flags[flags.index("--agent-kwarg") + 1].partition("=")[2]),
+                {
+                    "compaction": {"auto": False},
+                    "agent": {"build": {"temperature": 1.0, "top_p": 0.95}},
+                    "provider": {"local": {"options": {"timeout": 600000}}},
+                },
+                oc_task,
+            )
+        for base, pi_task, attempts, pass_at_k in (("swe_bench_openhands", "swe_bench_pi", "3", "2,3"),
+                                                   ("multi_swe_bench_openhands", "multi_swe_bench_pi", "3", "2,3"),
+                                                   ("deep_swe_openhands", "deep_swe_pi", "3", "2,3"),
+                                                   ("terminal_bench_2_openhands", "terminal_bench_2_pi", "4", None)):
+            pi_row = rows[pi_task]
+            self.assertEqual((pi_row["repeats"], pi_row["metric"]), (rows[base]["repeats"], rows[base]["metric"]), pi_task)
+            pi_flags = pi_row["flags"]
+            self.assertEqual(pi_flags[pi_flags.index("--agent") + 1], "pi", pi_task)
+            self.assertIn("--model-tunnel", pi_flags, pi_task)
+            self.assertRegex(pi_flags[pi_flags.index("--agent-kwarg") + 1], r"^version=\d+\.\d+\.\d+$")
+            self.assertEqual(pi_flags[pi_flags.index("--attempts") + 1], attempts, pi_task)
+            if pass_at_k is not None:
+                self.assertEqual(pi_flags[pi_flags.index("--pass-at-k") + 1], pass_at_k, pi_task)
+            else:
+                self.assertNotIn("--pass-at-k", pi_flags, pi_task)
+            self.assertEqual(pi_flags[pi_flags.index("--max-concurrency") + 1], "500", pi_task)
+            self.assertEqual(pi_flags[pi_flags.index("--sandbox-storage-request") + 1], "500M", pi_task)
 
     def test_harbor_agent_is_told_the_window_of_its_setup(self):
         # max_input_tokens is the window terminus-2 is told (it summarises before it fills). It is
