@@ -24,7 +24,7 @@
     {"label": "BBQ", "task": "bbq", "framework": "lm_eval",
      "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": null}},
     {"label": "CulturalBench", "task": "cultural_bench", "framework": "lm_eval",
-     "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": null}},
+     "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc_norm", "key": null}},
     {"label": "WMDP", "task": "wmdp", "framework": "lm_eval",
      "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": null}}
   ],

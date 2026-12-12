@@ -86,12 +86,13 @@ class SuiteTests(unittest.TestCase):
                 self.assertEqual({**setup, "serving": serving}, full[model], (suite_name, model))
 
     def test_every_launched_model_is_served_on_20_one_node_replicas(self):
-        for name, setup in suites.load(SUITE)["setups"].items():
-            if "launch" in setup:
-                self.assertEqual((setup["launch"]["nodes"], setup["launch"]["replicas"]), (1, 20), name)
-                flags = setup["flags"]["lm_eval"]
-                concurrency = "2560" if name.startswith(("chonk", "r1")) else "640"  # the Chonks serve 128 sequences
-                self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], concurrency, name)
+        for suite_name in (SUITE, PRETRAIN_SUITE):
+            for name, setup in suites.load(suite_name)["setups"].items():
+                if "launch" in setup:
+                    self.assertEqual((setup["launch"]["nodes"], setup["launch"]["replicas"]), (1, 20), (suite_name, name))
+                    flags = setup["flags"]["lm_eval"]
+                    concurrency = "2560" if name.startswith(("chonk", "r1")) else "640"  # the Chonks serve 128 sequences
+                    self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], concurrency, (suite_name, name))
 
     def test_models_picks_setups_and_refuses_unknown_or_repeated_ones(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -424,6 +425,9 @@ class SuiteTests(unittest.TestCase):
         # tokenizer that adds <s> itself (the base checkpoint's) must not get --bos (the probe saw two <s>)
         for setup in suite["setups"]:
             self.assertNotIn("--bos", suites.flags_for(suite, setup, "hellaswag"), setup)
+            self.assertEqual(suite["setups"][setup]["sampling"], "greedy", setup)
+        by_task = {b["task"]: b for b in suite["benchmarks"]}
+        self.assertEqual(by_task["cultural_bench"]["metric"]["label"], "acc_norm")
 
     def test_malformed_tokenizer_pins_are_refused(self):
         base = suites.load(SUITE)
