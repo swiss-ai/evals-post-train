@@ -10,7 +10,8 @@ extraction and grading can be checked end to end without an API key:
 
 - the last ```python block of the parse-step reply is the generated code (as the reference client extracts it)
 - it runs alone in a process of its own (`sys.executable`, timeout `timeout` s), inside bubblewrap (read-only
-  filesystem, no network; without a working bwrap the check refuses to run unless CRITPT_EXAMPLE_ALLOW_UNSANDBOXED=1),
+  root, environment cleared, no network: the official runners' scripts/custom/official/sandbox_bin/python; without a
+  working bwrap the check refuses to run unless CRITPT_EXAMPLE_ALLOW_UNSANDBOXED=1),
   and returns only `answer(p)` as text, p a SymPy symbol; that text is parsed here only if it is plain arithmetic in p
 - the reference is evaluated here, never in that process, and the two are compared: correct when
   sympy.simplify(answer - reference) == 0, or when they agree to a relative 1e-9 at 7 points of p in (0, 0.3)
@@ -90,28 +91,16 @@ def extract_code(reply: str) -> str | None:
     return blocks[-1] if blocks else None
 
 
-def _bwrap() -> list[str] | None:
-    """bwrap on PATH, else the host copy staged by scripts/custom/official/stage_bwrap.sh (the eval image has none)."""
-    import shutil
-    root = os.environ.get("EVAL_ENV_CACHE_ROOT") or str(Path(os.environ.get("SCRATCH") or Path(
-        os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "evals-post-train") / "eval-envs")   # locked_venv.sh root
-    staged = Path(os.environ.get("OFFICIAL_BWRAP_DIR") or Path(root) / "bwrap-host")
-    for cmd in (["bwrap"] if shutil.which("bwrap") else [],
-                ["env", f"LD_LIBRARY_PATH={staged / 'lib'}", str(staged / "bin" / "bwrap")] if (staged / "bin" / "bwrap").exists() else []):
-        if cmd and subprocess.run([*cmd, "--ro-bind", "/", "/", "--dev", "/dev", "true"], capture_output=True).returncode == 0:
-            return cmd
-    return None
+SANDBOX_PYTHON = Path(__file__).resolve().parents[1] / "custom" / "official" / "sandbox_bin" / "python"
 
 
-def _sandboxed(argv: list[str], cwd: str) -> list[str]:
-    bwrap = _bwrap()
-    if bwrap:
-        return [*bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--bind", cwd, cwd,
-                "--chdir", cwd, "--unshare-net", "--unshare-pid", "--unshare-ipc", "--die-with-parent", "--new-session",
-                "--setenv", "HOME", "/tmp", "--unsetenv", "LD_LIBRARY_PATH", *argv]
+def _sandboxed(argv: list[str], cwd: str) -> tuple[list[str], dict]:
+    """The command and environment that run `argv` (sys.executable ...) in the shared sandbox of the official runners
+    (scripts/custom/official/sandbox_bin/python: bubblewrap on a minimal root, environment cleared, no network)."""
+    env = {**os.environ, "OFFICIAL_REAL_PYTHON": os.path.abspath(argv[0]), "PYTHONPATH": ""}
     if os.environ.get("CRITPT_EXAMPLE_ALLOW_UNSANDBOXED") == "1":
-        return argv
-    raise RuntimeError("no usable bwrap: refusing to run generated code unsandboxed (CRITPT_EXAMPLE_ALLOW_UNSANDBOXED=1 to override)")
+        env["OFFICIAL_ALLOW_UNSANDBOXED"] = "1"
+    return [str(SANDBOX_PYTHON), *argv[1:]], env
 
 
 def run_generated(code: str, timeout: int = 60) -> dict:
@@ -120,10 +109,12 @@ def run_generated(code: str, timeout: int = 60) -> dict:
         src = Path(tmp) / "generated.py"
         src.write_text(code)
         try:
-            done = subprocess.run(_sandboxed([sys.executable, "-c", _RUN_GENERATED, str(src)], tmp), capture_output=True,
-                                  text=True, timeout=timeout, cwd=tmp)
+            cmd, env = _sandboxed([sys.executable, "-c", _RUN_GENERATED, str(src)], tmp)
+            done = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=tmp, env=env)
         except subprocess.TimeoutExpired:
             return {"ok": False, "why": f"timed out after {timeout} s"}
+    if done.returncode == 125:
+        raise RuntimeError(done.stderr.strip()[-500:])   # no sandbox: refuse to grade rather than run the code bare
     lines = done.stdout.strip().splitlines()
     try:
         out = json.loads(lines[-1])

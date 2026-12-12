@@ -192,10 +192,11 @@ def main() -> None:
     args = parser.parse_args()
 
     from lm_eval.tasks import TaskManager
+    from scripts.lm_eval_harness import local_tasks
     from lm_eval.tasks._yaml_loader import load_yaml
 
     tasks = [t.strip() for t in args.tasks.split(",") if t.strip()]
-    classifier = Classifier(TaskManager(), load_yaml)
+    classifier = Classifier(local_tasks.task_manager(TaskManager), load_yaml)
     if args.require_generative:
         refused = classifier.with_loglikelihood(tasks)
         if refused:

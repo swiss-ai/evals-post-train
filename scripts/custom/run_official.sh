@@ -4,6 +4,8 @@
 #
 #   hle_diamond         centerforaisafety/hle hle_eval/run_model_predictions.py + run_judge_results.py on cais/hle-diamond,
 #                       text-only (scripts/custom/official/hle.py); the judge is OFFICIAL_JUDGE_MODEL at OFFICIAL_JUDGE_BASE_URL
+#   gpqa_diamond        idavidrein/gpqa baselines (zero_shot_chain_of_thought: their prompt, two calls, answer parsing,
+#                       seed-0 choice shuffle, dataset.zip; scripts/custom/official/gpqa.py), --epochs repeats (default 4)
 #   scicode             scicode-bench/SciCode eval/inspect_ai/scicode.py (its own Inspect task, test split), test cases run
 #                       with the environment's python against test_data.h5 (SCICODE_H5, else inspect_evals' cached copy)
 #   critpt              CritPt-Benchmark/CritPt critpt_generate (config multiturn_without_answer_without_tool, the 70 test
@@ -45,6 +47,7 @@ done
 [[ "$API_BASE_URL" == */v1 || "$API_BASE_URL" == */v1/ ]] || API_BASE_URL="${API_BASE_URL%/}/v1"
 case "$BENCH" in
     hle_diamond) NAME=hle ;;
+    gpqa_diamond) NAME=gpqa ;;
     scicode) NAME=scicode ;;
     critpt) NAME=critpt ;;
     labbench_*) NAME=labbench
@@ -53,7 +56,7 @@ case "$BENCH" in
             seqqa) SUBSET=SeqQA ;; cloningscenarios) SUBSET=CloningScenarios ;;
             *) die "LAB-Bench subset must be one of litqa2 suppqa dbqa protocolqa seqqa cloningscenarios (text-only)" ;;
         esac ;;
-    *) die "--benchmark must be hle_diamond, scicode, critpt or labbench_<subset>" ;;
+    *) die "--benchmark must be hle_diamond, gpqa_diamond, scicode, critpt or labbench_<subset>" ;;
 esac
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
 
@@ -113,7 +116,7 @@ case "$BENCH" in
         export PYTHONPATH="$CHECKOUT/src:$PYTHONPATH"
         # the scorer runs each generated test script with `python` from PATH: a bwrap sandbox (scripts/custom/official/
         # sandbox_bin/python: read-only filesystem, no network); checked here so a missing sandbox fails before generating
-        export OFFICIAL_REAL_PYTHON="$PY" PATH="$PWD/scripts/custom/official/sandbox_bin:$PATH"
+        export OFFICIAL_REAL_PYTHON="$PY" OFFICIAL_SANDBOX_RO="$H5" PATH="$PWD/scripts/custom/official/sandbox_bin:$PATH"
         python -c "import scicode.parse.parse" || die "the SciCode test sandbox does not run here (bwrap; see sandbox_bin/python)"
         GEN=$(python3 -c '
 import json, sys
@@ -131,6 +134,10 @@ print(" ".join(out))' "$REQUEST")
         export OFFICIAL_BASE_URL=$API_BASE_URL OFFICIAL_API_KEY=$TARGET_API_KEY
         "$PY" -m scripts.custom.official.critpt --checkout "$CHECKOUT" --model "$MODEL" --out-dir "$WORKDIR" \
             --epochs "${EPOCHS:-5}" ${LIMIT:+--limit "$LIMIT"} --generate-json "$REQUEST" ;;
+    gpqa_diamond)
+        "$PY" -m scripts.custom.official.gpqa --checkout "$CHECKOUT" --model "$MODEL" --api-base-url "$API_BASE_URL" \
+            --api-key "$TARGET_API_KEY" --out-dir "$WORKDIR" --epochs "${EPOCHS:-4}" ${LIMIT:+--limit "$LIMIT"} \
+            --request-json "$REQUEST" ;;
     labbench_*)
         export OPENAI_BASE_URL=$API_BASE_URL OPENAI_API_KEY=$TARGET_API_KEY
         "$PY" -m scripts.custom.official.labbench --checkout "$CHECKOUT" --subset "$SUBSET" --model "$MODEL" \

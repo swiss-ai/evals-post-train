@@ -28,7 +28,7 @@ class SuiteCommandTests(unittest.TestCase):
         rows = [r for r in commands(suite, {"sftv03-stem-64k-49n": "m"}, api_base_url="http://h:8000/v1",
                                     judge_url="http://judge:8080/v1", artifacts_dir="/art") if r["framework"] == "official"]
         benchmarks = [r["argv"][r["argv"].index("--benchmark") + 1] for r in rows]
-        self.assertEqual(benchmarks, ["hle_diamond", "critpt", "scicode", "labbench_litqa2", "labbench_suppqa",
+        self.assertEqual(benchmarks, ["gpqa_diamond", "hle_diamond", "critpt", "scicode", "labbench_litqa2", "labbench_suppqa",
                                       "labbench_dbqa", "labbench_protocolqa", "labbench_seqqa", "labbench_cloningscenarios"])
         for r in rows:
             argv = r["argv"]
@@ -36,14 +36,14 @@ class SuiteCommandTests(unittest.TestCase):
             self.assertEqual(argv[argv.index("--reasoning-effort") + 1], "high")
             self.assertEqual(argv[argv.index("--sampling-profile") + 1], "thinking")
             self.assertNotIn("--wandb-project", argv)
-        hle_row = rows[0]["argv"]
+        hle_row = rows[1]["argv"]
         self.assertEqual(hle_row[:3], ["env", "OFFICIAL_JUDGE_BASE_URL=http://judge:8080/v1", "OFFICIAL_JUDGE_MODEL=google/gemma-4-31B-it"])
-        critpt = rows[1]["argv"]
+        critpt = rows[2]["argv"]
         self.assertEqual(critpt[critpt.index("--max-tokens") + 1], "122880")
         self.assertEqual(critpt[critpt.index("--epochs") + 1], "5")
 
     def test_every_official_benchmark_has_a_pinned_commit_and_a_lock(self):
-        for name in ("hle", "scicode", "critpt", "labbench"):
+        for name in ("gpqa", "hle", "scicode", "critpt", "labbench"):
             repo, commit = [l for l in (REPO / f"requirements/{name}_official.commit").read_text().splitlines()
                             if l and not l.startswith("#")][0].split()
             self.assertRegex(commit, r"^[0-9a-f]{40}$", name)

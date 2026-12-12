@@ -1,0 +1,9 @@
+# Input to gpqa-official.lock (scripts/common/lock_requirements.sh): what idavidrein/gpqa's baselines/utils.py and
+# run_baseline.py import (their requirements.txt/environment.yml pin a 2023 conda set; these are the packages, unpinned
+# here and pinned by the lock). The code runs from a pinned checkout (scripts/custom/run_official.sh, gpqa_official.commit).
+anthropic
+openai
+pandas
+python-dotenv
+tqdm
+fire

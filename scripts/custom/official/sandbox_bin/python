@@ -1,12 +1,16 @@
 #!/bin/bash
 # python - the interpreter SciCode's scorer runs the model's code with (`subprocess.run(['python', script])` in
-# scicode-bench/SciCode eval/inspect_ai/scicode.py), first on PATH in scripts/custom/run_official.sh: it runs
-# OFFICIAL_REAL_PYTHON inside bubblewrap, so the generated code sees the filesystem read-only (except the scorer's working
-# directory, where it writes its test scripts, and a private /tmp), has no network and no other processes of the job.
+# scicode-bench/SciCode eval/inspect_ai/scicode.py), first on PATH in scripts/custom/run_official.sh. It runs
+# OFFICIAL_REAL_PYTHON inside bubblewrap on a minimal root: read-only system folders (/usr, /bin, /lib*, /sbin, /etc),
+# the interpreter's own prefixes, the PYTHONPATH entries and the files in OFFICIAL_SANDBOX_RO (colon-separated, e.g.
+# test_data.h5); writable only the scorer's working directory (its test scripts) and a private /tmp. Nothing else of the
+# job is mounted (home, scratch, the run's outputs, other checkouts), the environment is cleared (no keys or tokens of
+# the job reach the code), and there is no network and no other process of the job.
 # bwrap is the one on PATH, else the host copy staged by scripts/custom/official/stage_bwrap.sh (the eval image has
 # none). Without a working bwrap it refuses to run (exit 125) unless OFFICIAL_ALLOW_UNSANDBOXED=1.
 set -euo pipefail
 : "${OFFICIAL_REAL_PYTHON:?OFFICIAL_REAL_PYTHON is not set (the python of the environment)}"
+OFFICIAL_REAL_PYTHON=$(realpath -s "$OFFICIAL_REAL_PYTHON")   # absolute, ".." removed, symlinks kept
 STAGED=${OFFICIAL_BWRAP_DIR:-${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}/evals-post-train}/eval-envs}/bwrap-host}   # the root of locked_venv.sh
 BWRAP=()
 if command -v bwrap >/dev/null 2>&1; then
@@ -15,9 +19,34 @@ elif [[ -x "$STAGED/bin/bwrap" ]]; then
     BWRAP=(env "LD_LIBRARY_PATH=$STAGED/lib" "$STAGED/bin/bwrap")
 fi
 if (( ${#BWRAP[@]} )) && "${BWRAP[@]}" --ro-bind / / --dev /dev true 2>/dev/null; then
-    exec "${BWRAP[@]}" --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --bind "$PWD" "$PWD" --chdir "$PWD" \
-        --unshare-net --unshare-pid --unshare-ipc --die-with-parent --new-session \
-        --setenv HOME /tmp --setenv MPLCONFIGDIR /tmp --unsetenv LD_LIBRARY_PATH "$OFFICIAL_REAL_PYTHON" "$@"
+    ARGS=(--dev /dev --proc /proc --tmpfs /tmp --unshare-net --unshare-pid --unshare-ipc --die-with-parent --new-session)
+    bind_ro() {   # bind_ro <path>: the path and, if it is a symlink, its target, read-only
+        local p=$1 r
+        [[ -e "$p" ]] || return 0
+        r=$(readlink -f "$p")
+        ARGS+=(--ro-bind "$r" "$r")
+        [[ "$r" == "$p" ]] || ARGS+=(--ro-bind "$r" "$p")
+    }
+    for d in /usr /bin /lib /lib64 /sbin /etc; do bind_ro "$d"; done
+    # the interpreter: the venv and the Python it was made from (startup only: no generated code runs here)
+    while IFS= read -r d; do bind_ro "$d"; done < <("$OFFICIAL_REAL_PYTHON" -I -c \
+        'import sys; print(sys.prefix); print(sys.base_prefix); print(sys.exec_prefix)' | sort -u)
+    # every link on the way from the venv's python to the real interpreter (uv names its Pythons through alias folders)
+    exe=$OFFICIAL_REAL_PYTHON
+    for _ in 1 2 3 4 5 6 7 8; do
+        [[ -L "$exe" ]] || break
+        t=$(readlink "$exe"); [[ "$t" == /* ]] || t="$(dirname "$exe")/$t"
+        bind_ro "$(dirname "$(dirname "$t")")"
+        exe=$t
+    done
+    IFS=: read -r -a PP <<< "${PYTHONPATH:-}"
+    for d in "${PP[@]}"; do [[ -n "$d" ]] && bind_ro "$d"; done
+    IFS=: read -r -a RO <<< "${OFFICIAL_SANDBOX_RO:-}"
+    for d in "${RO[@]}"; do [[ -n "$d" ]] && bind_ro "$d"; done
+    ARGS+=(--bind "$PWD" "$PWD" --chdir "$PWD" --clearenv
+           --setenv PATH "$(dirname "$OFFICIAL_REAL_PYTHON"):/usr/bin:/bin" --setenv HOME /tmp --setenv TMPDIR /tmp
+           --setenv MPLCONFIGDIR /tmp --setenv LANG C.UTF-8 --setenv PYTHONPATH "${PYTHONPATH:-}")
+    exec "${BWRAP[@]}" "${ARGS[@]}" "$OFFICIAL_REAL_PYTHON" "$@"
 fi
 if [[ "${OFFICIAL_ALLOW_UNSANDBOXED:-0}" == 1 ]]; then
     exec "$OFFICIAL_REAL_PYTHON" "$@"

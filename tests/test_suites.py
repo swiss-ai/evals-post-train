@@ -89,37 +89,37 @@ class SuiteTests(unittest.TestCase):
         for key in ("sampling", "reasoning_effort", "tokenizer", "serving", "flags"):
             self.assertEqual(expert[key], base[key], key)
         self.assertEqual({**expert["launch"], "model_path": None}, {**base["launch"], "model_path": None})
-        # GPQA Diamond and AIME 24/25 are the sft suite's rows, unchanged
+        # CPTL-415 rule: the authors' harness and prompt where they publish one (framework official), else lm-eval;
+        # no Inspect re-implementation of a benchmark that has either
         sft_rows = {b["task"]: b for b in suites.load(SUITE)["benchmarks"]}
         rows = {b["task"]: b for b in stem["benchmarks"]}
-        for task in ("gpqa_diamond_think", "aime24_think", "aime25_think"):
+        self.assertEqual([b["task"] for b in stem["benchmarks"] if b["framework"] == "official"],
+                         ["official_gpqa_diamond", "official_hle_diamond", "official_critpt", "official_scicode",
+                          "official_labbench_litqa2", "official_labbench_suppqa", "official_labbench_dbqa",
+                          "official_labbench_protocolqa", "official_labbench_seqqa", "official_labbench_cloningscenarios"])
+        self.assertEqual([b["task"] for b in stem["benchmarks"] if b["framework"] == "lm_eval"],
+                         ["gpqa_diamond_think", "aime24_think", "aime25_think", "aime26_think"])
+        self.assertEqual([b["task"] for b in stem["benchmarks"] if b["framework"] == "inspect"],
+                         ["scripts/aaii/aa_critpt_example.py"])   # a local pipeline check, not a benchmark row
+        self.assertEqual(stem["benchmarks"][0]["label"], "GPQA Diamond")   # the authors' protocol is the headline
+        self.assertIn("historical", rows["gpqa_diamond_think"]["label"])
+        for task in ("aime24_think", "aime25_think"):   # the sft suite's AIME rows, unchanged
             self.assertEqual(rows[task], sft_rows[task], task)
-        self.assertEqual(suites.flags_for(stem, "sftv03-stem-64k-49n", "scripts/inspect_ai/tasks/aime26_think.py"),
-                         ["--reasoning-effort", "high", "--", "--epochs", "4"])
-        self.assertEqual(suites.flags_for(stem, "sftv03-stem-64k-49n", "scripts/aaii/aa_critpt.py"),
-                         ["--reasoning-effort", "high", "--", "--epochs", "5"])
-        hle = rows["scripts/inspect_ai/tasks/hle_diamond.py"]
-        self.assertEqual(hle["env"]["GATEWAY_BASE_URL"], "{judge_url}")
-        self.assertIn("grader=openai-api/gateway/google/gemma-4-31B-it", hle["flags"])
+        self.assertEqual({k: v for k, v in rows["aime26_think"].items() if k != "label" and k != "task"},
+                         {k: v for k, v in sft_rows["aime25_think"].items() if k != "label" and k != "task"})
+        self.assertEqual(rows["official_hle_diamond"]["label"], "HLE-Diamond (text-only, Gemma-judged)")
+        self.assertEqual(rows["official_hle_diamond"]["env"]["OFFICIAL_JUDGE_BASE_URL"], "{judge_url}")
+        self.assertEqual(rows["official_scicode"]["metric"]["key"], "upstream_inspect.step_rate")
         self.assertEqual(stem["helpers"]["judge"]["served_name"], "google/gemma-4-31B-it")
-        # every Inspect row caps the reply at the trained window (a CritPt solve step once filled the 262144 served window)
-        for b in stem["benchmarks"]:
-            if b["framework"] == "inspect" and not b["label"].startswith("CritPt"):
-                self.assertEqual(b["env"]["INSPECT_EVAL_MAX_TOKENS"], "131072", b["label"])
-        # CritPt's parse step re-sends the solve step: both replies and the prompts must fit the 262144 window together,
-        # and one failed sample must not cancel the others
-        for task in ("scripts/aaii/aa_critpt.py", "scripts/aaii/aa_critpt_example.py"):
-            critpt = rows[task]["env"]
-            self.assertLessEqual(2 * int(critpt["INSPECT_EVAL_MAX_TOKENS"]) + 8192, 262144, task)
-            self.assertEqual(critpt["INSPECT_EVAL_NO_FAIL_ON_ERROR"], "true", task)
-        # SciCode: the AA wrapper (3 epochs inside the task), its code run in Inspect's local sandbox on the eval node
-        self.assertEqual(suites.flags_for(stem, "sftv03-stem-64k-49n", "scripts/aaii/scicode.py"),
-                         ["--reasoning-effort", "high", "--sandbox", "local"])
-        # LAB-Bench text-only: the six subsets without images, one inspect_evals row each
-        lab = [b["task"] for b in stem["benchmarks"] if b["task"].startswith("lab_bench_")]
-        self.assertEqual(lab, ["lab_bench_litqa", "lab_bench_suppqa", "lab_bench_dbqa", "lab_bench_protocolqa",
-                               "lab_bench_seqqa", "lab_bench_cloning_scenarios"])
-        self.assertEqual(suites.flags_for(stem, "sftv03-stem-64k-49n", "lab_bench_seqqa"), ["--reasoning-effort", "high"])
+        self.assertIn("--structured-outputs-config.disable_any_whitespace", stem["helpers"]["judge"]["launch"]["framework_args"])
+        # CritPt's parse step re-sends the solve step: both replies and the prompts must fit the 262144 window together
+        critpt = rows["official_critpt"]["flags"]
+        self.assertLessEqual(2 * int(critpt[critpt.index("--max-tokens") + 1]) + 8192, 262144)
+        example = rows["scripts/aaii/aa_critpt_example.py"]["env"]
+        self.assertLessEqual(2 * int(example["INSPECT_EVAL_MAX_TOKENS"]) + 8192, 262144)
+        self.assertEqual(example["INSPECT_EVAL_NO_FAIL_ON_ERROR"], "true")
+        self.assertEqual(suites.flags_for(stem, "sftv03-stem-64k-49n", "aime26_think")[-2:], ["--repeats", "4"])
+        self.assertTrue((REPO_ROOT / "configs/lm_eval_tasks/aime26/aime26_think.yaml").exists())
 
     def test_the_swe_suite_serves_the_shared_setups_with_its_own_sampling_defaults(self):
         # a copy (swe_expert_models_serving.json): a change to a setup in sft_models_serving.json belongs in both

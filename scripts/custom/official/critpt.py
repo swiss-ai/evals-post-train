@@ -83,6 +83,8 @@ def grade_epochs(a, key):
     submits every submission file under --results-dir as ONE batch), so each epoch's submissions are linked into a
     folder of their own. Its aggregate report goes to <out-dir>/evaluations/epoch<k>/, outside the checkout (which
     run_official.sh deletes)."""
+    # the 70 expected problem ids: one main challenge per test notebook (data/public_test_challenges/Challenge_<n>.ipynb)
+    expected = {f"{nb.stem}_main" for nb in (a.checkout / "data" / "public_test_challenges").glob("*.ipynb")}
     by_epoch = {}
     for path in (a.out_dir / "generations").rglob("*_main.json"):
         by_epoch.setdefault(path.parent.name, []).append(path)   # .../<model>/<epoch>/<problem id>_main.json
@@ -97,8 +99,10 @@ def grade_epochs(a, key):
                 link.symlink_to(p)
         out = a.out_dir / "evaluations" / f"epoch{epoch}"
         entry = {"epoch": int(epoch), "submissions": len(files), "accuracy": None}
-        if len(files) != 70:
-            entry["error"] = f"{len(files)} submissions, the grading server takes only complete 70-challenge batches"
+        got = sorted(p.name.removesuffix(".json") for p in files)
+        if len(files) != 70 or set(got) != expected:
+            entry["error"] = (f"{len(files)} submissions ({len(set(got))} distinct ids), missing {sorted(expected - set(got))[:5]}, "
+                              f"unexpected {sorted(set(got) - expected)[:5]}: the grading server takes only complete 70-challenge batches")
             results.append(entry)
             continue
         done = subprocess.run([sys.executable, str(a.checkout / "evaluate_all_results.py"), "--api-key", key,
@@ -106,10 +110,22 @@ def grade_epochs(a, key):
         out.mkdir(parents=True, exist_ok=True)
         (out / "evaluate_all_results.log").write_text(done.stdout + done.stderr)
         report = out / "aggregate_report.json"
-        if done.returncode == 0 and report.exists():
-            entry["accuracy"] = json.loads(report.read_text()).get("summary", {}).get("accuracy")
-        else:
+        if done.returncode != 0 or not report.exists():
             entry["error"] = f"evaluate_all_results.py exited {done.returncode}; see {out}/evaluate_all_results.log"
+        else:
+            # The grader skips a submission it cannot read and defaults a missing accuracy to 0
+            # (evaluate_all_results.py): accept an epoch only with all 70 loaded and an accuracy in the raw metrics.
+            r = json.loads(report.read_text())
+            raw = r.get("metrics") or {}
+            problems = []
+            if r.get("total_submissions_loaded") != 70 or r.get("failed_to_load"):
+                problems.append(f"{r.get('total_submissions_loaded')} of 70 submissions loaded, failed: {r.get('failed_to_load')}")
+            if "accuracy" not in raw:
+                problems.append("no accuracy in the grader's raw metrics")
+            if problems:
+                entry["error"] = "; ".join(problems)
+            else:
+                entry["accuracy"] = raw["accuracy"]
         results.append(entry)
     return results
 

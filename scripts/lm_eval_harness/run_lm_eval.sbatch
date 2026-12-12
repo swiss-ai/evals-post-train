@@ -343,6 +343,11 @@ COMMON_EVAL_ARGS=(
 if [[ -n "$MAX_BATCH_SIZE" ]]; then
     COMMON_EVAL_ARGS+=(--max_batch_size "$MAX_BATCH_SIZE")
 fi
+# Task definitions of this repository (configs/lm_eval_tasks, e.g. aime26_think) next to the pinned harness's own:
+# scripts/lm_eval_harness/local_tasks.py names the same folder for the helpers that resolve task names.
+if [[ -d "$PWD/configs/lm_eval_tasks" ]]; then
+    COMMON_EVAL_ARGS+=(--include_path "$PWD/configs/lm_eval_tasks")
+fi
 
 if [[ -n "${HARNESS_LIMIT}" ]]; then
     COMMON_EVAL_ARGS+=(--limit $HARNESS_LIMIT)

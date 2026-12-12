@@ -1,69 +1,306 @@
 {
-  "name": "stem-sft",
-  "wandb_project": "apertus2-chonk-posttrain-stem-sft",
-  "title": "Compare the Chonk STEM expert with its start checkpoint on math, science and physics reasoning",
-  "artifacts_dir": "/capstor/store/cscs/swissai/infra01/evals/evals-post-train_results/suites/apertus2/chonk/posttrain/stem-sft",
-  "description": "STEM benchmarks for the STEM RL expert sftv03-stem-64k-49n and its start checkpoint chonk-lc-131k-v0.3-iter_0017903 (both setups from sft_models_serving.json, unchanged: apertus-common format, thinking sampling, effort high, max_length 131072). GPQA Diamond, AIME 24 and AIME 25 are the rows of apertus2/chonk/posttrain/sft, same tasks, repeats and keys (gpqa_diamond_think: 4 samples inside the task; aime24_think and aime25_think: the DAPO prompt, repeated 4 times by the launcher). AIME 26 has no task in the pinned lm-eval harness, so it runs scripts/inspect_ai/tasks/aime26_think.py: math-ai/aime26 at inspect_evals' pinned revision, the same DAPO prompt and the lm-eval AIME answer extraction, up to 131072 tokens per reply, 4 epochs (mean@4). HLE-Diamond runs scripts/inspect_ai/tasks/hle_diamond.py: cais/hle-diamond (the HLE authors' refined 1,000-question subset, 500 reasoning and 500 knowledge questions; gated on Hugging Face, so the run's HF_TOKEN must have accepted its terms) at a pinned revision, text-only (the 728 rows without an image: 381 knowledge, 347 reasoning; 575 exact-match, 153 multiple-choice), with inspect_evals/hle's prompt, judge and metrics unchanged: the official HLE judge prompt (judge_prompt=original, strict JSON-schema answer), one grader asked up to 3 times, pass@1, accuracy and calibration error; the grader is google/gemma-4-31B-it (inspect_evals' recommended HLE judge, and the suite's judge helper at --judge-url, an Inspect model role through the gateway provider, GATEWAY_BASE_URL), so the numbers are not comparable with leaderboards judged by o3-mini or GPT models. CritPt runs scripts/aaii/aa_critpt.py: the 70 challenges, the reference two-step prompt (solve, then fill the challenge's code template), 5 epochs; its answers are private, so the score comes only from Artificial Analysis's grading API when CRITPT_API_KEY is set in the launching shell or scripts/secrets.env (10 graded batches a day, one per epoch); without a key each epoch's batch is written next to the eval log for later submission and the row has no score. CritPt example (local check) runs scripts/aaii/aa_critpt_example.py: the reference repository's one public worked challenge (quantum_error_correction, at a pinned commit), through the same system prompt and two-step solver as the CritPt row, graded here by running the filled code template and comparing its SymPy answer with the published one (SymPy equivalence, else numeric agreement at 7 points), 5 epochs; it checks prompt formatting, code extraction and grading end to end without the AA key, and is one problem, not a benchmark score. SciCode runs scripts/aaii/scicode.py (inspect_evals/scicode, Artificial Analysis's protocol: scientist-written background in the prompt, 3 epochs, sub-problem and main-problem pass rates from inspect_evals' verify scorer); the model's code runs against the test cases (test_data.h5, which inspect_evals downloads) with Inspect's local sandbox (--sandbox local: plain subprocesses in the eval image on the eval node, whose inspect environment has numpy, scipy, sympy and h5py; run_inspect_eval.sh patches the local sandbox for SciCode's long compositions and copies its helper modules). The code is not isolated, so run it only on a job node, never on a login node; --sandbox opensandbox (Kata microVMs, needs OPENSANDBOX_API_KEY) is the isolated alternative. LAB-Bench text-only is the six subsets of futurehouse/lab-bench without images (LitQA2, SuppQA, DbQA, ProtocolQA, SeqQA, CloningScenarios; FigQA and TableQA are figure and table images and are left out), each its own row on inspect_evals' lab_bench_* task at its pinned revision: the inspect_evals multiple-choice prompt with chain of thought, an 'Insufficient information' option, shuffled choices, one pass; accuracy is reported (precision and coverage are in the log). LitQA2 and SuppQA are retrieval tasks in the paper and run closed-book here (no tools). Rows marked (official) run the benchmark's own code from its authors' repository at a pinned commit, in its own locked environment (framework official, scripts/custom/run_official.sh; requirements/*_official.commit and *-official.lock): HLE-Diamond with centerforaisafety/hle's run_model_predictions.py and run_judge_results.py (text-only rows of cais/hle-diamond, official structured-output judge prompt, judge google/gemma-4-31B-it at --judge-url, official metrics), CritPt with CritPt-Benchmark/CritPt's critpt_generate (multiturn_without_answer_without_tool, 5 epochs; graded only with CRITPT_API_KEY), SciCode with scicode-bench/SciCode's eval/inspect_ai/scicode.py (test split, without background, its own scorer running the test cases against test_data.h5) and LAB-Bench with Future-House/LAB-Bench's Evaluator and zero-shot agent (the six text-only subsets); each reply is capped like the Inspect rows (--max-tokens). The Inspect rows of the same benchmarks stay as alternatives. CritPt caps each of its two replies at 122880 tokens instead (the parse step re-sends the whole solve step, so two 131072 replies plus the prompts would not fit the 262144 served window) and runs with --no-fail-on-error (INSPECT_EVAL_NO_FAIL_ON_ERROR), so one failed sample no longer cancels the other samples of the run; an epoch with a failed sample is an incomplete batch, which the grading hook writes out but does not submit (inspect eval-retry reruns the failed samples). Every Inspect row caps each reply of the model under test at 131072 tokens (INSPECT_EVAL_MAX_TOKENS, inspect eval's --max-tokens; the judge keeps its own budget), the trained window that max_length gives the lm-eval rows: without it a reply may run to the served --max-model-len (262144), and in a CritPt smoke on chonk-lc-131k-v0.3 one solve step did, so its parse step's prompt (262524 tokens) was refused and the run stopped.",
-  "groups": ["Math", "Knowledge", "Physics", "Scientific Code", "Biology"],
-  "helpers": {
-    "judge": {
-      "served_name": "google/gemma-4-31B-it",
-      "description": "The HLE-Diamond grader (--judge-url), the same judge model as apertus2/chonk/posttrain/sft, served with xgrammar structured outputs that allow no free whitespace: the official HLE judge schema ends in a required strict: true field, and with free whitespace allowed gemma-4-31B-it pads newlines instead of writing it until the token limit (every verdict lost in a smoke; 62 tokens with the flag).",
-      "launch": {"model_path": "/capstor/store/cscs/swissai/infra01/hf_models/models/google/gemma-4-31B-it", "environment": "containers/env_vllm_0.30.0.toml", "nodes": 1, "time": "12:00:00", "framework_args": ["--tensor-parallel-size", "4", "--max-model-len", "131072", "--structured-outputs-config.backend", "xgrammar", "--structured-outputs-config.disable_any_whitespace", "true"]}
-    }
+ "name": "stem-sft",
+ "wandb_project": "apertus2-chonk-posttrain-stem-sft",
+ "title": "Compare the Chonk STEM expert with its start checkpoint on math, science and physics reasoning",
+ "artifacts_dir": "/capstor/store/cscs/swissai/infra01/evals/evals-post-train_results/suites/apertus2/chonk/posttrain/stem-sft",
+ "description": "STEM benchmarks for the STEM RL expert sftv03-stem-64k-49n and its start checkpoint chonk-lc-131k-v0.3-iter_0017903 (both setups from sft_models_serving.json, unchanged: apertus-common format, thinking sampling, effort high). Rule (CPTL-415): each benchmark runs with its authors' harness and prompt when they publish one, else with lm-evaluation-harness. Authors' harnesses (framework official, scripts/custom/run_official.sh: the authors' repository at a pinned commit, in its own locked environment, against the served model; only the client, the request settings and the output folder are set from outside): GPQA Diamond with idavidrein/gpqa's baselines (zero-shot chain of thought: their prompt and system message, a reasoning call then their 'Based on the above' answer call, their answer parsing, choices shuffled with their seed 0, question 69 counted wrong as in their main(); their temperature 0 and 1000-token cap are replaced by the setup's thinking sampling and a 131072-token cap; 4 epochs, mean@4); HLE-Diamond with centerforaisafety/hle's run_model_predictions.py and run_judge_results.py on the text-only rows (728) of cais/hle-diamond, judged by google/gemma-4-31B-it at --judge-url (the suite's judge helper, xgrammar structured outputs without free whitespace) instead of their o3-mini, with a 16384-token judge budget instead of their 4096: label results 'text-only, Gemma-judged'; a run with a missing answer or judgement fails; CritPt with CritPt-Benchmark/CritPt's critpt_generate (multiturn_without_answer_without_tool, the 70 test challenges, 5 epochs, replies capped at 122880 tokens), graded only with CRITPT_API_KEY, once per epoch, an epoch accepted only with 70 distinct expected ids, 70 loaded submissions and an accuracy in the grader's raw metrics; SciCode with scicode-bench/SciCode's eval/inspect_ai/scicode.py (test split, no background), headline the upstream Inspect sub-step rate (upstream_inspect), with the script-consistent rate (the three skipped given steps of problems 13, 62 and 76 left out) as a labeled secondary metric; LAB-Bench with Future-House/LAB-Bench's Evaluator and zero-shot chain-of-thought agent on the six text-only subsets (FigQA and TableQA need images). lm-evaluation-harness (no authors' LLM harness): AIME 24, 25 and 26 (aime24_think, aime25_think of the pinned harness; aime26_think in configs/lm_eval_tasks, the aime25 task and scoring on math-ai/aime26, loaded with --include_path), the DAPO prompt, repeated 4 times by the launcher (mean@4). GPQA Diamond also keeps its lm-eval row (gpqa_diamond_think, mean@4) as the historical comparison with earlier Chonk runs. CritPt example (local check) runs the reference repository's one public challenge with its published answer through the CritPt prompts and two-step solver and grades it locally: a pipeline check, not a score. Generated code (SciCode's test cases, the CritPt example) runs in bubblewrap on a minimal root with the environment cleared and no network (scripts/custom/official/sandbox_bin/python). Every reply of the model under test is capped at 131072 tokens (CritPt 122880: its parse step re-sends the solve step). All numbers so far are of the start checkpoint; the expert's weights are not readable yet.",
+ "groups": [
+  "Math",
+  "Knowledge",
+  "Physics",
+  "Scientific Code",
+  "Biology"
+ ],
+ "helpers": {
+  "judge": {
+   "served_name": "google/gemma-4-31B-it",
+   "description": "The HLE-Diamond grader (--judge-url), the same judge model as apertus2/chonk/posttrain/sft, served with xgrammar structured outputs that allow no free whitespace: the official HLE judge schema ends in a required strict: true field, and with free whitespace allowed gemma-4-31B-it pads newlines instead of writing it until the token limit (every verdict lost in a smoke; 62 tokens with the flag).",
+   "launch": {
+    "model_path": "/capstor/store/cscs/swissai/infra01/hf_models/models/google/gemma-4-31B-it",
+    "environment": "containers/env_vllm_0.30.0.toml",
+    "nodes": 1,
+    "time": "12:00:00",
+    "framework_args": [
+     "--tensor-parallel-size",
+     "4",
+     "--max-model-len",
+     "131072",
+     "--structured-outputs-config.backend",
+     "xgrammar",
+     "--structured-outputs-config.disable_any_whitespace",
+     "true"
+    ]
+   }
+  }
+ },
+ "benchmarks": [
+  {
+   "label": "GPQA Diamond",
+   "group": "Knowledge",
+   "task": "official_gpqa_diamond",
+   "framework": "official",
+   "repeats": {
+    "n": 4,
+    "via": "task"
+   },
+   "metric": {
+    "label": "mean@4",
+    "key": "accuracy_mean"
+   },
+   "flags": [
+    "--epochs",
+    "4",
+    "--max-tokens",
+    "131072"
+   ]
   },
-  "benchmarks": [
-    {"label": "GPQA Diamond", "group": "Knowledge", "task": "gpqa_diamond_think", "framework": "lm_eval",
-     "repeats": {"n": 4, "via": "task"}, "metric": {"label": "mean@4", "key": "acc,mean@4"}},
-    {"label": "AIME 24", "group": "Math", "task": "aime24_think", "framework": "lm_eval",
-     "repeats": {"n": 4, "via": "flag"}, "metric": {"label": "mean@4", "key": "exact_match_mean_repeats,score-first"}},
-    {"label": "AIME 25", "group": "Math", "task": "aime25_think", "framework": "lm_eval",
-     "repeats": {"n": 4, "via": "flag"}, "metric": {"label": "mean@4", "key": "exact_match_mean_repeats,score-first"}},
-    {"label": "AIME 26", "group": "Math", "task": "scripts/inspect_ai/tasks/aime26_think.py", "framework": "inspect",
-     "repeats": {"n": 4, "via": "flag"}, "metric": {"label": "mean@4", "key": "accuracy"},
-     "env": {"INSPECT_HTTP_REQUEST_TIMEOUT": "21600", "INSPECT_EVAL_MAX_TOKENS": "131072"}},
-    {"label": "HLE-Diamond (text-only)", "group": "Knowledge", "task": "scripts/inspect_ai/tasks/hle_diamond.py", "framework": "inspect",
-     "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": "accuracy"},
-     "flags": ["--model-role", "grader=openai-api/gateway/google/gemma-4-31B-it"],
-     "env": {"GATEWAY_BASE_URL": "{judge_url}", "INSPECT_HTTP_REQUEST_TIMEOUT": "21600", "INSPECT_EVAL_MAX_TOKENS": "131072"}},
-    {"label": "CritPt", "group": "Physics", "task": "scripts/aaii/aa_critpt.py", "framework": "inspect",
-     "repeats": {"n": 5, "via": "flag"}, "metric": {"label": "mean@5", "key": null},
-     "env": {"INSPECT_HTTP_REQUEST_TIMEOUT": "21600", "INSPECT_EVAL_MAX_TOKENS": "122880", "INSPECT_EVAL_NO_FAIL_ON_ERROR": "true"}},
-    {"label": "CritPt example (local check)", "group": "Physics", "task": "scripts/aaii/aa_critpt_example.py", "framework": "inspect",
-     "repeats": {"n": 5, "via": "flag"}, "metric": {"label": "mean@5", "key": "accuracy"},
-     "env": {"INSPECT_HTTP_REQUEST_TIMEOUT": "21600", "INSPECT_EVAL_MAX_TOKENS": "122880", "INSPECT_EVAL_NO_FAIL_ON_ERROR": "true"}},
-    {"label": "SciCode", "group": "Scientific Code", "task": "scripts/aaii/scicode.py", "framework": "inspect",
-     "repeats": {"n": 3, "via": "task"}, "metric": {"label": "mean@3", "key": null},
-     "flags": ["--sandbox", "local"],
-     "env": {"INSPECT_HTTP_REQUEST_TIMEOUT": "21600", "INSPECT_EVAL_MAX_TOKENS": "131072"}},
-    {"label": "LAB-Bench LitQA2", "group": "Biology", "task": "lab_bench_litqa", "framework": "inspect",
-     "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": "accuracy"},
-     "env": {"INSPECT_HTTP_REQUEST_TIMEOUT": "21600", "INSPECT_EVAL_MAX_TOKENS": "131072"}},
-    {"label": "LAB-Bench SuppQA", "group": "Biology", "task": "lab_bench_suppqa", "framework": "inspect",
-     "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": "accuracy"},
-     "env": {"INSPECT_HTTP_REQUEST_TIMEOUT": "21600", "INSPECT_EVAL_MAX_TOKENS": "131072"}},
-    {"label": "LAB-Bench DbQA", "group": "Biology", "task": "lab_bench_dbqa", "framework": "inspect",
-     "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": "accuracy"},
-     "env": {"INSPECT_HTTP_REQUEST_TIMEOUT": "21600", "INSPECT_EVAL_MAX_TOKENS": "131072"}},
-    {"label": "LAB-Bench ProtocolQA", "group": "Biology", "task": "lab_bench_protocolqa", "framework": "inspect",
-     "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": "accuracy"},
-     "env": {"INSPECT_HTTP_REQUEST_TIMEOUT": "21600", "INSPECT_EVAL_MAX_TOKENS": "131072"}},
-    {"label": "LAB-Bench SeqQA", "group": "Biology", "task": "lab_bench_seqqa", "framework": "inspect",
-     "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": "accuracy"},
-     "env": {"INSPECT_HTTP_REQUEST_TIMEOUT": "21600", "INSPECT_EVAL_MAX_TOKENS": "131072"}},
-    {"label": "LAB-Bench CloningScenarios", "group": "Biology", "task": "lab_bench_cloning_scenarios", "framework": "inspect",
-     "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": "accuracy"},
-     "env": {"INSPECT_HTTP_REQUEST_TIMEOUT": "21600", "INSPECT_EVAL_MAX_TOKENS": "131072"}},
-    {"label": "HLE-Diamond (text-only, official)", "group": "Knowledge", "task": "official_hle_diamond", "framework": "official", "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": "accuracy"}, "flags": ["--max-tokens", "131072"], "env": {"OFFICIAL_JUDGE_BASE_URL": "{judge_url}", "OFFICIAL_JUDGE_MODEL": "google/gemma-4-31B-it"}},
-    {"label": "CritPt (official)", "group": "Physics", "task": "official_critpt", "framework": "official", "repeats": {"n": 5, "via": "task"}, "metric": {"label": "mean@5", "key": null}, "flags": ["--max-tokens", "122880", "--epochs", "5"]},
-    {"label": "SciCode (official)", "group": "Scientific Code", "task": "official_scicode", "framework": "official", "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": null}, "flags": ["--max-tokens", "131072"]},
-    {"label": "LAB-Bench LitQA2 (official)", "group": "Biology", "task": "official_labbench_litqa2", "framework": "official", "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": null}, "flags": ["--max-tokens", "131072"]},
-    {"label": "LAB-Bench SuppQA (official)", "group": "Biology", "task": "official_labbench_suppqa", "framework": "official", "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": null}, "flags": ["--max-tokens", "131072"]},
-    {"label": "LAB-Bench DbQA (official)", "group": "Biology", "task": "official_labbench_dbqa", "framework": "official", "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": null}, "flags": ["--max-tokens", "131072"]},
-    {"label": "LAB-Bench ProtocolQA (official)", "group": "Biology", "task": "official_labbench_protocolqa", "framework": "official", "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": null}, "flags": ["--max-tokens", "131072"]},
-    {"label": "LAB-Bench SeqQA (official)", "group": "Biology", "task": "official_labbench_seqqa", "framework": "official", "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": null}, "flags": ["--max-tokens", "131072"]},
-    {"label": "LAB-Bench CloningScenarios (official)", "group": "Biology", "task": "official_labbench_cloningscenarios", "framework": "official", "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": null}, "flags": ["--max-tokens", "131072"]}
-  ],
-  "setups": "sft_models_serving.json",
-  "models": ["chonk-lc-131k-v0.3-iter_0017903", "sftv03-stem-64k-49n"]
+  {
+   "label": "GPQA Diamond (lm-eval, historical comparison)",
+   "group": "Knowledge",
+   "task": "gpqa_diamond_think",
+   "framework": "lm_eval",
+   "repeats": {
+    "n": 4,
+    "via": "task"
+   },
+   "metric": {
+    "label": "mean@4",
+    "key": "acc,mean@4"
+   }
+  },
+  {
+   "label": "AIME 24",
+   "group": "Math",
+   "task": "aime24_think",
+   "framework": "lm_eval",
+   "repeats": {
+    "n": 4,
+    "via": "flag"
+   },
+   "metric": {
+    "label": "mean@4",
+    "key": "exact_match_mean_repeats,score-first"
+   }
+  },
+  {
+   "label": "AIME 25",
+   "group": "Math",
+   "task": "aime25_think",
+   "framework": "lm_eval",
+   "repeats": {
+    "n": 4,
+    "via": "flag"
+   },
+   "metric": {
+    "label": "mean@4",
+    "key": "exact_match_mean_repeats,score-first"
+   }
+  },
+  {
+   "label": "AIME 26",
+   "group": "Math",
+   "task": "aime26_think",
+   "framework": "lm_eval",
+   "repeats": {
+    "n": 4,
+    "via": "flag"
+   },
+   "metric": {
+    "label": "mean@4",
+    "key": "exact_match_mean_repeats,score-first"
+   }
+  },
+  {
+   "label": "HLE-Diamond (text-only, Gemma-judged)",
+   "group": "Knowledge",
+   "task": "official_hle_diamond",
+   "framework": "official",
+   "repeats": {
+    "n": 1,
+    "via": "task"
+   },
+   "metric": {
+    "label": "acc",
+    "key": "accuracy"
+   },
+   "flags": [
+    "--max-tokens",
+    "131072"
+   ],
+   "env": {
+    "OFFICIAL_JUDGE_BASE_URL": "{judge_url}",
+    "OFFICIAL_JUDGE_MODEL": "google/gemma-4-31B-it"
+   }
+  },
+  {
+   "label": "CritPt (official, no tools)",
+   "group": "Physics",
+   "task": "official_critpt",
+   "framework": "official",
+   "repeats": {
+    "n": 5,
+    "via": "task"
+   },
+   "metric": {
+    "label": "mean@5",
+    "key": null
+   },
+   "flags": [
+    "--max-tokens",
+    "122880",
+    "--epochs",
+    "5"
+   ]
+  },
+  {
+   "label": "CritPt example (local check)",
+   "group": "Physics",
+   "task": "scripts/aaii/aa_critpt_example.py",
+   "framework": "inspect",
+   "repeats": {
+    "n": 5,
+    "via": "flag"
+   },
+   "metric": {
+    "label": "mean@5",
+    "key": "accuracy"
+   },
+   "env": {
+    "INSPECT_HTTP_REQUEST_TIMEOUT": "21600",
+    "INSPECT_EVAL_MAX_TOKENS": "122880",
+    "INSPECT_EVAL_NO_FAIL_ON_ERROR": "true"
+   }
+  },
+  {
+   "label": "SciCode (official, no background)",
+   "group": "Scientific Code",
+   "task": "official_scicode",
+   "framework": "official",
+   "repeats": {
+    "n": 1,
+    "via": "task"
+   },
+   "metric": {
+    "label": "sub-step rate (upstream Inspect)",
+    "key": "upstream_inspect.step_rate"
+   },
+   "flags": [
+    "--max-tokens",
+    "131072"
+   ]
+  },
+  {
+   "label": "LAB-Bench LitQA2 (official, text-only)",
+   "group": "Biology",
+   "task": "official_labbench_litqa2",
+   "framework": "official",
+   "repeats": {
+    "n": 1,
+    "via": "task"
+   },
+   "metric": {
+    "label": "acc",
+    "key": null
+   },
+   "flags": [
+    "--max-tokens",
+    "131072"
+   ]
+  },
+  {
+   "label": "LAB-Bench SuppQA (official, text-only)",
+   "group": "Biology",
+   "task": "official_labbench_suppqa",
+   "framework": "official",
+   "repeats": {
+    "n": 1,
+    "via": "task"
+   },
+   "metric": {
+    "label": "acc",
+    "key": null
+   },
+   "flags": [
+    "--max-tokens",
+    "131072"
+   ]
+  },
+  {
+   "label": "LAB-Bench DbQA (official, text-only)",
+   "group": "Biology",
+   "task": "official_labbench_dbqa",
+   "framework": "official",
+   "repeats": {
+    "n": 1,
+    "via": "task"
+   },
+   "metric": {
+    "label": "acc",
+    "key": null
+   },
+   "flags": [
+    "--max-tokens",
+    "131072"
+   ]
+  },
+  {
+   "label": "LAB-Bench ProtocolQA (official, text-only)",
+   "group": "Biology",
+   "task": "official_labbench_protocolqa",
+   "framework": "official",
+   "repeats": {
+    "n": 1,
+    "via": "task"
+   },
+   "metric": {
+    "label": "acc",
+    "key": null
+   },
+   "flags": [
+    "--max-tokens",
+    "131072"
+   ]
+  },
+  {
+   "label": "LAB-Bench SeqQA (official, text-only)",
+   "group": "Biology",
+   "task": "official_labbench_seqqa",
+   "framework": "official",
+   "repeats": {
+    "n": 1,
+    "via": "task"
+   },
+   "metric": {
+    "label": "acc",
+    "key": null
+   },
+   "flags": [
+    "--max-tokens",
+    "131072"
+   ]
+  },
+  {
+   "label": "LAB-Bench CloningScenarios (official, text-only)",
+   "group": "Biology",
+   "task": "official_labbench_cloningscenarios",
+   "framework": "official",
+   "repeats": {
+    "n": 1,
+    "via": "task"
+   },
+   "metric": {
+    "label": "acc",
+    "key": null
+   },
+   "flags": [
+    "--max-tokens",
+    "131072"
+   ]
+  }
+ ],
+ "setups": "sft_models_serving.json",
+ "models": [
+  "chonk-lc-131k-v0.3-iter_0017903",
+  "sftv03-stem-64k-49n"
+ ]
 }

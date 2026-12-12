@@ -74,12 +74,13 @@ def main():
         except ImportError as exc:
             raise SystemExit("Repeat scoring requires the feature harness revision; the installed harness does not support it") from exc
         from lm_eval.tasks import TaskManager
+        from scripts.lm_eval_harness import local_tasks
         from lm_eval.tasks._yaml_loader import load_yaml
         from scripts.lm_eval_harness.task_output_types import Classifier
 
         chunk = args.tasks.split(",")
         suite = Path(args.suite).read_text().splitlines() if args.suite else chunk
-        classifier = Classifier(TaskManager(), load_yaml)
+        classifier = Classifier(local_tasks.task_manager(TaskManager), load_yaml)
         policy = select_policy(policy, suite, chunk, classifier)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     serialized = json.dumps(policy, sort_keys=True)
