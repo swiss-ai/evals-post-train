@@ -19,6 +19,10 @@
 # Results: <out-dir>/summary.json and the benchmark's own files; one OFFICIAL_<BENCH> line with the summary in the log.
 # No W&B upload (--wandb-project is accepted and ignored). The suites call it as framework `official`.
 set -euo pipefail
+CALLER_DIR=$PWD
+# Paths given on the command line are the caller's: made absolute before the cd below, so the run folder and the
+# `latest` / summary.json links that name it never depend on the working directory (CPTL-415 review).
+abspath() { realpath -ms -- "$([[ "$1" == /* ]] && echo "$1" || echo "$CALLER_DIR/$1")"; }
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 die() { echo "$*" >&2; exit 1; }
 
@@ -28,8 +32,8 @@ while (( $# > 0 )); do
         --benchmark) BENCH=$2; shift 2 ;;
         --model) MODEL=$2; shift 2 ;;
         --api-base-url) API_BASE_URL=$2; shift 2 ;;
-        --out-dir) WORKDIR=$2; shift 2 ;;
-        --artifacts-dir) export ARTIFACTS_DIR=$2; shift 2 ;;
+        --out-dir) WORKDIR=$(abspath "$2"); shift 2 ;;
+        --artifacts-dir) ARTIFACTS_DIR=$(abspath "$2"); export ARTIFACTS_DIR; shift 2 ;;
         --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
         --limit) LIMIT=$2; shift 2 ;;
         --sampling-profile) PROFILE=$2; shift 2 ;;
@@ -43,6 +47,7 @@ while (( $# > 0 )); do
         *) die "Unknown argument: $1 (see --help)" ;;
     esac
 done
+[[ -z "${ARTIFACTS_DIR:-}" ]] || { ARTIFACTS_DIR=$(abspath "$ARTIFACTS_DIR"); export ARTIFACTS_DIR; }
 [[ -n "$BENCH" && -n "$MODEL" && -n "$API_BASE_URL" ]] || die "Need --benchmark, --model and --api-base-url (see --help)."
 [[ "$API_BASE_URL" == */v1 || "$API_BASE_URL" == */v1/ ]] || API_BASE_URL="${API_BASE_URL%/}/v1"
 case "$BENCH" in
@@ -62,7 +67,7 @@ unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
 
 ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "$MODEL") || exit 1
 eval "$ARTIFACTS_OUT"
-BASE_DIR=${WORKDIR:-"$RUN_DIR/results/official/$BENCH"}
+BASE_DIR=$(abspath "${WORKDIR:-"$RUN_DIR/results/official/$BENCH"}")
 source scripts/common/secrets.sh
 export HF_TOKEN=${HF_TOKEN:-}
 export TARGET_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
@@ -78,9 +83,11 @@ preflight_done   # a serving job's preflight stops here, before anything is inst
 # answers and judgements, CritPt's submissions with skip_if_exists, SciCode's per-step pass/fail logs), so a rerun into
 # the same folder could score old outputs. OFFICIAL_RESUME_DIR=<an earlier run folder> continues that one run instead.
 # SciCode's scorer keys its per-step verdicts by model and step, not by epoch: a second epoch would inherit the first
-# epoch's verdicts. The suite runs one epoch; more are refused.
+# epoch's verdicts. The suite runs one epoch; more are refused, and Inspect is given --epochs 1 explicitly so an
+# INSPECT_EVAL_EPOCHS in the environment cannot add epochs either.
 [[ "$BENCH" != scicode || -z "$EPOCHS" || "$EPOCHS" == 1 ]] || die "scicode runs one epoch only (its verdicts are not kept per epoch): got --epochs $EPOCHS"
 if [[ -n "${OFFICIAL_RESUME_DIR:-}" ]]; then
+    OFFICIAL_RESUME_DIR=$(abspath "$OFFICIAL_RESUME_DIR")
     [[ -d "$OFFICIAL_RESUME_DIR" ]] || die "OFFICIAL_RESUME_DIR=$OFFICIAL_RESUME_DIR is not a folder"
     # SciCode cannot resume consistently: its solver generates every step again and overwrites the code, while its
     # scorer keeps the old per-step verdict, so new code would be paired with an old pass/fail
@@ -173,9 +180,9 @@ print(" ".join(out))' "$REQUEST")
         # shellcheck disable=SC2086
         (cd "$CHECKOUT/eval/inspect_ai" && "$LOCKED_VENV/bin/inspect" eval scicode.py --model "openai-api/official/$MODEL" \
             -T split=test -T with_background=False -T "h5py_file=$H5" -T "output_dir=$WORKDIR/code" --log-dir "$WORKDIR/logs" \
-            ${EPOCHS:+--epochs "$EPOCHS"} ${LIMIT:+--limit "$LIMIT"} --max-connections 64 --no-fail-on-error --display plain $GEN) \
+            --epochs 1 ${LIMIT:+--limit "$LIMIT"} --max-connections 64 --no-fail-on-error --display plain $GEN) \
             2>&1 | tee "$WORKDIR/inspect.log"   # kept: the solver reports failed generations only on stdout
-        "$PY" -m scripts.custom.official.scicode_summary "$WORKDIR" --expected "${LIMIT:-65}" --epochs "${EPOCHS:-1}"
+        "$PY" -m scripts.custom.official.scicode_summary "$WORKDIR" --expected "${LIMIT:-65}" --epochs 1
         ;;
     critpt)
         export OFFICIAL_BASE_URL=$API_BASE_URL OFFICIAL_API_KEY=$TARGET_API_KEY

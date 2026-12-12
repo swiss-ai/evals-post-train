@@ -163,6 +163,27 @@ class RunnerFolderTests(unittest.TestCase):
         self.assertIn('mv -T "$tmp" "$BASE_DIR/latest"', text)          # one atomic switch
         self.assertIn('ln -sfn latest/summary.json "$tmps" && mv -T "$tmps" "$BASE_DIR/summary.json"', text)   # follows it
         self.assertNotIn('cp "$WORKDIR/summary.json"', text)
+        scicode = text[text.index("    scicode)\n"):text.index("    critpt)\n")]
+        self.assertIn("--epochs 1 ", scicode)                # INSPECT_EVAL_EPOCHS cannot add epochs either
+        self.assertNotIn('--epochs "$EPOCHS"', scicode)
+
+    def test_a_relative_out_dir_publishes_links_that_resolve(self):
+        import subprocess
+        import tempfile
+        text = (REPO / "scripts/custom/run_official.sh").read_text()
+        head = text[text.index("CALLER_DIR=$PWD"):text.index("cd \"$(dirname")]
+        finish = text[text.index("finish() {"):text.index("trap finish EXIT")]
+        with tempfile.TemporaryDirectory() as t:
+            Path(t, "caller").mkdir()
+            Path(t, "repo").mkdir()
+            script = (f"set -euo pipefail\ncd {t}/caller\n{head}\ncd {t}/repo\n"
+                      'BASE_DIR=$(abspath rel); WORKDIR="$BASE_DIR/run-1"; mkdir -p "$WORKDIR"\n'
+                      'echo "{}" > "$WORKDIR/summary.json"; CHECKOUT=/nonexistent\n'
+                      f"{finish}\ntrue; finish\n")
+            subprocess.run(["bash", "-c", script], check=True)
+            rel = Path(t, "caller", "rel")
+            self.assertEqual(rel.joinpath("latest").resolve(), rel.joinpath("run-1").resolve())
+            self.assertEqual(rel.joinpath("summary.json").read_text(), "{}\n")   # not dangling
         finish = text[text.index("finish() {"):text.index("trap finish EXIT")]
         self.assertIn("(( rc == 0 ))", finish)
         self.assertLess(finish.index("(( rc == 0 ))"), finish.index('mv -T "$tmp" "$BASE_DIR/latest"'))
