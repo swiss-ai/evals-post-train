@@ -77,7 +77,12 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     a.out_dir.mkdir(parents=True, exist_ok=True)
-    data = a.out_dir / "gpqa_diamond.csv"
+    # the authors keep the questions in a password-protected zip so they are not crawled: decrypt into a private
+    # temporary folder (removed at exit), never into the results
+    import atexit, shutil, tempfile
+    tmp = Path(tempfile.mkdtemp(prefix="gpqa-"))
+    atexit.register(shutil.rmtree, tmp, True)
+    data = tmp / "gpqa_diamond.csv"
     with zipfile.ZipFile(a.checkout / "dataset.zip") as z:
         data.write_bytes(z.read("dataset/gpqa_diamond.csv", pwd=DATASET_PASSWORD))
 
