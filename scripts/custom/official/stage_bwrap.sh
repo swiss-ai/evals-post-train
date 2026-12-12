@@ -5,7 +5,7 @@
 # They look for <cache>/bwrap-host/bin/bwrap with its lib/ (OFFICIAL_BWRAP_DIR overrides the folder).
 #   bash scripts/custom/official/stage_bwrap.sh
 set -euo pipefail
-DEST=${OFFICIAL_BWRAP_DIR:-${EVAL_ENV_CACHE_ROOT:-${SCRATCH:?}/evals-post-train/eval-envs}/bwrap-host}
+DEST=${OFFICIAL_BWRAP_DIR:-${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}/evals-post-train}/eval-envs}/bwrap-host}   # the root of locked_venv.sh
 BWRAP=$(command -v bwrap) || { echo "no bwrap on this host" >&2; exit 1; }
 mkdir -p "$DEST/bin" "$DEST/lib"
 cp -L "$BWRAP" "$DEST/bin/bwrap"

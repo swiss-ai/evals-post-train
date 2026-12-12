@@ -93,8 +93,9 @@ def extract_code(reply: str) -> str | None:
 def _bwrap() -> list[str] | None:
     """bwrap on PATH, else the host copy staged by scripts/custom/official/stage_bwrap.sh (the eval image has none)."""
     import shutil
-    staged = Path(os.environ.get("OFFICIAL_BWRAP_DIR") or Path(os.environ.get("EVAL_ENV_CACHE_ROOT") or
-                  Path(os.environ.get("SCRATCH", "/nonexistent")) / "evals-post-train" / "eval-envs") / "bwrap-host")
+    root = os.environ.get("EVAL_ENV_CACHE_ROOT") or str(Path(os.environ.get("SCRATCH") or Path(
+        os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "evals-post-train") / "eval-envs")   # locked_venv.sh root
+    staged = Path(os.environ.get("OFFICIAL_BWRAP_DIR") or Path(root) / "bwrap-host")
     for cmd in (["bwrap"] if shutil.which("bwrap") else [],
                 ["env", f"LD_LIBRARY_PATH={staged / 'lib'}", str(staged / "bin" / "bwrap")] if (staged / "bin" / "bwrap").exists() else []):
         if cmd and subprocess.run([*cmd, "--ro-bind", "/", "/", "--dev", "/dev", "true"], capture_output=True).returncode == 0:

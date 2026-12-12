@@ -7,7 +7,7 @@
 # none). Without a working bwrap it refuses to run (exit 125) unless OFFICIAL_ALLOW_UNSANDBOXED=1.
 set -euo pipefail
 : "${OFFICIAL_REAL_PYTHON:?OFFICIAL_REAL_PYTHON is not set (the python of the environment)}"
-STAGED=${OFFICIAL_BWRAP_DIR:-${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-/nonexistent}/evals-post-train/eval-envs}/bwrap-host}
+STAGED=${OFFICIAL_BWRAP_DIR:-${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}/evals-post-train}/eval-envs}/bwrap-host}   # the root of locked_venv.sh
 BWRAP=()
 if command -v bwrap >/dev/null 2>&1; then
     BWRAP=(bwrap)
