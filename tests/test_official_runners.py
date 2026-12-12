@@ -149,16 +149,23 @@ class SciCodeCoverageTests(unittest.TestCase):
         self.assertTrue(coverage(full[:63] + [self._sample("64", scored=False, error="x")], 65, 1))
         self.assertTrue(coverage(full, 65, 2))        # one epoch of two
         self.assertEqual(coverage(full[:2], 2, 1), [])  # an intentional --limit 2 smoke
+        two = [self._sample(str(i), e) for i in range(1, 3) for e in (1, 2)]
+        self.assertEqual(coverage(two, 2, 2), [])
+        dup = [self._sample("1", 1), self._sample("1", 1), self._sample("2", 1), self._sample("2", 2)]   # A/1 twice, no A/2
+        self.assertTrue(coverage(dup, 2, 2))
 
 
 class RunnerFolderTests(unittest.TestCase):
     def test_scicode_refuses_resume_and_latest_moves_only_on_success(self):
         text = (REPO / "scripts/custom/run_official.sh").read_text()
         self.assertIn('[[ "$BENCH" != scicode ]] || die "OFFICIAL_RESUME_DIR is refused for scicode', text)
+        self.assertIn('die "scicode runs one epoch only', text)
+        self.assertIn('mv -T "$tmp" "$BASE_DIR/latest"', text)          # one atomic switch
+        self.assertIn('ln -sfn latest/summary.json "$tmps" && mv -T "$tmps" "$BASE_DIR/summary.json"', text)   # follows it
+        self.assertNotIn('cp "$WORKDIR/summary.json"', text)
         finish = text[text.index("finish() {"):text.index("trap finish EXIT")]
         self.assertIn("(( rc == 0 ))", finish)
-        self.assertLess(finish.index("(( rc == 0 ))"), finish.index('ln -sfn "$WORKDIR" "$BASE_DIR/latest"'))
-        self.assertNotIn('ln -sfn "$WORKDIR" "$BASE_DIR/latest"', text[:text.index("finish() {")])
+        self.assertLess(finish.index("(( rc == 0 ))"), finish.index('mv -T "$tmp" "$BASE_DIR/latest"'))
 
 
 class HleShimTests(unittest.TestCase):

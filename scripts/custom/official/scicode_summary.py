@@ -59,14 +59,22 @@ def summarize(rows: list[tuple[str, dict]]) -> dict:
 
 def coverage(samples: list, expected: int, epochs: int) -> list[str]:
     """What keeps a run from being complete: every one of the `expected` problems (65 for the full test split, the
-    --limit of a smoke) must be scored in every epoch, without a sample error."""
+    --limit of a smoke) must be scored exactly once in every epoch -- each (problem, epoch) pair once -- without a
+    sample error. (The runner allows one epoch for SciCode: its verdicts are not kept per epoch.)"""
     problems = []
     scored = [s for s in samples if s.scores]
     ids = {str(s.id) for s in scored}
+    pairs = [(str(s.id), getattr(s, "epoch", 1)) for s in scored]
     if len(ids) != expected:
         problems.append(f"{len(ids)} of {expected} expected problems scored")
-    if len(scored) != expected * epochs:
-        problems.append(f"{len(scored)} of {expected * epochs} expected samples scored ({epochs} epochs)")
+    dup = sorted({p for p in pairs if pairs.count(p) > 1})
+    if dup:
+        problems.append(f"(problem, epoch) pairs scored more than once: {dup[:10]}")
+    want = {(i, e) for i in ids for e in range(1, epochs + 1)}
+    if set(pairs) != want or len(pairs) != expected * epochs:
+        missing = sorted(want - set(pairs))
+        problems.append(f"{len(set(pairs))} of {expected * epochs} expected (problem, epoch) pairs scored"
+                        + (f", missing {missing[:10]}" if missing else ""))
     errored = sorted(str(s.id) for s in samples if getattr(s, "error", None))
     if errored:
         problems.append(f"sample errors: {errored[:10]}")

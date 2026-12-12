@@ -77,6 +77,9 @@ preflight_done   # a serving job's preflight stops here, before anything is inst
 # A fresh folder per run (CPTL-415 review): the authors' scripts reuse what they find in their output folder (HLE's
 # answers and judgements, CritPt's submissions with skip_if_exists, SciCode's per-step pass/fail logs), so a rerun into
 # the same folder could score old outputs. OFFICIAL_RESUME_DIR=<an earlier run folder> continues that one run instead.
+# SciCode's scorer keys its per-step verdicts by model and step, not by epoch: a second epoch would inherit the first
+# epoch's verdicts. The suite runs one epoch; more are refused.
+[[ "$BENCH" != scicode || -z "$EPOCHS" || "$EPOCHS" == 1 ]] || die "scicode runs one epoch only (its verdicts are not kept per epoch): got --epochs $EPOCHS"
 if [[ -n "${OFFICIAL_RESUME_DIR:-}" ]]; then
     [[ -d "$OFFICIAL_RESUME_DIR" ]] || die "OFFICIAL_RESUME_DIR=$OFFICIAL_RESUME_DIR is not a folder"
     # SciCode cannot resume consistently: its solver generates every step again and overwrites the code, while its
@@ -109,12 +112,15 @@ source scripts/common/pinned_repo.sh
 read -r REPO COMMIT < <(grep -v '^#' "requirements/${NAME}_official.commit")
 CHECKOUT="${SLURM_TMPDIR:-${TMPDIR:-/tmp}}/official-$NAME-$$"
 pinned_checkout "$REPO" "$COMMIT" "$CHECKOUT" || die "Fetching $REPO@$COMMIT failed."
-finish() {   # a successful run becomes the benchmark folder's `latest`, with its summary.json; a failed one does not
+finish() {   # a successful run becomes the benchmark folder's `latest`; a failed one does not
     local rc=$?
     rm -rf "$CHECKOUT"
     if (( rc == 0 )) && [[ -f "$WORKDIR/summary.json" ]]; then
-        cp "$WORKDIR/summary.json" "$BASE_DIR/summary.json.tmp" && mv "$BASE_DIR/summary.json.tmp" "$BASE_DIR/summary.json"
-        ln -sfn "$WORKDIR" "$BASE_DIR/latest"
+        # One atomic switch publishes a run: `latest` is replaced by rename (mv -T of a fresh link), and summary.json
+        # is a fixed link through it, so the two can never name different runs, also when runs finish concurrently.
+        local tmp="$BASE_DIR/.latest.$BASHPID.$RANDOM" tmps="$BASE_DIR/.summary.$BASHPID.$RANDOM"
+        ln -sfn "$WORKDIR" "$tmp" && mv -T "$tmp" "$BASE_DIR/latest"
+        ln -sfn latest/summary.json "$tmps" && mv -T "$tmps" "$BASE_DIR/summary.json"   # the same fixed link every time
     else
         echo "run failed (exit $rc): $BASE_DIR/latest and summary.json still name the last successful run; this run is $WORKDIR (last_attempt)" >&2
     fi
