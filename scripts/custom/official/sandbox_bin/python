@@ -3,16 +3,25 @@
 # scicode-bench/SciCode eval/inspect_ai/scicode.py), first on PATH in scripts/custom/run_official.sh: it runs
 # OFFICIAL_REAL_PYTHON inside bubblewrap, so the generated code sees the filesystem read-only (except the scorer's working
 # directory, where it writes its test scripts, and a private /tmp), has no network and no other processes of the job.
-# Without a working bwrap it refuses to run (exit 125) unless OFFICIAL_ALLOW_UNSANDBOXED=1.
+# bwrap is the one on PATH, else the host copy staged by scripts/custom/official/stage_bwrap.sh (the eval image has
+# none). Without a working bwrap it refuses to run (exit 125) unless OFFICIAL_ALLOW_UNSANDBOXED=1.
 set -euo pipefail
 : "${OFFICIAL_REAL_PYTHON:?OFFICIAL_REAL_PYTHON is not set (the python of the environment)}"
-if command -v bwrap >/dev/null 2>&1 && bwrap --ro-bind / / --dev /dev true 2>/dev/null; then
-    exec bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --bind "$PWD" "$PWD" --chdir "$PWD" \
+STAGED=${OFFICIAL_BWRAP_DIR:-${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-/nonexistent}/evals-post-train/eval-envs}/bwrap-host}
+BWRAP=()
+if command -v bwrap >/dev/null 2>&1; then
+    BWRAP=(bwrap)
+elif [[ -x "$STAGED/bin/bwrap" ]]; then
+    BWRAP=(env "LD_LIBRARY_PATH=$STAGED/lib" "$STAGED/bin/bwrap")
+fi
+if (( ${#BWRAP[@]} )) && "${BWRAP[@]}" --ro-bind / / --dev /dev true 2>/dev/null; then
+    exec "${BWRAP[@]}" --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --bind "$PWD" "$PWD" --chdir "$PWD" \
         --unshare-net --unshare-pid --unshare-ipc --die-with-parent --new-session \
-        --setenv HOME /tmp --setenv MPLCONFIGDIR /tmp "$OFFICIAL_REAL_PYTHON" "$@"
+        --setenv HOME /tmp --setenv MPLCONFIGDIR /tmp --unsetenv LD_LIBRARY_PATH "$OFFICIAL_REAL_PYTHON" "$@"
 fi
 if [[ "${OFFICIAL_ALLOW_UNSANDBOXED:-0}" == 1 ]]; then
     exec "$OFFICIAL_REAL_PYTHON" "$@"
 fi
-echo "sandbox_bin/python: no usable bwrap here; refusing to run generated code unsandboxed (OFFICIAL_ALLOW_UNSANDBOXED=1 to override)" >&2
+echo "sandbox_bin/python: no usable bwrap (PATH or $STAGED; run scripts/custom/official/stage_bwrap.sh on a login node);" \
+     "refusing to run generated code unsandboxed (OFFICIAL_ALLOW_UNSANDBOXED=1 to override)" >&2
 exit 125

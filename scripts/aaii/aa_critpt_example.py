@@ -90,13 +90,24 @@ def extract_code(reply: str) -> str | None:
     return blocks[-1] if blocks else None
 
 
-def _sandboxed(argv: list[str], cwd: str) -> list[str]:
+def _bwrap() -> list[str] | None:
+    """bwrap on PATH, else the host copy staged by scripts/custom/official/stage_bwrap.sh (the eval image has none)."""
     import shutil
-    if shutil.which("bwrap") and subprocess.run(["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "true"],
-                                                capture_output=True).returncode == 0:
-        return ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--bind", cwd, cwd,
+    staged = Path(os.environ.get("OFFICIAL_BWRAP_DIR") or Path(os.environ.get("EVAL_ENV_CACHE_ROOT") or
+                  Path(os.environ.get("SCRATCH", "/nonexistent")) / "evals-post-train" / "eval-envs") / "bwrap-host")
+    for cmd in (["bwrap"] if shutil.which("bwrap") else [],
+                ["env", f"LD_LIBRARY_PATH={staged / 'lib'}", str(staged / "bin" / "bwrap")] if (staged / "bin" / "bwrap").exists() else []):
+        if cmd and subprocess.run([*cmd, "--ro-bind", "/", "/", "--dev", "/dev", "true"], capture_output=True).returncode == 0:
+            return cmd
+    return None
+
+
+def _sandboxed(argv: list[str], cwd: str) -> list[str]:
+    bwrap = _bwrap()
+    if bwrap:
+        return [*bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--bind", cwd, cwd,
                 "--chdir", cwd, "--unshare-net", "--unshare-pid", "--unshare-ipc", "--die-with-parent", "--new-session",
-                "--setenv", "HOME", "/tmp", *argv]
+                "--setenv", "HOME", "/tmp", "--unsetenv", "LD_LIBRARY_PATH", *argv]
     if os.environ.get("CRITPT_EXAMPLE_ALLOW_UNSANDBOXED") == "1":
         return argv
     raise RuntimeError("no usable bwrap: refusing to run generated code unsandboxed (CRITPT_EXAMPLE_ALLOW_UNSANDBOXED=1 to override)")
