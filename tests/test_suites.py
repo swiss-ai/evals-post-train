@@ -134,39 +134,15 @@ class SuiteTests(unittest.TestCase):
             if task not in swe_verified:
                 self.assertNotIn("--agent-network", row["flags"], task)
 
-    def test_openhands_rows_differ_from_their_terminus_rows_only_in_the_agent(self):
-        # Comparable by construction: the same sandbox, concurrency, attempts, repeats, metric and network policy;
-        # the agent, its pinned version, the tunnel to the model and the install's dependency date are what differ.
+    def test_openhands_rows_pin_agent_sampling_and_reasoning(self):
         rows = harbor_rows()
-        agent_only = {"--agent", "--model-tunnel", "--agent-kwarg", "--agent-env"}
-
-        def common(flags):
-            out, i = [], 0
-            while i < len(flags):
-                if flags[i] in agent_only:
-                    i += 1 if flags[i] == "--model-tunnel" else 2
-                else:
-                    out.append(flags[i])
-                    i += 1
-            return out
-
-        for plain in ("terminal_bench_2",):
-            row, oh = rows[plain], rows[f"{plain}_openhands"]
-            self.assertIn("interleaved_thinking=true", row["flags"], plain)
-            self.assertEqual(common(oh["flags"]), common(row["flags"]), plain)
-            self.assertEqual((oh["repeats"], oh["metric"]), (row["repeats"], row["metric"]), plain)
-            flags = oh["flags"]
-            self.assertEqual(flags[flags.index("--agent") + 1], "openhands-sdk")
-            self.assertIn("--model-tunnel", flags)
-            self.assertRegex(flags[flags.index("--agent-env") + 1], r"^UV_EXCLUDE_NEWER=\d{4}-\d\d-\d\dT00:00:00Z$")
-            self.assertRegex(flags[flags.index("--agent-kwarg") + 1], r"^version=\d+\.\d+\.\d+$")
-            # it sends each earlier reply's reasoning back (the Apertus 2 format keeps earlier thinking)
-            configs = [json.loads(f.partition("=")[2]) for f in flags if f.startswith("config=")]
-            self.assertEqual([c["capability_overrides"] for c in configs], [{"send_reasoning_content": True}])
-            # and gives a request 600 s, so a reply that runs to the 16384-token cap ends there, not in a timeout
-            self.assertEqual([c["timeout"] for c in configs], [600])
-        # SWE-bench Verified runs OpenHands (capped at 100 steps) and OpenCode (its own step limit):
-        # 3 attempts (pass@1, pass@3), sampling temperature 1.0 and top_p 0.95 on the agent
+        tb_oh = rows["terminal_bench_2_openhands"]
+        self.assertEqual(tb_oh["repeats"]["n"], 4)
+        self.assertEqual(tb_oh["metric"]["label"], "pass@1, pass@4, mean@4")
+        self.assertEqual(tb_oh["flags"][tb_oh["flags"].index("--attempts") + 1], "4")
+        self.assertNotIn("--pass-at-k", tb_oh["flags"])
+        # SWE-bench Verified runs OpenHands (capped at 100 steps), OpenCode and Pi (their own step limits):
+        # 3 attempts (pass@1, pass@3), sampling temperature 1.0 and top_p 0.95 on OpenHands and OpenCode
         swe = rows["swe_bench_openhands"]
         self.assertEqual(swe["repeats"]["n"], 3)
         self.assertEqual(swe["metric"]["label"], "pass@1, pass@3")
@@ -174,11 +150,18 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(swe["flags"][swe["flags"].index("--pass-at-k") + 1], "2,3")
         self.assertIn("max_iterations=100", swe["flags"])
         for task in ("swe_bench_openhands", "multi_swe_bench_openhands", "deep_swe_openhands", "terminal_bench_2_openhands"):
-            (config,) = [json.loads(f.partition("=")[2]) for f in rows[task]["flags"] if f.startswith("config=")]
+            flags = rows[task]["flags"]
+            self.assertEqual(flags[flags.index("--agent") + 1], "openhands-sdk", task)
+            self.assertIn("--model-tunnel", flags, task)
+            self.assertRegex(flags[flags.index("--agent-env") + 1], r"^UV_EXCLUDE_NEWER=\d{4}-\d\d-\d\dT00:00:00Z$")
+            self.assertRegex(flags[flags.index("--agent-kwarg") + 1], r"^version=\d+\.\d+\.\d+$")
+            # sends earlier reasoning back (Apertus 2 keeps earlier thinking) and gives requests 600 s
+            (config,) = [json.loads(f.partition("=")[2]) for f in flags if f.startswith("config=")]
             self.assertEqual(config, {"top_p": 0.95, "timeout": 600, "capability_overrides": {"send_reasoning_content": True}}, task)
-            self.assertIn("temperature=1.0", rows[task]["flags"], task)
+            self.assertIn("temperature=1.0", flags, task)
         self.assertFalse({"--temperature", "--top-p", "--top-k"} & set(swe["flags"]))
         self.assertNotIn("swe_bench", rows)
+        self.assertNotIn("terminal_bench_2", rows)
         # the setup's own window and effort reach the agent through the same flags (run.py drops the window for OpenHands, OpenCode and Pi)
         for suite_name, tasks in (
             (SWE_SUITE, ("swe_bench_openhands", "swe_bench_opencode", "swe_bench_pi",
@@ -192,34 +175,22 @@ class SuiteTests(unittest.TestCase):
                 self.assertIn("--reasoning-effort", composed, task)
                 self.assertIn('model_info={"max_input_tokens": 32768}', composed, task)
 
-    def test_opencode_rows_differ_from_their_terminus_rows_only_in_the_agent_and_run_without_compaction(self):
+    def test_opencode_and_pi_rows_match_their_openhands_rows_and_run_without_compaction(self):
         rows = harbor_rows()
-        for plain in ("terminal_bench_2",):
-            row, oc = rows[plain], rows[f"{plain}_opencode"]
-            self.assertEqual((oc["repeats"], oc["metric"]), (row["repeats"], row["metric"]), plain)
-            flags = oc["flags"]
-            self.assertEqual(flags[flags.index("--agent") + 1], "opencode")
-            self.assertIn("--model-tunnel", flags)
-            self.assertEqual(
-                json.loads(flags[flags.index("--agent-kwarg") + 1].partition("=")[2]),
-                {
-                    "compaction": {"auto": False},
-                    "agent": {"build": {"temperature": 1.0, "top_p": 0.95}},
-                    "provider": {"local": {"options": {"timeout": 600000}}},
-                },
-            )
-            self.assertEqual([f for f in flags if f in ("--sandbox", "--max-concurrency", "--attempts", "--agent-network")],
-                             [f for f in row["flags"] if f in ("--sandbox", "--max-concurrency", "--attempts", "--agent-network")])
-        for base, oc_task in (("swe_bench_openhands", "swe_bench_opencode"),
-                              ("multi_swe_bench_openhands", "multi_swe_bench_opencode"),
-                              ("deep_swe_openhands", "deep_swe_opencode")):
-            swe_oh, swe_oc = rows[base], rows[oc_task]
-            self.assertEqual((swe_oc["repeats"], swe_oc["metric"]), (swe_oh["repeats"], swe_oh["metric"]), oc_task)
-            flags = swe_oc["flags"]
+        for base, oc_task, attempts, pass_at_k in (("swe_bench_openhands", "swe_bench_opencode", "3", "2,3"),
+                                                   ("multi_swe_bench_openhands", "multi_swe_bench_opencode", "3", "2,3"),
+                                                   ("deep_swe_openhands", "deep_swe_opencode", "3", "2,3"),
+                                                   ("terminal_bench_2_openhands", "terminal_bench_2_opencode", "4", None)):
+            oh_row, oc_row = rows[base], rows[oc_task]
+            self.assertEqual((oc_row["repeats"], oc_row["metric"]), (oh_row["repeats"], oh_row["metric"]), oc_task)
+            flags = oc_row["flags"]
             self.assertEqual(flags[flags.index("--agent") + 1], "opencode", oc_task)
             self.assertIn("--model-tunnel", flags, oc_task)
-            self.assertEqual(flags[flags.index("--attempts") + 1], "3", oc_task)
-            self.assertEqual(flags[flags.index("--pass-at-k") + 1], "2,3", oc_task)
+            self.assertEqual(flags[flags.index("--attempts") + 1], attempts, oc_task)
+            if pass_at_k is not None:
+                self.assertEqual(flags[flags.index("--pass-at-k") + 1], pass_at_k, oc_task)
+            else:
+                self.assertNotIn("--pass-at-k", flags, oc_task)
             self.assertEqual(flags[flags.index("--max-concurrency") + 1], "500", oc_task)
             self.assertEqual(flags[flags.index("--sandbox-storage-request") + 1], "500M", oc_task)
             self.assertEqual(
@@ -234,7 +205,7 @@ class SuiteTests(unittest.TestCase):
         for base, pi_task, attempts, pass_at_k in (("swe_bench_openhands", "swe_bench_pi", "3", "2,3"),
                                                    ("multi_swe_bench_openhands", "multi_swe_bench_pi", "3", "2,3"),
                                                    ("deep_swe_openhands", "deep_swe_pi", "3", "2,3"),
-                                                   ("terminal_bench_2", "terminal_bench_2_pi", "4", None)):
+                                                   ("terminal_bench_2_openhands", "terminal_bench_2_pi", "4", None)):
             pi_row = rows[pi_task]
             self.assertEqual((pi_row["repeats"], pi_row["metric"]), (rows[base]["repeats"], rows[base]["metric"]), pi_task)
             pi_flags = pi_row["flags"]
