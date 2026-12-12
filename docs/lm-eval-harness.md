@@ -61,6 +61,8 @@ Whether the template takes the reasoning back is read from the tokenizer, with t
 | `--api-requests-per-minute N` | Endpoint-wide request limit for the benchmarked model (for example, `30`) |
 | `--api-max-retries N` | Retries per failed request (default 3; a rate-limited endpoint can exhaust 3 and fail the run, so raise it, e.g. 20) |
 | `--api-num-concurrent N` | Concurrent requests (default 8) |
+| `--api-adaptive-concurrency` | Let the number of concurrent requests follow the endpoint, with `--api-num-concurrent` as the maximum: one more after a streak of successes, halved on 429/502/504, timeouts and cut responses. While the endpoint is down (refused connections, 503) all requests wait and one probe at a time checks it; failures during that pause do not use up `--api-max-retries`. The job log shows each change (`adaptive concurrency: limit 64 -> 32`). Off by default. Needs a harness commit that has lm-eval's `adaptive_concurrency` model argument ([API guide](https://github.com/swiss-ai/lm-evaluation-harness/blob/main/docs/API_guide.md)) |
+| `--api-max-outage-minutes N` | With `--api-adaptive-concurrency`: minutes the endpoint may stay down before the run fails (default 30) |
 | `--api-server-timeout S` | Ask the serving platform to allow `S` seconds for one request (header `X-Request-Timeout`). Unset by default: the platform's own limit of 15 min applies. A server that does not read the header ignores it |
 | `--api-request-timeout S` | Seconds of silence from the server before a request is retried (default 3600). Generations are streamed, so this does not limit how long a whole reply may take; log-likelihood requests are not streamed, and for them it limits the whole request |
 | `--chat-format <template\|apertus2>` | `apertus2`: the Apertus 2 native format (see [Apertus 2 native format](#apertus-2-native-format)); default `template` |
@@ -582,6 +584,8 @@ Each module prints shell assignments and is run as `OUT=$(python3 -m ...) || die
 | `API_MODEL_NAME` | same as model | The `model` field sent in requests, when the server registers the model under a different id |
 | `API_NUM_CONCURRENT` | `8` | Concurrent requests (batch size is pinned to 1; this is the throughput knob) |
 | `API_REQUESTS_PER_MINUTE` | (unset) | Endpoint-wide request limit; set by `--api-requests-per-minute` |
+| `API_ADAPTIVE_CONCURRENCY` | (unset) | `true`: adaptive concurrency with `API_NUM_CONCURRENT` as the maximum; set by `--api-adaptive-concurrency` |
+| `API_MAX_OUTAGE_MINUTES` | (unset: 30) | With `API_ADAPTIVE_CONCURRENCY`, minutes the endpoint may stay down; set by `--api-max-outage-minutes` |
 | `API_MAX_RETRIES` | `3` | Retries per failed request; set by `--api-max-retries` |
 | `API_SERVER_TIMEOUT` | unset | Sent as `X-Request-Timeout` with every request; set by `--api-server-timeout` |
 | `API_REQUEST_TIMEOUT` | `3600` | Seconds of silence before a request is retried; set by `--api-request-timeout` |
