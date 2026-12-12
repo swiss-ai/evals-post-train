@@ -31,7 +31,7 @@ If the server answers HTTP 500 on every attempt for one proof but still checks a
 | Part | From |
 |---|---|
 | Server | the commit in [`requirements/kimina-server.commit`](../requirements/kimina-server.commit), fetched once per commit into `$SCRATCH/evals-post-train/eval-envs/pinned/` ([`scripts/common/pinned_repo.sh`](../scripts/common/pinned_repo.sh)) and copied into the node's memory at each start |
-| Python packages | [`requirements/kimina-runtime.lock`](../requirements/kimina-runtime.lock), in a Python 3.11 venv cached under `$SCRATCH/eval-envs` |
+| Python packages | [`requirements/kimina-runtime.lock`](../requirements/kimina-runtime.lock), in a Python 3.11 venv cached under `$SCRATCH/evals-post-train/eval-envs` |
 | Lean 4.34.0 and Mathlib | the shared build under `LEAN_ROOT` on capstor, copied into the node's memory at each start (about 16 GB) |
 | Lean REPL | the shared build `LEAN_REPL` on capstor |
 

@@ -88,7 +88,7 @@
 #                              (also picked up by scripts/results/update_wandb_tau2.py;
 #                              scripts/common/checkpoint_metadata.py).
 #   --cache-dir <path>         Outside the image: where checkouts live (default:
-#                               ${EVAL_ENV_CACHE_ROOT:-$SCRATCH/eval-envs}/tau2-upstream,
+#                               ${EVAL_ENV_CACHE_ROOT:-$SCRATCH/evals-post-train/eval-envs}/tau2-upstream,
 #                               ~/.cache/evals-post-train/eval-envs/tau2-upstream without $SCRATCH).
 #   -- <extra args>             Forwarded verbatim to `tau2 run` (e.g. a domain's own options).
 #
@@ -312,7 +312,7 @@ else
     command -v uv >/dev/null 2>&1 || die "uv is required (https://docs.astral.sh/uv/): it installs upstream's uv.lock."
     COMMIT=$(resolve_ref "$TAU_GIT_REF") || die "--git-ref $TAU_GIT_REF: not found in $TAU_REPO"
     [[ -n "$COMMIT" ]] || die "--git-ref $TAU_GIT_REF: not found in $TAU_REPO"
-    ROOT=${CACHE_DIR:-${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}/evals-post-train}/eval-envs}/tau2-upstream}
+    ROOT=${CACHE_DIR:-${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}}/evals-post-train/eval-envs}/tau2-upstream}
     # A venv only works with the machine and Python that built it, so the key has the architecture too.
     CHECKOUT="$ROOT/$COMMIT-$(uname -m)"
     mkdir -p "$ROOT"

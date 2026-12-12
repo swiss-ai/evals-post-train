@@ -48,7 +48,7 @@
 #                              values keep their types): persisted to <out-dir>/checkpoint_metadata.json
 #                              and logged to W&B (scripts/common/checkpoint_metadata.py).
 #   --cache-dir <path>         Outside the image: where the venv is cached (default:
-#                               ${EVAL_ENV_CACHE_ROOT:-$SCRATCH/eval-envs}).
+#                               ${EVAL_ENV_CACHE_ROOT:-$SCRATCH/evals-post-train/eval-envs}).
 #
 # Results: <workdir>/summary.json holds the score of every category, the official groups (non-live, live,
 # multi-turn, agentic) and, for v3, the overall (the mean of its three groups, as bfcl-eval 3.0.0 computed it);

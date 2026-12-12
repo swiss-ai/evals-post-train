@@ -17,7 +17,7 @@ set -euo pipefail
 : "${EVAL_ENV_MANIFEST:?EVAL_ENV_MANIFEST is required}"
 echo "Preparing evaluation environment with $EVAL_CONTAINER_CONFIG"
 
-EVAL_ENV_CACHE_ROOT=${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-/tmp}/eval-envs}
+EVAL_ENV_CACHE_ROOT=${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-/tmp}/evals-post-train/eval-envs}
 mkdir -p "$EVAL_ENV_CACHE_ROOT" "$(dirname "$EVAL_ENV_MANIFEST")"
 EVAL_CONTAINER_CACHE_PROBE=$(mktemp "$EVAL_ENV_CACHE_ROOT/.container-mount-probe.XXXXXX")
 EVAL_CONTAINER_MANIFEST_PROBE=$(mktemp "$(dirname "$EVAL_ENV_MANIFEST")/.container-mount-probe.XXXXXX")
