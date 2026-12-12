@@ -29,6 +29,7 @@ import importlib.util
 import json
 import os
 import sys
+import threading
 import types
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -47,9 +48,29 @@ def load_module(path: Path, name: str):
     return module
 
 
+_CURRENT = threading.local()   # the question a worker thread is asking about, for the per-call record
+
+
+def _reasoning_of(message) -> str:
+    for name in ("reasoning_content", "reasoning"):
+        value = getattr(message, name, None) or (getattr(message, "model_extra", None) or {}).get(name)
+        if value:
+            return value
+    return ""
+
+
 class _Completions:
+    """Their client's chat.completions: the run's request settings instead of their temperature and max_tokens, and a
+    record per call. With a reasoning parser on the server, the reply's thinking arrives in a field of its own and
+    `message.content` holds only the visible reply; their prompt builder forwards `message.content` (the visible reply)
+    as the reasoning of the second call, and so does this runner. A reply whose content is None is passed on as "" (their
+    code would write the text "None" into the second prompt), and every call's content and reasoning lengths are kept so
+    an empty first-stage reply is counted in the summary, not hidden."""
+
     def __init__(self, inner, extra):
         self._inner, self._extra = inner, extra
+        self.calls = []
+        self._lock = threading.Lock()
 
     def create(self, **kwargs):
         kwargs.pop("temperature", None)
@@ -60,7 +81,17 @@ class _Completions:
         body = extra.pop("extra_body", None)
         if "reasoning_effort" in extra:   # the OpenAI client of their lock may predate the keyword
             body = {**(body or {}), "reasoning_effort": extra.pop("reasoning_effort")}
-        return self._inner.create(**kwargs, **extra, **({"extra_body": body} if body else {}))
+        resp = self._inner.create(**kwargs, **extra, **({"extra_body": body} if body else {}))
+        message = resp.choices[0].message
+        last = (kwargs.get("messages") or [{}])[-1].get("content") or ""
+        stage = "answer" if "Based on the above, what is the single, most likely answer choice?" in last else "reasoning"
+        record = {"qid": getattr(_CURRENT, "qid", None), "stage": stage, "content_chars": len(message.content or ""),
+                  "reasoning_chars": len(_reasoning_of(message)), "finish": resp.choices[0].finish_reason}
+        if message.content is None:
+            message.content = ""
+        with self._lock:
+            self.calls.append(record)
+        return resp
 
 
 def main(argv=None):
@@ -96,8 +127,8 @@ def main(argv=None):
 
     from openai import OpenAI
     client = OpenAI(base_url=a.api_base_url, api_key=a.api_key, timeout=21600.0, max_retries=1)
-    utils.client = SimpleNamespace(chat=SimpleNamespace(completions=_Completions(client.chat.completions,
-                                                                                    json.loads(a.request_json))))
+    completions = _Completions(client.chat.completions, json.loads(a.request_json))
+    utils.client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
     utils.CHAT_MODELS.append(a.model)
     utils.OPENAI_MODELS.append(a.model)
     parse = run_baseline.AnswerPredictor.parse_sampled_answer
@@ -111,6 +142,7 @@ def main(argv=None):
         qid, example = item
         if qid == SKIPPED_ID:
             return qid, None, "", False
+        _CURRENT.qid = qid
         prompt = utils.zero_shot_chain_of_thought_prompt(qid, example, a.model)
         resp = utils.call_model_with_retries(prompt, a.model, call_type="sample", temperature=0.0)
         answer = resp.choices[0].message.content or ""
@@ -119,17 +151,27 @@ def main(argv=None):
 
     per_epoch = []
     for epoch in range(1, a.epochs + 1):
+        epoch_start = len(completions.calls)
         with ThreadPoolExecutor(a.workers) as pool:
             rows = sorted(pool.map(one, enumerate(examples)))
+        calls = {(c["qid"], c["stage"]): c for c in completions.calls[epoch_start:]}
+        # no question, choice or gold-answer text in the results (the authors keep the questions encrypted): the
+        # question id, the predicted letter, whether it is right, the call record and the model's answer reply
         with open(a.out_dir / f"epoch{epoch}.csv", "w", newline="") as f:
             w = csv.writer(f)
-            w.writerow(["Question id", "Question", "Correct answer", "Model answer", "Correct", "Model response"])
+            w.writerow(["Question id", "Predicted letter", "Correct", "First reply chars", "First reasoning chars",
+                        "Second reply chars", "Model response"])
             for qid, letter, answer, ok in rows:
-                ex = examples[qid]
-                w.writerow([qid, ex.question, ex[ex.correct_index + 1],
-                            ex[letter_to_index[letter] + 1] if letter else "Couldn't find an answer choice!", ok, answer])
+                first, second = calls.get((qid, "reasoning"), {}), calls.get((qid, "answer"), {})
+                w.writerow([qid, letter or "", ok, first.get("content_chars", ""), first.get("reasoning_chars", ""),
+                            second.get("content_chars", ""), answer])
+        empty_first = sum(1 for (q, st), c in calls.items() if st == "reasoning" and c["content_chars"] == 0)
         acc = sum(ok for *_, ok in rows) / len(examples)
-        per_epoch.append({"epoch": epoch, "accuracy": acc, "no_answer": sum(1 for _, l, *_ in rows if l is None)})
+        per_epoch.append({"epoch": epoch, "accuracy": acc, "no_answer": sum(1 for _, l, *_ in rows if l is None),
+                          "empty_first_replies": empty_first})
+        if empty_first:
+            print(f"WARNING epoch {epoch}: {empty_first} first-stage replies had no visible content (reasoning only): "
+                  "their second prompt carried an empty rationale", flush=True)
         print(f"epoch {epoch}: accuracy {acc:.4f}", flush=True)
     summary = {"benchmark": "gpqa_diamond", "protocol": "idavidrein/gpqa zero_shot_chain_of_thought", "questions": len(examples),
                "epochs": a.epochs, "per_epoch": per_epoch, "accuracy_mean": sum(e["accuracy"] for e in per_epoch) / len(per_epoch)}

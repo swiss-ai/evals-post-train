@@ -63,6 +63,66 @@ class SciCodeSummaryTests(unittest.TestCase):
         self.assertFalse(s["complete"])
 
 
+class GpqaReasoningFieldTests(unittest.TestCase):
+    """CPTL-415 review: with the server's reasoning parser the first reply may have its thinking in a field of its own
+    and no visible content; the authors' prompt builder forwards message.content."""
+
+    @staticmethod
+    def _reply(content, reasoning=""):
+        message = SimpleNamespace(content=content, reasoning_content=reasoning, model_extra={})
+        return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason="stop")])
+
+    def test_an_empty_first_reply_is_passed_on_as_empty_text_and_counted(self):
+        from scripts.custom.official import gpqa
+        replies = [self._reply(None, "long thinking"), self._reply("The correct answer is (B)")]
+        sent = []
+
+        class Inner:
+            def create(self, **kwargs):
+                sent.append(kwargs)
+                return replies.pop(0)
+        comp = gpqa._Completions(Inner(), {"temperature": 0.6, "reasoning_effort": "high", "max_tokens": 10})
+        first = comp.create(model="m", temperature=0.0, max_tokens=1000, stop=None,
+                            messages=[{"role": "user", "content": "Q ... Let's think step by step: "}])
+        self.assertEqual(first.choices[0].message.content, "")   # never the text "None" in the second prompt
+        comp.create(model="m", temperature=0.0, max_tokens=1000, stop=None, messages=[{"role": "user", "content":
+                    "Q ...\n\nBased on the above, what is the single, most likely answer choice? Answer in the format x"}])
+        self.assertEqual([(c["stage"], c["content_chars"], c["reasoning_chars"]) for c in comp.calls],
+                         [("reasoning", 0, 13), ("answer", 25, 0)])
+        self.assertEqual((sent[0]["temperature"], sent[0]["max_tokens"], sent[0]["extra_body"]),
+                         (0.6, 10, {"reasoning_effort": "high"}))   # the run's settings, not their 0.0 / 1000
+
+    @unittest.skipUnless(os.environ.get("GPQA_CHECKOUT"), "GPQA_CHECKOUT (an idavidrein/gpqa checkout) not given")
+    def test_the_authors_code_end_to_end_with_a_reasoning_only_first_reply(self):
+        import csv
+        import tempfile
+        from scripts.custom.official import gpqa
+        seen = []
+
+        class FakeCompletions:
+            def create(self, **kwargs):
+                text = kwargs["messages"][-1]["content"]
+                seen.append(text)
+                if "Based on the above" in text:
+                    return GpqaReasoningFieldTests._reply("The correct answer is (A)")
+                return GpqaReasoningFieldTests._reply(None, "hidden reasoning")
+
+        fake = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+        with tempfile.TemporaryDirectory() as out, mock.patch("openai.OpenAI", return_value=fake):
+            gpqa.main(["--checkout", os.environ["GPQA_CHECKOUT"], "--model", "m", "--api-base-url", "http://x/v1",
+                       "--out-dir", out, "--epochs", "1", "--limit", "2", "--workers", "1"])
+            summary = json.loads(Path(out, "summary.json").read_text())
+            header, *rows = list(csv.reader(open(Path(out, "epoch1.csv"))))
+        second = [t for t in seen if "Based on the above" in t]
+        self.assertEqual(len(second), 2)
+        self.assertTrue(all("Let's think step by step: \n\nBased on the above" in t for t in second))   # empty, not None
+        self.assertFalse(any("None\n\nBased on the above" in t for t in second))
+        self.assertEqual(summary["per_epoch"][0]["empty_first_replies"], 2)
+        self.assertEqual(header, ["Question id", "Predicted letter", "Correct", "First reply chars",
+                                  "First reasoning chars", "Second reply chars", "Model response"])
+        self.assertEqual([r[1] for r in rows], ["A", "A"])
+
+
 class HleShimTests(unittest.TestCase):
     def test_the_request_settings_are_added_to_every_prediction_call(self):
         seen = {}

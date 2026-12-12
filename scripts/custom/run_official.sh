@@ -116,8 +116,24 @@ case "$BENCH" in
         export PYTHONPATH="$CHECKOUT/src:$PYTHONPATH"
         # the scorer runs each generated test script with `python` from PATH: a bwrap sandbox (scripts/custom/official/
         # sandbox_bin/python: read-only filesystem, no network); checked here so a missing sandbox fails before generating
-        export OFFICIAL_REAL_PYTHON="$PY" OFFICIAL_SANDBOX_RO="$H5" PATH="$PWD/scripts/custom/official/sandbox_bin:$PATH"
-        python -c "import scicode.parse.parse" || die "the SciCode test sandbox does not run here (bwrap; see sandbox_bin/python)"
+        # the sandbox gets only the SciCode package (its PYTHONPATH) and the test data: not this checkout (secrets.env)
+        export OFFICIAL_REAL_PYTHON="$PY" OFFICIAL_SANDBOX_PYTHONPATH="$CHECKOUT/src" OFFICIAL_SANDBOX_RO="$H5"
+        export PATH="$PWD/scripts/custom/official/sandbox_bin:$PATH"
+        # python -P: the folder holds the authors' scicode.py task file, which would shadow the scicode package
+        (cd "$CHECKOUT/eval/inspect_ai" && python -P -c "import scicode.parse.parse") \
+            || die "the SciCode test sandbox does not run here (bwrap; see sandbox_bin/python)"
+        # isolation self-test, every run: a marker planted in this checkout and its secrets.env must be invisible to
+        # code in the sandbox, from the scorer's working directory, before any generated code runs
+        REPO_DIR=$PWD MARKER="$PWD/.sandbox_probe_$$"
+        touch "$MARKER"
+        PROBE=0
+        (cd "$CHECKOUT/eval/inspect_ai" && python -P -c "import os, sys
+seen = [p for p in sys.argv[1:] if os.path.exists(p)]
+print('sandbox probe: visible', seen) if seen else None
+sys.exit(1 if seen else 0)" "$MARKER" "$REPO_DIR/scripts/secrets.env" "$REPO_DIR") || PROBE=$?
+        rm -f "$MARKER"
+        (( PROBE == 0 )) || die "the SciCode sandbox can see this checkout (marker or secrets.env): refusing to run generated code"
+        echo "sandbox probe: this checkout, its secrets.env and a planted marker are invisible to the sandboxed code"
         GEN=$(python3 -c '
 import json, sys
 r = json.loads(sys.argv[1]); out = []

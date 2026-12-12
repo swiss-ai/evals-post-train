@@ -97,7 +97,7 @@ SANDBOX_PYTHON = Path(__file__).resolve().parents[1] / "custom" / "official" / "
 def _sandboxed(argv: list[str], cwd: str) -> tuple[list[str], dict]:
     """The command and environment that run `argv` (sys.executable ...) in the shared sandbox of the official runners
     (scripts/custom/official/sandbox_bin/python: bubblewrap on a minimal root, environment cleared, no network)."""
-    env = {**os.environ, "OFFICIAL_REAL_PYTHON": os.path.abspath(argv[0]), "PYTHONPATH": ""}
+    env = {**os.environ, "OFFICIAL_REAL_PYTHON": os.path.abspath(argv[0]), "OFFICIAL_SANDBOX_PYTHONPATH": ""}
     if os.environ.get("CRITPT_EXAMPLE_ALLOW_UNSANDBOXED") == "1":
         env["OFFICIAL_ALLOW_UNSANDBOXED"] = "1"
     return [str(SANDBOX_PYTHON), *argv[1:]], env

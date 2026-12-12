@@ -2,7 +2,8 @@
 # python - the interpreter SciCode's scorer runs the model's code with (`subprocess.run(['python', script])` in
 # scicode-bench/SciCode eval/inspect_ai/scicode.py), first on PATH in scripts/custom/run_official.sh. It runs
 # OFFICIAL_REAL_PYTHON inside bubblewrap on a minimal root: read-only system folders (/usr, /bin, /lib*, /sbin, /etc),
-# the interpreter's own prefixes, the PYTHONPATH entries and the files in OFFICIAL_SANDBOX_RO (colon-separated, e.g.
+# the interpreter's own prefixes, the folders in OFFICIAL_SANDBOX_PYTHONPATH (the sandboxed code's whole PYTHONPATH:
+# the caller's PYTHONPATH is not used, so a checkout on it, with its secrets, stays out) and the files in OFFICIAL_SANDBOX_RO (colon-separated, e.g.
 # test_data.h5); writable only the scorer's working directory (its test scripts) and a private /tmp. Nothing else of the
 # job is mounted (home, scratch, the run's outputs, other checkouts), the environment is cleared (no keys or tokens of
 # the job reach the code), and there is no network and no other process of the job.
@@ -39,13 +40,13 @@ if (( ${#BWRAP[@]} )) && "${BWRAP[@]}" --ro-bind / / --dev /dev true 2>/dev/null
         bind_ro "$(dirname "$(dirname "$t")")"
         exe=$t
     done
-    IFS=: read -r -a PP <<< "${PYTHONPATH:-}"
+    IFS=: read -r -a PP <<< "${OFFICIAL_SANDBOX_PYTHONPATH:-}"
     for d in "${PP[@]}"; do [[ -n "$d" ]] && bind_ro "$d"; done
     IFS=: read -r -a RO <<< "${OFFICIAL_SANDBOX_RO:-}"
     for d in "${RO[@]}"; do [[ -n "$d" ]] && bind_ro "$d"; done
     ARGS+=(--bind "$PWD" "$PWD" --chdir "$PWD" --clearenv
            --setenv PATH "$(dirname "$OFFICIAL_REAL_PYTHON"):/usr/bin:/bin" --setenv HOME /tmp --setenv TMPDIR /tmp
-           --setenv MPLCONFIGDIR /tmp --setenv LANG C.UTF-8 --setenv PYTHONPATH "${PYTHONPATH:-}")
+           --setenv MPLCONFIGDIR /tmp --setenv LANG C.UTF-8 --setenv PYTHONPATH "${OFFICIAL_SANDBOX_PYTHONPATH:-}")
     exec "${BWRAP[@]}" "${ARGS[@]}" "$OFFICIAL_REAL_PYTHON" "$@"
 fi
 if [[ "${OFFICIAL_ALLOW_UNSANDBOXED:-0}" == 1 ]]; then
