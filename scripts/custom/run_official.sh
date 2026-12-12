@@ -62,8 +62,7 @@ unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
 
 ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "$MODEL") || exit 1
 eval "$ARTIFACTS_OUT"
-WORKDIR=${WORKDIR:-"$RUN_DIR/results/official/$BENCH"}
-mkdir -p "$WORKDIR"
+BASE_DIR=${WORKDIR:-"$RUN_DIR/results/official/$BENCH"}
 source scripts/common/secrets.sh
 export HF_TOKEN=${HF_TOKEN:-}
 export TARGET_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
@@ -75,6 +74,18 @@ if [[ "$BENCH" == hle_diamond ]]; then
 fi
 source scripts/common/preflight.sh
 preflight_done   # a serving job's preflight stops here, before anything is installed or fetched
+# A fresh folder per run (CPTL-415 review): the authors' scripts reuse what they find in their output folder (HLE's
+# answers and judgements, CritPt's submissions with skip_if_exists, SciCode's per-step pass/fail logs), so a rerun into
+# the same folder could score old outputs. OFFICIAL_RESUME_DIR=<an earlier run folder> continues that one run instead.
+if [[ -n "${OFFICIAL_RESUME_DIR:-}" ]]; then
+    [[ -d "$OFFICIAL_RESUME_DIR" ]] || die "OFFICIAL_RESUME_DIR=$OFFICIAL_RESUME_DIR is not a folder"
+    WORKDIR=$OFFICIAL_RESUME_DIR
+else
+    WORKDIR="$BASE_DIR/run-$(date +%Y%m%dT%H%M%S)-${SLURM_JOB_ID:-$$}"
+    [[ ! -e "$WORKDIR" ]] || die "$WORKDIR exists already"
+fi
+mkdir -p "$WORKDIR"
+ln -sfn "$WORKDIR" "$BASE_DIR/latest"
 
 # The run's request settings: the sampling profile (configs/sampling_defaults.json, framework `official`), the
 # thinking effort and the reply cap, as one JSON object of chat-completion fields.
@@ -95,7 +106,11 @@ source scripts/common/pinned_repo.sh
 read -r REPO COMMIT < <(grep -v '^#' "requirements/${NAME}_official.commit")
 CHECKOUT="${SLURM_TMPDIR:-${TMPDIR:-/tmp}}/official-$NAME-$$"
 pinned_checkout "$REPO" "$COMMIT" "$CHECKOUT" || die "Fetching $REPO@$COMMIT failed."
-trap 'rm -rf "$CHECKOUT"' EXIT
+finish() {   # the run's summary, also as the benchmark folder's latest summary
+    rm -rf "$CHECKOUT"
+    [[ ! -f "$WORKDIR/summary.json" ]] || cp "$WORKDIR/summary.json" "$BASE_DIR/summary.json"
+}
+trap finish EXIT
 PY="$LOCKED_VENV/bin/python"
 export PATH="$LOCKED_VENV/bin:$PATH"   # SciCode's scorer runs the test cases with `python`
 export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
@@ -143,7 +158,8 @@ print(" ".join(out))' "$REQUEST")
         # shellcheck disable=SC2086
         (cd "$CHECKOUT/eval/inspect_ai" && "$LOCKED_VENV/bin/inspect" eval scicode.py --model "openai-api/official/$MODEL" \
             -T split=test -T with_background=False -T "h5py_file=$H5" -T "output_dir=$WORKDIR/code" --log-dir "$WORKDIR/logs" \
-            ${EPOCHS:+--epochs "$EPOCHS"} ${LIMIT:+--limit "$LIMIT"} --max-connections 64 --no-fail-on-error --display plain $GEN)
+            ${EPOCHS:+--epochs "$EPOCHS"} ${LIMIT:+--limit "$LIMIT"} --max-connections 64 --no-fail-on-error --display plain $GEN) \
+            2>&1 | tee "$WORKDIR/inspect.log"   # kept: the solver reports failed generations only on stdout
         "$PY" -m scripts.custom.official.scicode_summary "$WORKDIR"
         ;;
     critpt)

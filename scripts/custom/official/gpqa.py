@@ -155,16 +155,16 @@ def main(argv=None):
         with ThreadPoolExecutor(a.workers) as pool:
             rows = sorted(pool.map(one, enumerate(examples)))
         calls = {(c["qid"], c["stage"]): c for c in completions.calls[epoch_start:]}
-        # no question, choice or gold-answer text in the results (the authors keep the questions encrypted): the
-        # question id, the predicted letter, whether it is right, the call record and the model's answer reply
+        # no benchmark text in the results (the authors keep the questions encrypted, and a reply may quote them): the
+        # question id, the predicted letter, whether it is right and the call record
         with open(a.out_dir / f"epoch{epoch}.csv", "w", newline="") as f:
             w = csv.writer(f)
             w.writerow(["Question id", "Predicted letter", "Correct", "First reply chars", "First reasoning chars",
-                        "Second reply chars", "Model response"])
+                        "Second reply chars"])
             for qid, letter, answer, ok in rows:
                 first, second = calls.get((qid, "reasoning"), {}), calls.get((qid, "answer"), {})
                 w.writerow([qid, letter or "", ok, first.get("content_chars", ""), first.get("reasoning_chars", ""),
-                            second.get("content_chars", ""), answer])
+                            second.get("content_chars", "")])
         empty_first = sum(1 for (q, st), c in calls.items() if st == "reasoning" and c["content_chars"] == 0)
         acc = sum(ok for *_, ok in rows) / len(examples)
         per_epoch.append({"epoch": epoch, "accuracy": acc, "no_answer": sum(1 for _, l, *_ in rows if l is None),
@@ -174,7 +174,11 @@ def main(argv=None):
                   "their second prompt carried an empty rationale", flush=True)
         print(f"epoch {epoch}: accuracy {acc:.4f}", flush=True)
     summary = {"benchmark": "gpqa_diamond", "protocol": "idavidrein/gpqa zero_shot_chain_of_thought", "questions": len(examples),
-               "epochs": a.epochs, "per_epoch": per_epoch, "accuracy_mean": sum(e["accuracy"] for e in per_epoch) / len(per_epoch)}
+               "epochs": a.epochs, "per_epoch": per_epoch, "accuracy_mean": sum(e["accuracy"] for e in per_epoch) / len(per_epoch),
+               # beside mean@4 on purpose: an answer call made on an empty rationale (the server's reasoning parser left
+               # the first reply's visible content empty) still counts, so compare checkpoints with this in view
+               "empty_first_replies_total": sum(e["empty_first_replies"] for e in per_epoch),
+               "calls_total": 2 * len(examples) * a.epochs}
     (a.out_dir / "summary.json").write_text(json.dumps(summary, indent=1))
     print("OFFICIAL_GPQA " + json.dumps(summary), flush=True)
     return 0

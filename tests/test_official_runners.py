@@ -119,8 +119,22 @@ class GpqaReasoningFieldTests(unittest.TestCase):
         self.assertFalse(any("None\n\nBased on the above" in t for t in second))
         self.assertEqual(summary["per_epoch"][0]["empty_first_replies"], 2)
         self.assertEqual(header, ["Question id", "Predicted letter", "Correct", "First reply chars",
-                                  "First reasoning chars", "Second reply chars", "Model response"])
+                                  "First reasoning chars", "Second reply chars"])   # no question, choice, gold or reply text
+        self.assertEqual(summary["empty_first_replies_total"], 2)
         self.assertEqual([r[1] for r in rows], ["A", "A"])
+
+
+class SciCodeFailureTests(unittest.TestCase):
+    def test_failed_generations_are_found_in_the_log_and_as_dummy_code(self):
+        import tempfile
+        from scripts.custom.official.scicode_summary import generation_failures
+        with tempfile.TemporaryDirectory() as out:
+            Path(out, "inspect.log").write_text("x\nFailed to generate response for problem 12 step 3.\ny\n")
+            code = Path(out, "code", "m", "generated_code", "without_background")
+            code.mkdir(parents=True)
+            (code / "7.2.py").write_text("def f():\n    return 1\n\nprint('Hello, World!')\n")   # earlier step + dummy
+            (code / "7.1.py").write_text("def f():\n    return 1\n")
+            self.assertEqual(generation_failures(out), ["12.3", "7.2"])
 
 
 class HleShimTests(unittest.TestCase):
