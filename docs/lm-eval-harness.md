@@ -206,6 +206,14 @@ Checkpoints saved with `--ckpt-fully-parallel-save` work too; the converter need
 
 ---
 
+**Apertus 2** (MoE, KDA included) checkpoints use [`scripts/megatron_convert/convert_apertus2_checkpoint.sbatch`](../scripts/megatron_convert/convert_apertus2_checkpoint.sbatch), which runs [swiss-ai/hfconverter](https://github.com/swiss-ai/hfconverter) at a pinned commit. It takes a `torch_dist` `iter_<digits>` directory and an output directory, and needs `TOKENIZER_DIR` (the tokenizer the checkpoint trained with) and `APERTUS2_HF_IMAGE` (the converter's squashfs image, built with hfconverter's `cluster/container/build_container.sbatch`). A finished export is left as it is.
+
+```bash
+TOKENIZER_DIR=/path/to/apertus-mul-200k-tokenizer APERTUS2_HF_IMAGE=/path/to/apertus2-hf.sqsh \
+  sbatch scripts/megatron_convert/convert_apertus2_checkpoint.sbatch \
+  /path/to/checkpoints/iter_0015884 /path/to/hf/iter_0015884
+```
+
 ## Graceful / Resumable Launcher
 
 Graceful execution is the default. The launcher scans existing harness outputs, evaluates only missing tasks, and uploads one aggregate W&B run.
