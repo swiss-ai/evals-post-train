@@ -1,170 +1,76 @@
 {
   "chonk_long_context_base": {
     "model_id": "swiss-ai/chonk_long_context_base",
-    "description": "Chonk long-context pretraining checkpoint long-context-iter-0003576 (base model, no post-training). Plain loglikelihood benchmarks (completions endpoint, --no-chat-template): no chat format, no thinking, no tool-call or reasoning parser, no pinned instruct tokenizer (the checkpoint's own is passed with --tokenizer; it adds <s> itself and the server tokenizes the text lm-eval sends, so no --bos: the client writing one too gives two, as the BOS probe showed on 2026-12-01). Serving options as chonk-lc-16k-v0.2-sft.",
+    "description": "Chonk long-context pretraining checkpoint long-context-iter-0003576 (base model, no post-training). Plain loglikelihood benchmarks (completions endpoint, --no-chat-template): no chat format, no thinking, no tool-call or reasoning parser, no pinned instruct tokenizer (the checkpoint's own is passed with --tokenizer; it adds <s> itself and the server tokenizes the text lm-eval sends, so no --bos: the client writing one too gives two, as the BOS probe showed on 2026-12-01). Served as 20 one-node replicas (DP4 EP4, data-parallel backend mp) behind scripts/direct_serving/router.py, lm_eval client concurrency 2560 (128 sequences and 4096 batched tokens per engine at 0.90 GPU memory utilization), same serving layout as the post-train Chonk setups with greedy sampling.",
     "sampling": "greedy",
     "launch": {
       "model_path": "/capstor/store/cscs/swissai/infra01/apertus_checkpoints/v2/hf/chonk/pretraining/long_context/long-context-iter-0003576",
       "environment": "containers/env_vllm_apertus2.toml",
       "install": ["requirements/apertus2.txt"],
-      "nodes": 2,
+      "nodes": 1,
+      "replicas": 20,
+      "parallel": 4,
       "time": "24:00:00",
       "env": {"VLLM_ALLOW_LONG_MAX_MODEL_LEN": "1"},
-      "framework_args": ["--trust-remote-code", "--dtype", "bfloat16", "--max-model-len", "262144", "--tensor-parallel-size", "1", "--data-parallel-size", "8", "--data-parallel-size-local", "4", "--data-parallel-backend", "ray", "--enable-expert-parallel", "--all2all-backend", "allgather_reducescatter", "--moe-backend", "triton", "--numa-bind", "--load-format", "runai_streamer", "--gpu-memory-utilization", "0.95", "--max-num-seqs", "32", "--max-num-batched-tokens", "4096", "--api-server-count", "4"]
+      "framework_args": ["--trust-remote-code", "--dtype", "bfloat16", "--max-model-len", "262144", "--tensor-parallel-size", "1", "--data-parallel-size", "4", "--data-parallel-size-local", "4", "--data-parallel-backend", "mp", "--enable-expert-parallel", "--all2all-backend", "allgather_reducescatter", "--moe-backend", "triton", "--numa-bind", "--load-format", "runai_streamer", "--gpu-memory-utilization", "0.90", "--max-num-seqs", "128", "--max-num-batched-tokens", "4096", "--api-server-count", "4"]
     },
-    "flags": {"lm_eval": ["--no-chat-template", "--tokenizer", "/capstor/store/cscs/swissai/infra01/apertus_checkpoints/v2/hf/chonk/pretraining/long_context/long-context-iter-0003576"], "inspect": [], "bfcl": [], "tau2": [], "harbor": []}
+    "flags": {"lm_eval": ["--no-chat-template", "--tokenizer", "/capstor/store/cscs/swissai/infra01/apertus_checkpoints/v2/hf/chonk/pretraining/long_context/long-context-iter-0003576", "--api-num-concurrent", "2560", "--api-request-timeout", "21600"], "inspect": [], "bfcl": [], "tau2": [], "harbor": []}
   },
   "chonk-lc-16k-v0.1-ep1": {
     "model_id": "swiss-ai/chonk-lc-16k-v0.1-ep1",
-    "description": "Chonk v0.1 SFT (chonk-lc-16k-v0.1-ep1, iter_0019374) on the base benchmarks: 8 sequences and 512 batched tokens per engine; no chat format, no thinking and greedy sampling, as for chonk_long_context_base.",
+    "description": "Chonk v0.1 SFT (chonk-lc-16k-v0.1-ep1, iter_0019374) on the base benchmarks: 20 one-node replicas (DP4 EP4, mp), 128 sequences and 4096 batched tokens per engine at 0.90 GPU memory utilization, lm_eval client concurrency 2560; no chat format, no thinking and greedy sampling, as for chonk_long_context_base.",
     "sampling": "greedy",
     "tokenizer": {"repo": "https://github.com/swiss-ai/apertus-omni-tokenizer.git", "revision": "b801ff1b00d933d10bba90b0c22307157299faa7", "path": "tokenizers/Apertus_2_instruct"},
     "serving": ["--tokenizer-mode", "apertus2", "--reasoning-parser", "apertus2", "--enable-auto-tool-choice", "--tool-call-parser", "apertus2"],
     "launch": {
       "model_path": "/capstor/store/cscs/swissai/infra01/hf-checkpoints/chonk-lc-16k-v0.1-ep1/iter_0019374",
       "environment": "containers/env_vllm_apertus2.toml",
-      "install": [
-        "requirements/apertus2.txt"
-      ],
-      "nodes": 2,
+      "install": ["requirements/apertus2.txt"],
+      "nodes": 1,
+      "replicas": 20,
+      "parallel": 4,
       "time": "24:00:00",
-      "env": {
-        "VLLM_ALLOW_LONG_MAX_MODEL_LEN": "1"
-      },
-      "framework_args": [
-        "--trust-remote-code",
-        "--dtype",
-        "bfloat16",
-        "--max-model-len",
-        "262144",
-        "--tensor-parallel-size",
-        "1",
-        "--data-parallel-size",
-        "8",
-        "--data-parallel-size-local",
-        "4",
-        "--data-parallel-backend",
-        "ray",
-        "--enable-expert-parallel",
-        "--all2all-backend",
-        "allgather_reducescatter",
-        "--moe-backend",
-        "triton",
-        "--numa-bind",
-        "--load-format",
-        "runai_streamer",
-        "--gpu-memory-utilization",
-        "0.95",
-        "--max-num-seqs",
-        "8",
-        "--max-num-batched-tokens",
-        "512",
-        "--api-server-count",
-        "4"
-      ]
+      "env": {"VLLM_ALLOW_LONG_MAX_MODEL_LEN": "1"},
+      "framework_args": ["--trust-remote-code", "--dtype", "bfloat16", "--max-model-len", "262144", "--tensor-parallel-size", "1", "--data-parallel-size", "4", "--data-parallel-size-local", "4", "--data-parallel-backend", "mp", "--enable-expert-parallel", "--all2all-backend", "allgather_reducescatter", "--moe-backend", "triton", "--numa-bind", "--load-format", "runai_streamer", "--gpu-memory-utilization", "0.90", "--max-num-seqs", "128", "--max-num-batched-tokens", "4096", "--api-server-count", "4"]
     },
-    "flags": {"lm_eval": ["--no-chat-template"], "inspect": [], "bfcl": [], "tau2": [], "harbor": []}
+    "flags": {"lm_eval": ["--no-chat-template", "--api-num-concurrent", "2560", "--api-request-timeout", "21600"], "inspect": [], "bfcl": [], "tau2": [], "harbor": []}
   },
   "chonk-lc-16k-v0.2-sft": {
     "model_id": "swiss-ai/chonk-lc-16k-v0.2-sft",
-    "description": "Chonk v0.2 SFT (chonk-lc-16k-v0.2-sft) on the base benchmarks: 32 sequences and 4096 batched tokens per engine; no chat format, no thinking and greedy sampling, as for chonk_long_context_base.",
+    "description": "Chonk v0.2 SFT (chonk-lc-16k-v0.2-sft) on the base benchmarks: 20 one-node replicas (DP4 EP4, mp), 128 sequences and 4096 batched tokens per engine at 0.90 GPU memory utilization, lm_eval client concurrency 2560; no chat format, no thinking and greedy sampling, as for chonk_long_context_base.",
     "sampling": "greedy",
     "tokenizer": {"repo": "https://github.com/swiss-ai/apertus-omni-tokenizer.git", "revision": "b801ff1b00d933d10bba90b0c22307157299faa7", "path": "tokenizers/Apertus_2_instruct"},
     "serving": ["--tokenizer-mode", "apertus2", "--reasoning-parser", "apertus2", "--enable-auto-tool-choice", "--tool-call-parser", "apertus2"],
     "launch": {
       "model_path": "/capstor/store/cscs/swissai/infra01/hf-checkpoints/swiss-ai/chonk-lc-16k-v0.2-sft",
       "environment": "containers/env_vllm_apertus2.toml",
-      "install": [
-        "requirements/apertus2.txt"
-      ],
-      "nodes": 2,
+      "install": ["requirements/apertus2.txt"],
+      "nodes": 1,
+      "replicas": 20,
+      "parallel": 4,
       "time": "24:00:00",
-      "env": {
-        "VLLM_ALLOW_LONG_MAX_MODEL_LEN": "1"
-      },
-      "framework_args": [
-        "--trust-remote-code",
-        "--dtype",
-        "bfloat16",
-        "--max-model-len",
-        "262144",
-        "--tensor-parallel-size",
-        "1",
-        "--data-parallel-size",
-        "8",
-        "--data-parallel-size-local",
-        "4",
-        "--data-parallel-backend",
-        "ray",
-        "--enable-expert-parallel",
-        "--all2all-backend",
-        "allgather_reducescatter",
-        "--moe-backend",
-        "triton",
-        "--numa-bind",
-        "--load-format",
-        "runai_streamer",
-        "--gpu-memory-utilization",
-        "0.95",
-        "--max-num-seqs",
-        "32",
-        "--max-num-batched-tokens",
-        "4096",
-        "--api-server-count",
-        "4"
-      ]
+      "env": {"VLLM_ALLOW_LONG_MAX_MODEL_LEN": "1"},
+      "framework_args": ["--trust-remote-code", "--dtype", "bfloat16", "--max-model-len", "262144", "--tensor-parallel-size", "1", "--data-parallel-size", "4", "--data-parallel-size-local", "4", "--data-parallel-backend", "mp", "--enable-expert-parallel", "--all2all-backend", "allgather_reducescatter", "--moe-backend", "triton", "--numa-bind", "--load-format", "runai_streamer", "--gpu-memory-utilization", "0.90", "--max-num-seqs", "128", "--max-num-batched-tokens", "4096", "--api-server-count", "4"]
     },
-    "flags": {"lm_eval": ["--no-chat-template"], "inspect": [], "bfcl": [], "tau2": [], "harbor": []}
+    "flags": {"lm_eval": ["--no-chat-template", "--api-num-concurrent", "2560", "--api-request-timeout", "21600"], "inspect": [], "bfcl": [], "tau2": [], "harbor": []}
   },
   "chonk-lc-131k-v0.3-iter_0017903": {
     "model_id": "swiss-ai/chonk-lc-131k-v0.3-iter_0017903",
-    "description": "Chonk v0.3 SFT (chonk-lc-131k-v0.3, iter_0017903) on the base benchmarks: 32 sequences and 4096 batched tokens per engine; no chat format, no thinking and greedy sampling, as for chonk_long_context_base.",
+    "description": "Chonk v0.3 SFT (chonk-lc-131k-v0.3, iter_0017903) on the base benchmarks: 20 one-node replicas (DP4 EP4, mp), 128 sequences and 4096 batched tokens per engine at 0.90 GPU memory utilization, lm_eval client concurrency 2560; no chat format, no thinking and greedy sampling, as for chonk_long_context_base.",
     "sampling": "greedy",
     "tokenizer": {"repo": "https://github.com/swiss-ai/apertus-omni-tokenizer.git", "revision": "b801ff1b00d933d10bba90b0c22307157299faa7", "path": "tokenizers/Apertus_2_instruct"},
     "serving": ["--tokenizer-mode", "apertus2", "--reasoning-parser", "apertus2", "--enable-auto-tool-choice", "--tool-call-parser", "apertus2"],
     "launch": {
       "model_path": "/capstor/store/cscs/swissai/infra01/apertus_checkpoints/v2/hf/chonk/posttraining/chonk-lc-131k-v0.3-iter_0017903",
       "environment": "containers/env_vllm_apertus2.toml",
-      "install": [
-        "requirements/apertus2.txt"
-      ],
-      "nodes": 2,
+      "install": ["requirements/apertus2.txt"],
+      "nodes": 1,
+      "replicas": 20,
+      "parallel": 4,
       "time": "24:00:00",
-      "env": {
-        "VLLM_ALLOW_LONG_MAX_MODEL_LEN": "1"
-      },
-      "framework_args": [
-        "--trust-remote-code",
-        "--dtype",
-        "bfloat16",
-        "--max-model-len",
-        "262144",
-        "--tensor-parallel-size",
-        "1",
-        "--data-parallel-size",
-        "8",
-        "--data-parallel-size-local",
-        "4",
-        "--data-parallel-backend",
-        "ray",
-        "--enable-expert-parallel",
-        "--all2all-backend",
-        "allgather_reducescatter",
-        "--moe-backend",
-        "triton",
-        "--numa-bind",
-        "--load-format",
-        "runai_streamer",
-        "--gpu-memory-utilization",
-        "0.95",
-        "--max-num-seqs",
-        "32",
-        "--max-num-batched-tokens",
-        "4096",
-        "--api-server-count",
-        "4"
-      ]
+      "env": {"VLLM_ALLOW_LONG_MAX_MODEL_LEN": "1"},
+      "framework_args": ["--trust-remote-code", "--dtype", "bfloat16", "--max-model-len", "262144", "--tensor-parallel-size", "1", "--data-parallel-size", "4", "--data-parallel-size-local", "4", "--data-parallel-backend", "mp", "--enable-expert-parallel", "--all2all-backend", "allgather_reducescatter", "--moe-backend", "triton", "--numa-bind", "--load-format", "runai_streamer", "--gpu-memory-utilization", "0.90", "--max-num-seqs", "128", "--max-num-batched-tokens", "4096", "--api-server-count", "4"]
     },
-    "flags": {"lm_eval": ["--no-chat-template"], "inspect": [], "bfcl": [], "tau2": [], "harbor": []}
+    "flags": {"lm_eval": ["--no-chat-template", "--api-num-concurrent", "2560", "--api-request-timeout", "21600"], "inspect": [], "bfcl": [], "tau2": [], "harbor": []}
   }
 }
