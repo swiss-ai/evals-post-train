@@ -384,8 +384,11 @@ def opencode_kwargs(args: argparse.Namespace, kwargs: List[str], values: dict, t
     `build` agent, the one `opencode run` uses; without them OpenCode sends none and the server samples at
     its own defaults (1.0 and 1.0). It has no way to carry the other samplers, which are refused. The
     thinking flags travel as the model's `chat_template_kwargs` request option, like terminus-2's
-    extra_body. The user's own opencode_config (for instance {"compaction": {"auto": false}}) is merged
-    over the generated one, key by key down to the leaves."""
+    extra_body; when thinking is on (`--enable-thinking` or `--reasoning-effort` other than `none`), the
+    model also gets `reasoning: true` and `interleaved: {"field": "reasoning_content"}` so OpenCode resends
+    each earlier reply's reasoning back on subsequent turns (OpenCode defaults `interleaved` to `false` for
+    non-DeepSeek `@ai-sdk/openai-compatible` models). The user's own opencode_config (for instance
+    {"compaction": {"auto": false}}) is merged over the generated one, key by key down to the leaves."""
     from scripts.common import sampling, thinking
 
     unsupported = [n for n in sampling.SAMPLERS if n in values and n not in ("temperature", "top_p")]
@@ -396,6 +399,9 @@ def opencode_kwargs(args: argparse.Namespace, kwargs: List[str], values: dict, t
     model = {"temperature": True} if "temperature" in values else {}  # else OpenCode sends no temperature for a model it does not know
     if thinking_values:
         model["options"] = thinking.extra_body(thinking_values)
+    if thinking_values.get("enable_thinking") is True or thinking_values.get("reasoning_effort") not in (None, "none"):
+        model["reasoning"] = True
+        model["interleaved"] = {"field": "reasoning_content"}
     config = {
         "provider": {
             OPENCODE_PROVIDER: {

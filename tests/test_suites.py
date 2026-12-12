@@ -152,6 +152,7 @@ class SuiteTests(unittest.TestCase):
 
         for plain in ("terminal_bench_2",):
             row, oh = rows[plain], rows[f"{plain}_openhands"]
+            self.assertIn("interleaved_thinking=true", row["flags"], plain)
             self.assertEqual(common(oh["flags"]), common(row["flags"]), plain)
             self.assertEqual((oh["repeats"], oh["metric"]), (row["repeats"], row["metric"]), plain)
             flags = oh["flags"]

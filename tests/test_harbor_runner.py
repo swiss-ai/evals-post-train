@@ -200,8 +200,22 @@ class RunArgsTest(unittest.TestCase):
             with self.assertRaises(SystemExit):  # only temperature and top_p can be carried
                 run.agent_kwargs(run.parse_args(base + ["--sandbox", "opensandbox", "--model-tunnel", "--agent", "opencode", "--top-k", "20"]))
             self.assertEqual(config["provider"]["local"]["options"]["baseURL"], "http://127.0.0.1:8000/v1")
-            self.assertEqual(list(config["provider"]["local"]["models"].values())[0],
-                             {"temperature": True, "options": {"chat_template_kwargs": {"reasoning_effort": "high"}}})
+            self.assertEqual(
+                list(config["provider"]["local"]["models"].values())[0],
+                {
+                    "temperature": True,
+                    "reasoning": True,
+                    "interleaved": {"field": "reasoning_content"},
+                    "options": {"chat_template_kwargs": {"reasoning_effort": "high"}},
+                },
+            )
+            # thinking disabled (--reasoning-effort none / --no-enable-thinking) does not enable interleaved reasoning
+            for off in (["--reasoning-effort", "none"], ["--no-enable-thinking"]):
+                off_args = run.parse_args(base + ["--sandbox", "opensandbox", "--model-tunnel", "--agent", "opencode", *off])
+                off_cfg = json.loads([k for k in run.agent_kwargs(off_args) if k.startswith("opencode_config=")][0].partition("=")[2])
+                off_model = list(off_cfg["provider"]["local"]["models"].values())[0]
+                self.assertNotIn("interleaved", off_model, off)
+                self.assertNotIn("reasoning", off_model, off)
             plain = run.parse_args(base[:-2] + ["--sandbox", "opensandbox"])
             self.assertNotIn("HARBOR_MODEL_TUNNEL_TARGET", run.harbor_env(plain))
             self.assertEqual(run.harbor_env(plain)["OPENAI_BASE_URL"], "http://10.0.0.5:8080/v1")
