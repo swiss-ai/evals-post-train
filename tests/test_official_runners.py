@@ -60,7 +60,7 @@ class SciCodeSummaryTests(unittest.TestCase):
         self.assertEqual((s["upstream_inspect"]["steps_correct"], s["upstream_inspect"]["steps_total"],
                           s["upstream_inspect"]["problems_solved"]), (8, 12, 1))
         self.assertEqual((s["script_consistent"]["steps_tested"], s["script_consistent"]["problems_solved"]), (11, 2))
-        self.assertFalse(s["complete"])
+        self.assertNotIn("complete", s)   # decided in main() from coverage (CPTL-415 review)
 
 
 class GpqaReasoningFieldTests(unittest.TestCase):
@@ -135,6 +135,30 @@ class SciCodeFailureTests(unittest.TestCase):
             (code / "7.2.py").write_text("def f():\n    return 1\n\nprint('Hello, World!')\n")   # earlier step + dummy
             (code / "7.1.py").write_text("def f():\n    return 1\n")
             self.assertEqual(generation_failures(out), ["12.3", "7.2"])
+
+
+class SciCodeCoverageTests(unittest.TestCase):
+    def _sample(self, sid, epoch=1, scored=True, error=None):
+        return SimpleNamespace(id=sid, epoch=epoch, scores={"s": 1} if scored else None, error=error)
+
+    def test_a_run_missing_a_problem_or_an_epoch_or_with_an_error_is_not_complete(self):
+        from scripts.custom.official.scicode_summary import coverage
+        full = [self._sample(str(i)) for i in range(1, 66)]
+        self.assertEqual(coverage(full, 65, 1), [])
+        self.assertTrue(coverage(full[:64], 65, 1))   # 64 of 65 (Astra's fixture): not complete
+        self.assertTrue(coverage(full[:63] + [self._sample("64", scored=False, error="x")], 65, 1))
+        self.assertTrue(coverage(full, 65, 2))        # one epoch of two
+        self.assertEqual(coverage(full[:2], 2, 1), [])  # an intentional --limit 2 smoke
+
+
+class RunnerFolderTests(unittest.TestCase):
+    def test_scicode_refuses_resume_and_latest_moves_only_on_success(self):
+        text = (REPO / "scripts/custom/run_official.sh").read_text()
+        self.assertIn('[[ "$BENCH" != scicode ]] || die "OFFICIAL_RESUME_DIR is refused for scicode', text)
+        finish = text[text.index("finish() {"):text.index("trap finish EXIT")]
+        self.assertIn("(( rc == 0 ))", finish)
+        self.assertLess(finish.index("(( rc == 0 ))"), finish.index('ln -sfn "$WORKDIR" "$BASE_DIR/latest"'))
+        self.assertNotIn('ln -sfn "$WORKDIR" "$BASE_DIR/latest"', text[:text.index("finish() {")])
 
 
 class HleShimTests(unittest.TestCase):

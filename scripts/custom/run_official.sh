@@ -79,13 +79,16 @@ preflight_done   # a serving job's preflight stops here, before anything is inst
 # the same folder could score old outputs. OFFICIAL_RESUME_DIR=<an earlier run folder> continues that one run instead.
 if [[ -n "${OFFICIAL_RESUME_DIR:-}" ]]; then
     [[ -d "$OFFICIAL_RESUME_DIR" ]] || die "OFFICIAL_RESUME_DIR=$OFFICIAL_RESUME_DIR is not a folder"
+    # SciCode cannot resume consistently: its solver generates every step again and overwrites the code, while its
+    # scorer keeps the old per-step verdict, so new code would be paired with an old pass/fail
+    [[ "$BENCH" != scicode ]] || die "OFFICIAL_RESUME_DIR is refused for scicode (new code would get old verdicts): start a fresh run"
     WORKDIR=$OFFICIAL_RESUME_DIR
 else
     WORKDIR="$BASE_DIR/run-$(date +%Y%m%dT%H%M%S)-${SLURM_JOB_ID:-$$}"
     [[ ! -e "$WORKDIR" ]] || die "$WORKDIR exists already"
 fi
 mkdir -p "$WORKDIR"
-ln -sfn "$WORKDIR" "$BASE_DIR/latest"
+ln -sfn "$WORKDIR" "$BASE_DIR/last_attempt"   # `latest` and summary.json move only when a run succeeds (finish)
 
 # The run's request settings: the sampling profile (configs/sampling_defaults.json, framework `official`), the
 # thinking effort and the reply cap, as one JSON object of chat-completion fields.
@@ -106,9 +109,15 @@ source scripts/common/pinned_repo.sh
 read -r REPO COMMIT < <(grep -v '^#' "requirements/${NAME}_official.commit")
 CHECKOUT="${SLURM_TMPDIR:-${TMPDIR:-/tmp}}/official-$NAME-$$"
 pinned_checkout "$REPO" "$COMMIT" "$CHECKOUT" || die "Fetching $REPO@$COMMIT failed."
-finish() {   # the run's summary, also as the benchmark folder's latest summary
+finish() {   # a successful run becomes the benchmark folder's `latest`, with its summary.json; a failed one does not
+    local rc=$?
     rm -rf "$CHECKOUT"
-    [[ ! -f "$WORKDIR/summary.json" ]] || cp "$WORKDIR/summary.json" "$BASE_DIR/summary.json"
+    if (( rc == 0 )) && [[ -f "$WORKDIR/summary.json" ]]; then
+        cp "$WORKDIR/summary.json" "$BASE_DIR/summary.json.tmp" && mv "$BASE_DIR/summary.json.tmp" "$BASE_DIR/summary.json"
+        ln -sfn "$WORKDIR" "$BASE_DIR/latest"
+    else
+        echo "run failed (exit $rc): $BASE_DIR/latest and summary.json still name the last successful run; this run is $WORKDIR (last_attempt)" >&2
+    fi
 }
 trap finish EXIT
 PY="$LOCKED_VENV/bin/python"
@@ -160,7 +169,7 @@ print(" ".join(out))' "$REQUEST")
             -T split=test -T with_background=False -T "h5py_file=$H5" -T "output_dir=$WORKDIR/code" --log-dir "$WORKDIR/logs" \
             ${EPOCHS:+--epochs "$EPOCHS"} ${LIMIT:+--limit "$LIMIT"} --max-connections 64 --no-fail-on-error --display plain $GEN) \
             2>&1 | tee "$WORKDIR/inspect.log"   # kept: the solver reports failed generations only on stdout
-        "$PY" -m scripts.custom.official.scicode_summary "$WORKDIR"
+        "$PY" -m scripts.custom.official.scicode_summary "$WORKDIR" --expected "${LIMIT:-65}" --epochs "${EPOCHS:-1}"
         ;;
     critpt)
         export OFFICIAL_BASE_URL=$API_BASE_URL OFFICIAL_API_KEY=$TARGET_API_KEY

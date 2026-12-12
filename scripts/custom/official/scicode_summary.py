@@ -49,7 +49,6 @@ def summarize(rows: list[tuple[str, dict]]) -> dict:
     tested = ts - sum(SKIPPED.get(i, 0) for i, _ in rows)
     return {
         "problems_scored": len(rows),
-        "complete": len(rows) == TEST_PROBLEMS,
         "upstream_inspect": {"steps_correct": tc, "steps_total": ts, "step_rate": tc / ts if ts else None,
                              "problems_solved": sum(v["Problem Correctness"] for _, v in rows)},
         "script_consistent": {"steps_correct": tc, "steps_tested": tested, "step_rate": tc / tested if tested else None,
@@ -58,26 +57,51 @@ def summarize(rows: list[tuple[str, dict]]) -> dict:
     }
 
 
-def main(out_dir: str) -> int:
+def coverage(samples: list, expected: int, epochs: int) -> list[str]:
+    """What keeps a run from being complete: every one of the `expected` problems (65 for the full test split, the
+    --limit of a smoke) must be scored in every epoch, without a sample error."""
+    problems = []
+    scored = [s for s in samples if s.scores]
+    ids = {str(s.id) for s in scored}
+    if len(ids) != expected:
+        problems.append(f"{len(ids)} of {expected} expected problems scored")
+    if len(scored) != expected * epochs:
+        problems.append(f"{len(scored)} of {expected * epochs} expected samples scored ({epochs} epochs)")
+    errored = sorted(str(s.id) for s in samples if getattr(s, "error", None))
+    if errored:
+        problems.append(f"sample errors: {errored[:10]}")
+    return problems
+
+
+def main(out_dir: str, expected: int = TEST_PROBLEMS, epochs: int = 1) -> int:
     from inspect_ai.log import read_eval_log
 
     log = read_eval_log(sorted(glob.glob(f"{out_dir}/logs/*.eval"))[-1])
     rows = [(str(s.id), list(s.scores.values())[0].value) for s in (log.samples or []) if s.scores]
     failures = generation_failures(out_dir)
+    missing = coverage(log.samples or [], expected, epochs)
     summary = {"benchmark": "scicode", "status": log.status, **summarize(rows), "generation_failures": failures,
+               "expected_problems": expected, "coverage_problems": missing,
                "metrics": {s.name: {k: v.value for k, v in s.metrics.items()} for s in (log.results.scores if log.results else [])}}
+    summary["complete"] = not missing and not failures and log.status == "success"
+    if failures or missing:   # a partial run, or a step scored on the dummy reply, is not a score of the model
+        summary["invalid"] = "; ".join(
+            ([f"{len(failures)} steps were scored on the solver's dummy reply after a failed generation"] if failures else [])
+            + missing)
     with open(f"{out_dir}/summary.json", "w") as f:
         json.dump(summary, f, indent=1)
     print("OFFICIAL_SCICODE " + json.dumps(summary), flush=True)
-    if failures:   # a step scored on the dummy reply is not the model's: the score is not valid
-        summary["complete"] = False
-        summary["invalid"] = f"{len(failures)} steps were scored on the solver's dummy reply after a failed generation"
-        with open(f"{out_dir}/summary.json", "w") as f:
-            json.dump(summary, f, indent=1)
-        print(f"OFFICIAL_SCICODE_INVALID {summary['invalid']}: {failures[:10]}", flush=True)
+    if not summary["complete"]:
+        print(f"OFFICIAL_SCICODE_INVALID {summary.get('invalid') or 'status ' + str(log.status)}", flush=True)
         return 1
     return 0 if summary["status"] == "success" else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out_dir")
+    ap.add_argument("--expected", type=int, default=TEST_PROBLEMS, help="problems the run must score (its --limit, else 65)")
+    ap.add_argument("--epochs", type=int, default=1)
+    a = ap.parse_args()
+    sys.exit(main(a.out_dir, a.expected, a.epochs))

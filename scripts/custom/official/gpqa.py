@@ -178,7 +178,7 @@ def main(argv=None):
                # beside mean@4 on purpose: an answer call made on an empty rationale (the server's reasoning parser left
                # the first reply's visible content empty) still counts, so compare checkpoints with this in view
                "empty_first_replies_total": sum(e["empty_first_replies"] for e in per_epoch),
-               "calls_total": 2 * len(examples) * a.epochs}
+               "calls_total": len(completions.calls)}   # made, not planned: question 69 is never asked
     (a.out_dir / "summary.json").write_text(json.dumps(summary, indent=1))
     print("OFFICIAL_GPQA " + json.dumps(summary), flush=True)
     return 0
