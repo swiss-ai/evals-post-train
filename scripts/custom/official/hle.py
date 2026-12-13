@@ -112,6 +112,32 @@ def parse_metrics(text: str) -> dict:
     return out
 
 
+def checkpointed(attempt, path: Path, model: str, every: float = 30.0):
+    """attempt_question that also keeps each answer in `path` (the official predictions file and entry format)."""
+    import time
+    pending, last = {}, [0.0]
+
+    def flush():
+        saved = json.loads(path.read_text()) if path.exists() else {}
+        saved.update(pending)
+        tmp = path.with_name(path.name + ".partial")
+        tmp.write_text(json.dumps(saved, indent=4))
+        os.replace(tmp, path)
+        pending.clear()
+        last[0] = time.monotonic()
+
+    async def attempt_question(question):
+        result = await attempt(question)
+        if result is not None:
+            unique_id, response, usage = result
+            pending[unique_id] = {"model": model, "response": response, "usage": usage}
+            if time.monotonic() - last[0] >= every:
+                flush()
+        return result
+    attempt_question.flush = flush
+    return attempt_question
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--checkout", required=True, type=Path)
@@ -147,6 +173,11 @@ def main(argv=None):
                                  json.loads(a.request_json))
     pred.args = SimpleNamespace(dataset=DATASET, model=a.model, max_completion_tokens=a.max_tokens, temperature=0.0,
                                 num_workers=a.num_workers, max_samples=a.limit)
+    # The official script writes its predictions file once, after every question of the run is back: a job that hits
+    # its time limit would lose them all. Each answer the official attempt_question returns is also written to that
+    # file, in the official entry format, at most every 30 s (atomic replace); the official script reads the file on
+    # its next run and asks only for the questions without an answer, so a stopped run resumes (OFFICIAL_RESUME_DIR).
+    pred.attempt_question = checkpointed(pred.attempt_question, Path(f"hle_{os.path.basename(a.model)}.json"), a.model)
     expected = [row["id"] for row in loader(DATASET, split="test")]
     if a.limit:
         expected = expected[:a.limit]

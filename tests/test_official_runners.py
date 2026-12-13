@@ -225,6 +225,22 @@ class HleShimTests(unittest.TestCase):
         self.assertEqual(hle.parse_metrics(text), {"accuracy": 12.5, "ci95": 2.4, "n": 728, "calibration_error": 61.0})
         self.assertEqual(hle.parse_metrics("Accuracy: 0.0% +/- 0.0% | n = 5\nCalibration Error: nan (needs 100 judged answers)")["n"], 5)
 
+    def test_answers_are_kept_in_the_official_file_as_they_arrive(self):
+        import tempfile
+        answers = {"q1": ("q1", "A", {"t": 1}), "q2": None, "q3": ("q3", "C", {"t": 3})}
+
+        async def attempt(question):
+            return answers[question["id"]]
+        with tempfile.TemporaryDirectory() as t:
+            path = Path(t, "hle_m.json")
+            path.write_text(json.dumps({"q0": {"model": "m", "response": "Z", "usage": {}}}))
+            wrapped = hle.checkpointed(attempt, path, "m", every=0)
+            for q in ("q1", "q2", "q3"):
+                asyncio.run(wrapped({"id": q}))
+            saved = json.loads(path.read_text())
+        self.assertEqual(sorted(saved), ["q0", "q1", "q3"])   # earlier answers kept, failed request left out
+        self.assertEqual(saved["q3"], {"model": "m", "response": "C", "usage": {"t": 3}})
+
     def test_the_dataset_is_the_pinned_text_only_diamond(self):
         self.assertEqual((hle.DATASET, len(hle.REVISION)), ("cais/hle-diamond", 40))
 
