@@ -88,6 +88,10 @@ preflight_done   # a serving job's preflight stops here, before anything is inst
 # OFFICIAL_SAMPLE_IDS=<id,id,...> runs only those SciCode problems (a shard: a full run does not fit some job time
 # limits, and SciCode cannot resume); the shard is complete only with exactly those problems scored.
 SAMPLE_IDS=${OFFICIAL_SAMPLE_IDS:-}
+# OFFICIAL_CONCURRENCY=N: requests in flight per benchmark (default 64 each). Lower it when several benchmarks share one
+# server inside a short job: each sequence then decodes fast enough that a long reply finishes within the job.
+CONC=${OFFICIAL_CONCURRENCY:-64}
+[[ "$CONC" =~ ^[1-9][0-9]*$ ]] || die "OFFICIAL_CONCURRENCY must be a positive integer"
 [[ -z "$SAMPLE_IDS" || "$BENCH" == scicode ]] || die "OFFICIAL_SAMPLE_IDS is for scicode only"
 [[ -z "$SAMPLE_IDS" || -z "$LIMIT" ]] || die "give OFFICIAL_SAMPLE_IDS or --limit, not both"
 [[ "$BENCH" != scicode || -z "$EPOCHS" || "$EPOCHS" == 1 ]] || die "scicode runs one epoch only (its verdicts are not kept per epoch): got --epochs $EPOCHS"
@@ -147,7 +151,7 @@ case "$BENCH" in
         : "${OFFICIAL_JUDGE_BASE_URL:?hle_diamond needs OFFICIAL_JUDGE_BASE_URL (the judge server; the suite row sets it from --judge-url)}"
         : "${OFFICIAL_JUDGE_MODEL:?hle_diamond needs OFFICIAL_JUDGE_MODEL}"
         "$PY" -m scripts.custom.official.hle --checkout "$CHECKOUT" --model "$MODEL" --api-base-url "$API_BASE_URL" \
-            --api-key "$TARGET_API_KEY" --judge-model "$OFFICIAL_JUDGE_MODEL" --judge-base-url "$OFFICIAL_JUDGE_BASE_URL" \
+            --api-key "$TARGET_API_KEY" --num-workers "$(( CONC > 1 ? CONC : 2 ))" --judge-model "$OFFICIAL_JUDGE_MODEL" --judge-base-url "$OFFICIAL_JUDGE_BASE_URL" \
             --judge-api-key "$(k=$(serving_key "$OFFICIAL_JUDGE_BASE_URL"); echo "${k:-local}")" --out-dir "$WORKDIR" ${LIMIT:+--limit "$LIMIT"} \
             ${MAX_TOKENS:+--max-tokens "$MAX_TOKENS"} --request-json "$(python3 -c 'import json,sys; r=json.loads(sys.argv[1]); r.pop("max_tokens",None); print(json.dumps(r))' "$REQUEST")" ;;
     scicode)
@@ -185,20 +189,20 @@ print(" ".join(out))' "$REQUEST")
         # shellcheck disable=SC2086
         (cd "$CHECKOUT/eval/inspect_ai" && "$LOCKED_VENV/bin/inspect" eval scicode.py --model "openai-api/official/$MODEL" \
             -T split=test -T with_background=False -T "h5py_file=$H5" -T "output_dir=$WORKDIR/code" --log-dir "$WORKDIR/logs" \
-            --epochs 1 ${LIMIT:+--limit "$LIMIT"} ${SAMPLE_IDS:+--sample-id "$SAMPLE_IDS"} --max-connections 64 --no-fail-on-error --display plain $GEN) \
+            --epochs 1 ${LIMIT:+--limit "$LIMIT"} ${SAMPLE_IDS:+--sample-id "$SAMPLE_IDS"} --max-connections "$CONC" --no-fail-on-error --display plain $GEN) \
             2>&1 | tee "$WORKDIR/inspect.log"   # kept: the solver reports failed generations only on stdout
         "$PY" -m scripts.custom.official.scicode_summary "$WORKDIR" --expected "${LIMIT:-65}" --epochs 1 ${SAMPLE_IDS:+--ids "$SAMPLE_IDS"}
         ;;
     critpt)
         export OFFICIAL_BASE_URL=$API_BASE_URL OFFICIAL_API_KEY=$TARGET_API_KEY
         "$PY" -m scripts.custom.official.critpt --checkout "$CHECKOUT" --model "$MODEL" --out-dir "$WORKDIR" \
-            --epochs "${EPOCHS:-5}" ${LIMIT:+--limit "$LIMIT"} --generate-json "$REQUEST" ;;
+            --epochs "${EPOCHS:-5}" ${LIMIT:+--limit "$LIMIT"} --max-connections "$CONC" --generate-json "$REQUEST" ;;
     gpqa_diamond)
         "$PY" -m scripts.custom.official.gpqa --checkout "$CHECKOUT" --model "$MODEL" --api-base-url "$API_BASE_URL" \
-            --api-key "$TARGET_API_KEY" --out-dir "$WORKDIR" --epochs "${EPOCHS:-4}" ${LIMIT:+--limit "$LIMIT"} \
+            --api-key "$TARGET_API_KEY" --out-dir "$WORKDIR" --epochs "${EPOCHS:-4}" ${LIMIT:+--limit "$LIMIT"} --workers "$CONC" \
             --request-json "$REQUEST" ;;
     labbench_*)
         export OPENAI_BASE_URL=$API_BASE_URL OPENAI_API_KEY=$TARGET_API_KEY
         "$PY" -m scripts.custom.official.labbench --checkout "$CHECKOUT" --subset "$SUBSET" --model "$MODEL" \
-            --out-dir "$WORKDIR" ${LIMIT:+--limit "$LIMIT"} --request-json "$REQUEST" ;;
+            --out-dir "$WORKDIR" ${LIMIT:+--limit "$LIMIT"} --n-threads "$CONC" --request-json "$REQUEST" ;;
 esac
