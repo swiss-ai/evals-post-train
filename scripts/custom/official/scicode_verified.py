@@ -41,8 +41,15 @@ WORKSPACE_FILES = ("process_data.py", "test_util.py", "test_data.h5")
 
 def bwrap_command(env2024: str, env2025: str, workspace_src: Path, run_dir: Path) -> list:
     """bubblewrap around /opt/env2025/bin/python (the image's base interpreter for the wrapper script)."""
-    bwrap = shutil.which("bwrap") or os.path.join(os.environ.get("OFFICIAL_BWRAP_DIR", ""), "bin", "bwrap")
-    args = [bwrap, "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--unshare-net", "--unshare-pid",
+    staged = os.environ.get("OFFICIAL_BWRAP_DIR", "")   # the host copy scripts/custom/official/stage_bwrap.sh stages
+    if shutil.which("bwrap"):
+        prefix = [shutil.which("bwrap")]
+    elif staged and os.access(os.path.join(staged, "bin", "bwrap"), os.X_OK):
+        prefix = ["env", f"LD_LIBRARY_PATH={staged}/lib", os.path.join(staged, "bin", "bwrap")]
+    else:
+        raise SystemExit("no bwrap (PATH or OFFICIAL_BWRAP_DIR; scripts/custom/official/stage_bwrap.sh): refusing to "
+                         "run the model's code unsandboxed")
+    args = [*prefix, "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--unshare-net", "--unshare-pid",
             "--unshare-ipc", "--die-with-parent", "--new-session", "--clearenv"]
     seen = set()
 

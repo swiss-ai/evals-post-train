@@ -6,7 +6,10 @@
 #                       text-only (scripts/custom/official/hle.py); the judge is OFFICIAL_JUDGE_MODEL at OFFICIAL_JUDGE_BASE_URL
 #   gpqa_diamond        idavidrein/gpqa baselines (zero_shot_chain_of_thought: their prompt, two calls, answer parsing,
 #                       seed-0 choice shuffle, dataset.zip; scripts/custom/official/gpqa.py), --epochs repeats (default 4)
-#   scicode             scicode-bench/SciCode eval/inspect_ai/scicode.py (its own Inspect task, test split), test cases run
+#   scicode_verified    SciCode-Verified in AMD's setup (the suite default for SciCode): EvalScope's scicode_verified adapter
+#                       (PR #1978, 701e8ea), with background, official prompts, grading_envs=or, --epochs = repeats (4),
+#                       code graded in bubblewrap (scripts/custom/official/scicode_verified.py); resumable
+#   scicode             (original, opt-in) scicode-bench/SciCode eval/inspect_ai/scicode.py (its own Inspect task, test split), test cases run
 #                       with the environment's python against test_data.h5 (SCICODE_H5, else inspect_evals' cached copy)
 #   critpt              CritPt-Benchmark/CritPt critpt_generate (config multiturn_without_answer_without_tool, the 70 test
 #                       challenges; scripts/custom/official/critpt.py); graded only with CRITPT_API_KEY
@@ -54,6 +57,7 @@ case "$BENCH" in
     hle_diamond) NAME=hle ;;
     gpqa_diamond) NAME=gpqa ;;
     scicode) NAME=scicode ;;
+    scicode_verified) NAME=scicode-verified ;;
     critpt) NAME=critpt ;;
     labbench_*) NAME=labbench
         case "${BENCH#labbench_}" in
@@ -61,7 +65,7 @@ case "$BENCH" in
             seqqa) SUBSET=SeqQA ;; cloningscenarios) SUBSET=CloningScenarios ;;
             *) die "LAB-Bench subset must be one of litqa2 suppqa dbqa protocolqa seqqa cloningscenarios (text-only)" ;;
         esac ;;
-    *) die "--benchmark must be hle_diamond, gpqa_diamond, scicode, critpt or labbench_<subset>" ;;
+    *) die "--benchmark must be hle_diamond, gpqa_diamond, scicode_verified, scicode, critpt or labbench_<subset>" ;;
 esac
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
 
@@ -90,7 +94,7 @@ preflight_done   # a serving job's preflight stops here, before anything is inst
 SAMPLE_IDS=${OFFICIAL_SAMPLE_IDS:-}
 # OFFICIAL_CONCURRENCY=N: requests in flight per benchmark (default 64 each). Lower it when several benchmarks share one
 # server inside a short job: each sequence then decodes fast enough that a long reply finishes within the job.
-CONC=${OFFICIAL_CONCURRENCY:-64}
+CONC=${OFFICIAL_CONCURRENCY:-$([[ "$BENCH" == scicode_verified ]] && echo 128 || echo 64)}   # AMD's --eval-batch-size 128
 [[ "$CONC" =~ ^[1-9][0-9]*$ ]] || die "OFFICIAL_CONCURRENCY must be a positive integer"
 [[ -z "$SAMPLE_IDS" || "$BENCH" == scicode ]] || die "OFFICIAL_SAMPLE_IDS is for scicode only"
 [[ -z "$SAMPLE_IDS" || -z "$LIMIT" ]] || die "give OFFICIAL_SAMPLE_IDS or --limit, not both"
@@ -193,6 +197,17 @@ print(" ".join(out))' "$REQUEST")
             2>&1 | tee "$WORKDIR/inspect.log"   # kept: the solver reports failed generations only on stdout
         "$PY" -m scripts.custom.official.scicode_summary "$WORKDIR" --expected "${LIMIT:-65}" --epochs 1 ${SAMPLE_IDS:+--ids "$SAMPLE_IDS"}
         ;;
+    scicode_verified)
+        # the two grading environments of the adapter's image (/opt/env2024, /opt/env2025), each in its own locked venv
+        locked_venv requirements/scicode-verified-grading-2024.lock 3.11 || die "Installing the 2024 grading environment failed."
+        ENV2024=$LOCKED_VENV/bin/python
+        locked_venv requirements/scicode-verified-grading-2025.lock 3.12 || die "Installing the 2025 grading environment failed."
+        ENV2025=$LOCKED_VENV/bin/python
+        export OFFICIAL_BWRAP_DIR=${OFFICIAL_BWRAP_DIR:-${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}/evals-post-train}/eval-envs}/bwrap-host}
+        export EVALSCOPE_CACHE=${EVALSCOPE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/evalscope} MODELSCOPE_CACHE=${MODELSCOPE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/modelscope}
+        "$PY" -m scripts.custom.official.scicode_verified --model "$MODEL" --api-base-url "$API_BASE_URL" \
+            --api-key "$TARGET_API_KEY" --out-dir "$WORKDIR" --env2024 "$ENV2024" --env2025 "$ENV2025" \
+            --repeats "${EPOCHS:-4}" ${LIMIT:+--limit "$LIMIT"} --concurrency "$CONC" --request-json "$REQUEST" ;;
     critpt)
         export OFFICIAL_BASE_URL=$API_BASE_URL OFFICIAL_API_KEY=$TARGET_API_KEY
         "$PY" -m scripts.custom.official.critpt --checkout "$CHECKOUT" --model "$MODEL" --out-dir "$WORKDIR" \

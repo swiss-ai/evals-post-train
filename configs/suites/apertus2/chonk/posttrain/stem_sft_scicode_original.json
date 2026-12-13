@@ -1,0 +1,35 @@
+{
+ "name": "stem-sft-scicode-original",
+ "wandb_project": "apertus2-chonk-posttrain-stem-sft",
+ "title": "Compare the Chonk STEM expert with its start checkpoint on math, science and physics reasoning - original SciCode (opt-in)",
+ "artifacts_dir": "/capstor/store/cscs/swissai/infra01/evals/evals-post-train_results/suites/apertus2/chonk/posttrain/stem-sft",
+ "description": "Opt-in only (CPTL-415): the original SciCode test split without background, run with scicode-bench/SciCode's own Inspect task (eval/inspect_ai/scicode.py at e3158ea; test split, no background), one sample, headline the upstream Inspect sub-step rate, with the script-consistent rate as a secondary metric. The default SciCode protocol is SciCode-Verified in AMD's setup, in apertus2/chonk/posttrain/stem_sft. Same setups and serving as stem_sft.",
+ "groups": [
+  "Scientific Code"
+ ],
+ "setups": "sft_models_serving.json",
+ "models": [
+  "chonk-lc-131k-v0.3-iter_0017903",
+  "sftv03-stem-64k-49n"
+ ],
+ "benchmarks": [
+  {
+   "label": "SciCode (official, no background)",
+   "group": "Scientific Code",
+   "task": "official_scicode",
+   "framework": "official",
+   "repeats": {
+    "n": 1,
+    "via": "task"
+   },
+   "metric": {
+    "label": "sub-step rate (upstream Inspect)",
+    "key": "upstream_inspect.step_rate"
+   },
+   "flags": [
+    "--max-tokens",
+    "131072"
+   ]
+  }
+ ]
+}

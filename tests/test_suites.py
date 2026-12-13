@@ -80,6 +80,13 @@ class SuiteTests(unittest.TestCase):
             for model, setup in picked.items():
                 self.assertEqual(setup, full[model])
 
+    def test_the_original_scicode_is_opt_in_only(self):
+        default = [b["task"] for b in suites.load("apertus2/chonk/posttrain/stem_sft")["benchmarks"]]
+        self.assertIn("official_scicode_verified", default)
+        self.assertNotIn("official_scicode", default)   # the original runs only when its suite is named
+        original = suites.load("apertus2/chonk/posttrain/stem_sft_scicode_original")
+        self.assertEqual([b["task"] for b in original["benchmarks"]], ["official_scicode"])
+
     def test_the_stem_suite_compares_the_stem_expert_with_its_start_checkpoint(self):
         # CPTL-415: the shared setups, the STEM expert served exactly like the v0.3 checkpoint it was trained from
         full = suites.load(SUITE)["setups"]
@@ -94,7 +101,7 @@ class SuiteTests(unittest.TestCase):
         sft_rows = {b["task"]: b for b in suites.load(SUITE)["benchmarks"]}
         rows = {b["task"]: b for b in stem["benchmarks"]}
         self.assertEqual([b["task"] for b in stem["benchmarks"] if b["framework"] == "official"],
-                         ["official_gpqa_diamond", "official_hle_diamond", "official_critpt", "official_scicode",
+                         ["official_gpqa_diamond", "official_hle_diamond", "official_critpt", "official_scicode_verified",
                           "official_labbench_litqa2", "official_labbench_suppqa", "official_labbench_dbqa",
                           "official_labbench_protocolqa", "official_labbench_seqqa", "official_labbench_cloningscenarios"])
         self.assertEqual([b["task"] for b in stem["benchmarks"] if b["framework"] == "lm_eval"],
@@ -109,7 +116,7 @@ class SuiteTests(unittest.TestCase):
                          {k: v for k, v in sft_rows["aime25_think"].items() if k != "label" and k != "task"})
         self.assertEqual(rows["official_hle_diamond"]["label"], "HLE-Diamond (text-only, Gemma-judged)")
         self.assertEqual(rows["official_hle_diamond"]["env"]["OFFICIAL_JUDGE_BASE_URL"], "{judge_url}")
-        self.assertEqual(rows["official_scicode"]["metric"]["key"], "upstream_inspect.step_rate")
+        self.assertEqual(rows["official_scicode_verified"]["metric"]["key"], "main_problem_pass_rate")   # AMD setup, mean@4
         self.assertEqual(stem["helpers"]["judge"]["served_name"], "google/gemma-4-31B-it")
         self.assertIn("--structured-outputs-config.disable_any_whitespace", stem["helpers"]["judge"]["launch"]["framework_args"])
         # CritPt's parse step re-sends the solve step: both replies and the prompts must fit the 262144 window together
