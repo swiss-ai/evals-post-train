@@ -182,6 +182,27 @@ class LabBenchResumeTests(unittest.TestCase):
         self.assertEqual(calls, ["q1"])
 
 
+class SciCodeVerifiedSummaryTests(unittest.TestCase):
+    def test_pass_rates_are_per_repeat_then_averaged(self):
+        import tempfile
+        from scripts.custom.official.scicode_verified import summarize
+
+        def rec(problem, rep, steps):
+            value = {**steps, "main_problem": float(all(v == 1.0 for v in steps.values()))}
+            return json.dumps({"sample_score": {"score": {"value": value}, "group_id": 0, "generation_index": rep,
+                                                "sample_metadata": {"problem_id": problem}}})
+        lines = [rec("5", 0, {"5.1": 1.0}), rec("7", 0, {"7.1": 1.0, "7.2": 0.0}),
+                 rec("5", 1, {"5.1": 0.0}), rec("7", 1, {"7.1": 1.0, "7.2": 1.0})]
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as f:
+            f.write("\n".join(lines) + "\n")
+        s = summarize([f.name], 2)
+        os.unlink(f.name)
+        self.assertEqual([(r["problems"], r["steps"]) for r in s["per_repeat"]], [(2, 3), (2, 3)])
+        self.assertAlmostEqual(s["main_problem_pass_rate"], 0.5)          # (1/2 + 1/2) / 2
+        self.assertAlmostEqual(s["subproblem_pass_rate"], 2 / 3)          # (2/3 + 2/3) / 2
+        self.assertEqual(s["main_problem_range"], [0.5, 0.5])
+
+
 class RunnerFolderTests(unittest.TestCase):
     def test_scicode_refuses_resume_and_latest_moves_only_on_success(self):
         text = (REPO / "scripts/custom/run_official.sh").read_text()

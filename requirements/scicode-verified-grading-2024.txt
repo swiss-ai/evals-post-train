@@ -1,0 +1,7 @@
+# Input to scicode-verified-grading-2024.lock: SciCode-Verified's first grading environment (Python 3.11), as the
+# Dockerfile of EvalScope's scicode_verified adapter (701e8ea, /opt/env2024) installs it.
+numpy==1.26.4
+scipy==1.13.1
+h5py
+sympy
+matplotlib<3.10

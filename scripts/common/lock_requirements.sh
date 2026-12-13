@@ -45,3 +45,7 @@ lock gpqa-official 3.11 --generate-hashes "$@"
 lock critpt-official 3.11 --generate-hashes "$@"
 lock scicode-official 3.11 "$@"
 lock labbench-official 3.11 --generate-hashes "$@"
+# SciCode-Verified (AMD's setup): EvalScope at its PR commit (a git install: no hashes) and its two grading environments.
+lock scicode-verified-official 3.11 "$@"
+lock scicode-verified-grading-2024 3.11 --generate-hashes "$@"
+lock scicode-verified-grading-2025 3.12 --generate-hashes "$@"

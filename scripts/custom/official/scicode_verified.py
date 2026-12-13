@@ -1,0 +1,234 @@
+"""SciCode-Verified in AMD's setup (the default SciCode protocol of the STEM suite): EvalScope's scicode_verified
+adapter at the commit AMD's Mistral-Large-4 results name (modelscope/evalscope PR #1978, 701e8ea; installed from
+requirements/scicode-verified-official.lock), run with AMD's task settings
+(huggingface.co/amd/Mistral-Large-4-1T-A52B-Quark-MXFP4, EVALUATION.md):
+
+  dataset   shhu2001/SciCode-Verified @ eea11a866be6860725258702b39ef8651ed26abd (64 problems, 287 graded steps)
+  args      provide_background=true, prompt_mode=official, grading_envs=or (a step passes if its tests pass under
+            Python 3.11 / numpy 1.26.4 / scipy 1.13.1 or Python 3.12 / numpy 2.4.2 / scipy 1.17.1; 1800 s each)
+  run       --repeats 4, max_tokens 65536 per step, timeout 5400 s, stream; pass@1 averaged over the repeats, main
+            problem (every graded step passes) and subproblem rates
+  sampling  the model's own defaults (AMD used the evaluated checkpoint's: temperature 1.0, top_p 0.95, effort medium
+            for Mistral): here --request-json, the setup's sampling profile and reasoning effort
+
+What differs from AMD's run, and only this: EvalScope runs the grading script (the adapter's own OR wrapper, unchanged)
+in a Docker image it builds; Clariden has no Docker, so the same script runs in bubblewrap on a minimal root (no
+network, environment cleared, nothing of the job visible) with the two grading environments mounted where the image
+has them (/opt/env2024, /opt/env2025: requirements/scicode-verified-grading-202{4,5}.lock, the image's packages) and the
+adapter's own build context (process_data.py, test_util.py, the cleaned test_data.h5) at /workspace.
+
+  python -m scripts.custom.official.scicode_verified --model M --api-base-url U --out-dir D --env2024 PY --env2025 PY
+         [--repeats 4] [--limit N | --problem-ids 5,12] [--request-json '{...}'] [--concurrency 128]
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+DATASET_REVISION = "eea11a866be6860725258702b39ef8651ed26abd"
+AMD_GENERATION = {"max_tokens": 65536, "timeout": 5400, "stream": True}
+SYSTEM_RO = ("/usr", "/bin", "/lib", "/lib64", "/sbin", "/etc")
+WORKSPACE_FILES = ("process_data.py", "test_util.py", "test_data.h5")
+
+
+def bwrap_command(env2024: str, env2025: str, workspace_src: Path, run_dir: Path) -> list:
+    """bubblewrap around /opt/env2025/bin/python (the image's base interpreter for the wrapper script)."""
+    bwrap = shutil.which("bwrap") or os.path.join(os.environ.get("OFFICIAL_BWRAP_DIR", ""), "bin", "bwrap")
+    args = [bwrap, "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--unshare-net", "--unshare-pid",
+            "--unshare-ipc", "--die-with-parent", "--new-session", "--clearenv"]
+    seen = set()
+
+    def ro(path: str, target: str = None):
+        if not os.path.exists(path):
+            return
+        real = os.path.realpath(path)
+        for src, dst in ((real, real), (real, target or path)):
+            if (src, dst) not in seen:
+                seen.add((src, dst))
+                args.extend(["--ro-bind", src, dst])
+
+    for d in SYSTEM_RO:
+        ro(d)
+    for label, py in (("2024", env2024), ("2025", env2025)):
+        venv = os.path.dirname(os.path.dirname(os.path.abspath(py)))
+        ro(venv, f"/opt/env{label}")
+        base = subprocess.run([py, "-I", "-c", "import sys; print(sys.base_prefix)"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        ro(base)   # the interpreter the venv links to
+        exe = os.path.join(venv, "bin", "python")
+        for _ in range(8):   # every link on the way (uv names its Pythons through alias folders)
+            if not os.path.islink(exe):
+                break
+            t = os.readlink(exe)
+            t = t if os.path.isabs(t) else os.path.join(os.path.dirname(exe), t)
+            ro(os.path.dirname(os.path.dirname(t)))
+            exe = t
+    args += ["--bind", str(run_dir), "/workspace"]
+    for name in WORKSPACE_FILES:
+        args += ["--ro-bind", str(workspace_src / name), f"/workspace/{name}"]
+    args += ["--chdir", "/workspace", "--setenv", "PATH", "/opt/env2025/bin:/usr/bin:/bin", "--setenv", "HOME", "/tmp",
+             "--setenv", "TMPDIR", "/tmp", "--setenv", "MPLCONFIGDIR", "/tmp", "--setenv", "LANG", "C.UTF-8",
+             "--setenv", "PYTHONPATH", "/workspace"]
+    return args
+
+
+def install_local_backend(env2024: str, env2025: str):
+    """EvalScope's code execution (CodeExecutionSandboxMixin, the documented plug-in point for non-ms_enclave
+    backends) runs each python_executor call in bubblewrap instead of a Docker pool."""
+    from evalscope.api.mixin import code_execution_sandbox_mixin as mixin
+
+    class BwrapBackend(mixin.CodeExecutionBackend):
+        def __init__(self, adapter):
+            self.adapter = adapter
+
+        def start(self):
+            pass
+
+        def is_ready(self):
+            return True
+
+        def stop(self):
+            pass
+
+        def execute(self, code, timeout, language):
+            if language.lower() != "python" or not isinstance(code, str):
+                return {"status": "error", "error": f"bwrap backend: only python code, got {language}"}
+            workspace = Path(self.adapter.docker_path)
+            with tempfile.TemporaryDirectory(prefix="scv-") as tmp:
+                run_dir = Path(tmp)
+                (run_dir / "_scv_step.py").write_text(code)
+                cmd = bwrap_command(env2024, env2025, workspace, run_dir) + ["/opt/env2025/bin/python", "/workspace/_scv_step.py"]
+                try:
+                    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 10)
+                except subprocess.TimeoutExpired as exc:
+                    return {"status": "timeout", "output": exc.stdout or "", "error": "Code execution timed out."}
+            return {"status": "success" if p.returncode == 0 else "error", "output": p.stdout, "error": p.stderr}
+
+    def _get_backend(self):
+        if not getattr(self, "_bwrap_backend", None):
+            self._bwrap_backend = BwrapBackend(self)
+        return self._bwrap_backend
+
+    mixin.CodeExecutionSandboxMixin._get_backend = _get_backend
+    mixin.CodeExecutionSandboxMixin.ensure_sandbox_ready = lambda self: True
+
+
+def sandbox_selftest(env2024: str, env2025: str) -> None:
+    """Before any model call: both environments run in the sandbox with their pinned versions, and neither the network
+    nor this checkout is visible from inside."""
+    probe = ("import json, os, socket, subprocess\n"
+             "out = {}\n"
+             "for label, py in (('2024', '/opt/env2024/bin/python'), ('2025', '/opt/env2025/bin/python')):\n"
+             "    out[label] = subprocess.run([py, '-c', 'import numpy, scipy, h5py, sympy, matplotlib; "
+             "print(numpy.__version__, scipy.__version__)'], capture_output=True, text=True).stdout.strip()\n"
+             f"out['checkout_visible'] = os.path.exists({os.getcwd()!r})\n"
+             "try:\n    socket.create_connection(('1.1.1.1', 53), timeout=3); out['network'] = True\n"
+             "except OSError:\n    out['network'] = False\n"
+             "print(json.dumps(out))\n")
+    with tempfile.TemporaryDirectory(prefix="scv-probe-") as tmp:
+        ws = Path(tmp, "ws"); ws.mkdir()
+        for name in WORKSPACE_FILES:
+            (ws / name).write_text("")
+        run = Path(tmp, "run"); run.mkdir()
+        (run / "probe.py").write_text(probe)
+        p = subprocess.run(bwrap_command(env2024, env2025, ws, run) + ["/opt/env2025/bin/python", "/workspace/probe.py"],
+                           capture_output=True, text=True, timeout=300)
+    if p.returncode:
+        raise SystemExit(f"SciCode-Verified sandbox does not run: {p.stderr[-2000:]}")
+    got = json.loads(p.stdout.strip().splitlines()[-1])
+    want = {"2024": "1.26.4 1.13.1", "2025": "2.4.2 1.17.1"}
+    if got["2024"] != want["2024"] or got["2025"] != want["2025"] or got["checkout_visible"] or got["network"]:
+        raise SystemExit(f"SciCode-Verified sandbox self-test failed: {got} (want numpy/scipy {want}, no checkout, no network)")
+    print(f"sandbox self-test: env2024 numpy/scipy {got['2024']}, env2025 {got['2025']}, no network, checkout invisible",
+          flush=True)
+
+
+def summarize(review_files: list, repeats: int) -> dict:
+    """pass@1 averaged over the repeats, as AMD reports: per repeat, the share of problems whose every graded step
+    passed and the share of graded steps that passed; then the mean (and range) over the repeats."""
+    per = {}
+    for f in review_files:
+        for line in open(f):
+            sample = json.loads(line).get("sample_score") or {}
+            value = (sample.get("score") or {}).get("value") or {}
+            if "main_problem" not in value:
+                continue
+            problem = str((sample.get("sample_metadata") or {}).get("problem_id", sample.get("group_id")))
+            repeat = int(sample.get("generation_index") or 0)   # EvalScope's index of the repeat
+            per.setdefault(repeat, {})[problem] = value
+    rows = []
+    for rep, samples in sorted(per.items()):
+        steps = [v for value in samples.values() for k, v in value.items() if k != "main_problem"]
+        rows.append({"repeat": rep, "problems": len(samples), "steps": len(steps),
+                     "main_problem_pass_rate": sum(v["main_problem"] for v in samples.values()) / len(samples),
+                     "subproblem_pass_rate": sum(steps) / len(steps) if steps else None})
+    mean = lambda k: sum(r[k] for r in rows) / len(rows) if rows else None
+    return {"per_repeat": rows, "repeats_found": len(rows), "repeats_expected": repeats,
+            "main_problem_pass_rate": mean("main_problem_pass_rate"),
+            "subproblem_pass_rate": mean("subproblem_pass_rate"),
+            "main_problem_range": [min(r["main_problem_pass_rate"] for r in rows), max(r["main_problem_pass_rate"] for r in rows)] if rows else None,
+            "subproblem_range": [min(r["subproblem_pass_rate"] for r in rows), max(r["subproblem_pass_rate"] for r in rows)] if rows else None}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--api-base-url", required=True)
+    ap.add_argument("--api-key", default=os.environ.get("TARGET_API_KEY", "local"))
+    ap.add_argument("--out-dir", required=True, type=Path)
+    ap.add_argument("--env2024", required=True, help="python of requirements/scicode-verified-grading-2024.lock")
+    ap.add_argument("--env2025", required=True, help="python of requirements/scicode-verified-grading-2025.lock")
+    ap.add_argument("--repeats", type=int, default=4)
+    ap.add_argument("--limit", type=int)
+    ap.add_argument("--problem-ids", default="", help="comma-separated problem ids (the adapter's problem_ids)")
+    ap.add_argument("--concurrency", type=int, default=128, help="AMD's --eval-batch-size")
+    ap.add_argument("--request-json", default="{}", help="sampling and thinking settings of the model under test")
+    a = ap.parse_args(argv)
+
+    sandbox_selftest(a.env2024, a.env2025)
+    install_local_backend(a.env2024, a.env2025)
+    from evalscope import run_task
+    from evalscope.config import TaskConfig
+
+    request = json.loads(a.request_json)
+    request.pop("max_tokens", None)   # AMD's 65536 per step
+    generation = {**AMD_GENERATION, **request}
+    extra = {"provide_background": True, "prompt_mode": "official", "grading_envs": "or"}
+    if a.problem_ids:
+        extra["problem_ids"] = a.problem_ids.split(",")
+    work = a.out_dir / "evalscope"
+    work.mkdir(parents=True, exist_ok=True)
+    cfg = TaskConfig(
+        model=a.model, eval_type="openai_api", api_url=a.api_base_url, api_key=a.api_key,
+        datasets=["scicode_verified"],
+        dataset_args={"scicode_verified": {"hf_dataset_revision": DATASET_REVISION, "extra_params": extra}},
+        generation_config=generation, repeats=a.repeats, eval_batch_size=a.concurrency, limit=a.limit,
+        sandbox={"enabled": True, "engine": "docker", "default_config": {"network_enabled": False}},
+        # a stopped run resumes from the predictions and reviews it saved (EvalScope's cache); a fresh one has none
+        work_dir=str(work), no_timestamp=True, use_cache=str(work) if (work / "predictions").is_dir() else None,
+    )
+    print(f"SciCode-Verified (AMD setup): generation {json.dumps(generation)}, args {json.dumps(extra)}, "
+          f"repeats {a.repeats}, dataset revision {DATASET_REVISION[:8]}", flush=True)
+    run_task(cfg)
+    reviews = sorted(glob.glob(str(work / "reviews" / "*" / "*.jsonl")))
+    summary = {"benchmark": "scicode_verified", "protocol": "AMD (EvalScope PR #1978 701e8ea, SciCode-Verified "
+               f"{DATASET_REVISION[:8]}, with background, official prompts, grading_envs=or, {a.repeats} repeats)",
+               "generation": generation, "extra_params": extra, "limit": a.limit, **summarize(reviews, a.repeats)}
+    expected_problems = a.limit or (len(extra["problem_ids"]) if "problem_ids" in extra else 64)
+    summary["complete"] = (summary["repeats_found"] == a.repeats
+                           and all(r["problems"] == expected_problems for r in summary["per_repeat"]))
+    (a.out_dir / "summary.json").write_text(json.dumps(summary, indent=1))
+    print("OFFICIAL_SCICODE_VERIFIED " + json.dumps(summary), flush=True)
+    return 0 if summary["complete"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

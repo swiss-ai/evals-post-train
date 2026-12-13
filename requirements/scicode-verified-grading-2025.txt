@@ -1,0 +1,7 @@
+# Input to scicode-verified-grading-2025.lock: SciCode-Verified's second grading environment (Python 3.12), as the
+# Dockerfile of EvalScope's scicode_verified adapter (701e8ea, /opt/env2025) installs it.
+numpy==2.4.2
+scipy==1.17.1
+h5py
+sympy
+matplotlib
