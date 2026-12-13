@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -88,6 +89,10 @@ async def run(a):
     if a.limit:
         evaluator.eval_set.instances = evaluator.eval_set.instances[:a.limit]
     agent = labbench.OpenAIZeroShotAgent({"model": a.model, **json.loads(a.request_json)}, use_cot=True, open_answer=False)
+    # the agent's AsyncOpenAI keeps openai's 600 s default: a thinking model's reply on a loaded server can take longer, and
+    # three timed-out attempts end the whole run (tenacity RetryError). Only the client timeout changes, not the protocol.
+    import openai
+    agent.client = openai.AsyncOpenAI(timeout=float(os.environ.get("OFFICIAL_REQUEST_TIMEOUT", "21600")))
     task = Resumable(agent, a.out_dir / "answers.partial.json")
     results = await evaluator.score_agent(task.run_task, n_threads=a.n_threads)
     task.flush()
