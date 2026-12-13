@@ -153,6 +153,9 @@ class SciCodeCoverageTests(unittest.TestCase):
         self.assertEqual(coverage(two, 2, 2), [])
         dup = [self._sample("1", 1), self._sample("1", 1), self._sample("2", 1), self._sample("2", 2)]   # A/1 twice, no A/2
         self.assertTrue(coverage(dup, 2, 2))
+        shard = [self._sample("2"), self._sample("5")]
+        self.assertEqual(coverage(shard, 2, 1, ["2", "5"]), [])
+        self.assertTrue(coverage(shard, 2, 1, ["2", "8"]))   # a shard must score exactly its own problems
 
 
 class RunnerFolderTests(unittest.TestCase):

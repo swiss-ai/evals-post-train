@@ -57,7 +57,7 @@ def summarize(rows: list[tuple[str, dict]]) -> dict:
     }
 
 
-def coverage(samples: list, expected: int, epochs: int) -> list[str]:
+def coverage(samples: list, expected: int, epochs: int, ids_wanted: list[str] | None = None) -> list[str]:
     """What keeps a run from being complete: every one of the `expected` problems (65 for the full test split, the
     --limit of a smoke) must be scored exactly once in every epoch -- each (problem, epoch) pair once -- without a
     sample error. (The runner allows one epoch for SciCode: its verdicts are not kept per epoch.)"""
@@ -75,21 +75,26 @@ def coverage(samples: list, expected: int, epochs: int) -> list[str]:
         missing = sorted(want - set(pairs))
         problems.append(f"{len(set(pairs))} of {expected * epochs} expected (problem, epoch) pairs scored"
                         + (f", missing {missing[:10]}" if missing else ""))
+    if ids_wanted is not None and ids != set(ids_wanted):   # a shard: exactly its problems
+        problems.append(f"scored problems differ from the shard's: missing {sorted(set(ids_wanted) - ids)[:10]}, "
+                        f"extra {sorted(ids - set(ids_wanted))[:10]}")
     errored = sorted(str(s.id) for s in samples if getattr(s, "error", None))
     if errored:
         problems.append(f"sample errors: {errored[:10]}")
     return problems
 
 
-def main(out_dir: str, expected: int = TEST_PROBLEMS, epochs: int = 1) -> int:
+def main(out_dir: str, expected: int = TEST_PROBLEMS, epochs: int = 1, ids: list[str] | None = None) -> int:
     from inspect_ai.log import read_eval_log
 
     log = read_eval_log(sorted(glob.glob(f"{out_dir}/logs/*.eval"))[-1])
     rows = [(str(s.id), list(s.scores.values())[0].value) for s in (log.samples or []) if s.scores]
     failures = generation_failures(out_dir)
-    missing = coverage(log.samples or [], expected, epochs)
+    if ids is not None:
+        expected = len(ids)
+    missing = coverage(log.samples or [], expected, epochs, ids)
     summary = {"benchmark": "scicode", "status": log.status, **summarize(rows), "generation_failures": failures,
-               "expected_problems": expected, "coverage_problems": missing,
+               "expected_problems": expected, "coverage_problems": missing, "shard_ids": ids,
                "metrics": {s.name: {k: v.value for k, v in s.metrics.items()} for s in (log.results.scores if log.results else [])}}
     summary["complete"] = not missing and not failures and log.status == "success"
     if failures or missing:   # a partial run, or a step scored on the dummy reply, is not a score of the model
@@ -111,5 +116,6 @@ if __name__ == "__main__":
     ap.add_argument("out_dir")
     ap.add_argument("--expected", type=int, default=TEST_PROBLEMS, help="problems the run must score (its --limit, else 65)")
     ap.add_argument("--epochs", type=int, default=1)
+    ap.add_argument("--ids", help="comma-separated problem ids of a shard (OFFICIAL_SAMPLE_IDS): exactly these must be scored")
     a = ap.parse_args()
-    sys.exit(main(a.out_dir, a.expected, a.epochs))
+    sys.exit(main(a.out_dir, a.expected, a.epochs, a.ids.split(",") if a.ids else None))

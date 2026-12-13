@@ -85,6 +85,11 @@ preflight_done   # a serving job's preflight stops here, before anything is inst
 # SciCode's scorer keys its per-step verdicts by model and step, not by epoch: a second epoch would inherit the first
 # epoch's verdicts. The suite runs one epoch; more are refused, and Inspect is given --epochs 1 explicitly so an
 # INSPECT_EVAL_EPOCHS in the environment cannot add epochs either.
+# OFFICIAL_SAMPLE_IDS=<id,id,...> runs only those SciCode problems (a shard: a full run does not fit some job time
+# limits, and SciCode cannot resume); the shard is complete only with exactly those problems scored.
+SAMPLE_IDS=${OFFICIAL_SAMPLE_IDS:-}
+[[ -z "$SAMPLE_IDS" || "$BENCH" == scicode ]] || die "OFFICIAL_SAMPLE_IDS is for scicode only"
+[[ -z "$SAMPLE_IDS" || -z "$LIMIT" ]] || die "give OFFICIAL_SAMPLE_IDS or --limit, not both"
 [[ "$BENCH" != scicode || -z "$EPOCHS" || "$EPOCHS" == 1 ]] || die "scicode runs one epoch only (its verdicts are not kept per epoch): got --epochs $EPOCHS"
 if [[ -n "${OFFICIAL_RESUME_DIR:-}" ]]; then
     OFFICIAL_RESUME_DIR=$(abspath "$OFFICIAL_RESUME_DIR")
@@ -180,9 +185,9 @@ print(" ".join(out))' "$REQUEST")
         # shellcheck disable=SC2086
         (cd "$CHECKOUT/eval/inspect_ai" && "$LOCKED_VENV/bin/inspect" eval scicode.py --model "openai-api/official/$MODEL" \
             -T split=test -T with_background=False -T "h5py_file=$H5" -T "output_dir=$WORKDIR/code" --log-dir "$WORKDIR/logs" \
-            --epochs 1 ${LIMIT:+--limit "$LIMIT"} --max-connections 64 --no-fail-on-error --display plain $GEN) \
+            --epochs 1 ${LIMIT:+--limit "$LIMIT"} ${SAMPLE_IDS:+--sample-id "$SAMPLE_IDS"} --max-connections 64 --no-fail-on-error --display plain $GEN) \
             2>&1 | tee "$WORKDIR/inspect.log"   # kept: the solver reports failed generations only on stdout
-        "$PY" -m scripts.custom.official.scicode_summary "$WORKDIR" --expected "${LIMIT:-65}" --epochs 1
+        "$PY" -m scripts.custom.official.scicode_summary "$WORKDIR" --expected "${LIMIT:-65}" --epochs 1 ${SAMPLE_IDS:+--ids "$SAMPLE_IDS"}
         ;;
     critpt)
         export OFFICIAL_BASE_URL=$API_BASE_URL OFFICIAL_API_KEY=$TARGET_API_KEY
