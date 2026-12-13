@@ -35,6 +35,51 @@ def jsonable(x):
     return str(x)
 
 
+def choice_text(choices: list[str], letter):
+    """The text of choice `letter` among the Evaluator's "(X) text" lines (None for no parsed answer)."""
+    for c in choices:
+        if letter and c.startswith(f"({letter}) "):
+            return c[len(letter) + 3:]
+    return None
+
+
+class Resumable:
+    """The agent's run_task, with each answer kept in `path` as it arrives (at most every 30 s), so a run stopped by its
+    job's time limit continues where it was (OFFICIAL_RESUME_DIR) without asking the model again. The Evaluator shuffles
+    the choices anew on every run, so the answer is kept as the chosen choice's text and given back as that choice's
+    letter in the new order: the official scoring (letter == the ideal's letter; the refusal choice is unsure) is the
+    same as if the answer had been given in this run."""
+
+    def __init__(self, agent, path: Path, every: float = 30.0):
+        self.agent, self.path, self.every = agent, path, every
+        self.saved = json.loads(path.read_text()) if path.exists() else {}
+        self.resumed: list[dict] = []
+        self._last = 0.0
+
+    def flush(self):
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        tmp.write_text(json.dumps(self.saved, indent=1))
+        tmp.replace(self.path)
+
+    async def run_task(self, input):  # noqa: A002
+        import time
+        key = str(input.id)
+        if key in self.saved:
+            entry = self.saved[key]
+            self.resumed.append({**entry, "id": key, "resumed": True})
+            if entry["choice"] is None:
+                return None
+            letters = [c[1:c.index(")")] for c in input.choices if choice_text(input.choices, c[1:c.index(")")]) == entry["choice"]]
+            return letters[0] if letters else None
+        answer = await self.agent.run_task(input)
+        raw = next((e["raw_output"] for e in reversed(self.agent.task_buffer) if str(e["id"]) == key), None)
+        self.saved[key] = {"choice": choice_text(input.choices, answer), "raw_output": raw}
+        if time.monotonic() - self._last >= self.every:
+            self.flush()
+            self._last = time.monotonic()
+        return answer
+
+
 async def run(a):
     sys.path.insert(0, str(a.checkout))
     import labbench
@@ -43,8 +88,10 @@ async def run(a):
     if a.limit:
         evaluator.eval_set.instances = evaluator.eval_set.instances[:a.limit]
     agent = labbench.OpenAIZeroShotAgent({"model": a.model, **json.loads(a.request_json)}, use_cot=True, open_answer=False)
-    results = await evaluator.score_agent(agent.run_task, n_threads=a.n_threads)
-    return results, agent.task_buffer
+    task = Resumable(agent, a.out_dir / "answers.partial.json")
+    results = await evaluator.score_agent(task.run_task, n_threads=a.n_threads)
+    task.flush()
+    return results, agent.task_buffer + task.resumed
 
 
 def main(argv=None):

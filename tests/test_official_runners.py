@@ -158,6 +158,30 @@ class SciCodeCoverageTests(unittest.TestCase):
         self.assertTrue(coverage(shard, 2, 1, ["2", "8"]))   # a shard must score exactly its own problems
 
 
+class LabBenchResumeTests(unittest.TestCase):
+    def test_a_saved_answer_is_given_back_as_its_choice_in_the_new_order(self):
+        import tempfile
+        from scripts.custom.official.labbench import Resumable
+        calls = []
+
+        class Agent:
+            task_buffer = []
+
+            async def run_task(self, inp):
+                calls.append(inp.id)
+                self.task_buffer.append({"id": inp.id, "raw_output": "[ANSWER]B[/ANSWER]"})
+                return "B"
+        with tempfile.TemporaryDirectory() as t:
+            path = Path(t, "answers.partial.json")
+            first = Resumable(Agent(), path, every=0)
+            run1 = SimpleNamespace(id="q1", choices=["(A) cat", "(B) dog", "(C) Insufficient information"])
+            self.assertEqual(asyncio.run(first.run_task(run1)), "B")
+            again = Resumable(Agent(), path)
+            run2 = SimpleNamespace(id="q1", choices=["(A) Insufficient information", "(B) cat", "(C) dog"])   # reshuffled
+            self.assertEqual(asyncio.run(again.run_task(run2)), "C")   # still "dog", not the model asked again
+        self.assertEqual(calls, ["q1"])
+
+
 class RunnerFolderTests(unittest.TestCase):
     def test_scicode_refuses_resume_and_latest_moves_only_on_success(self):
         text = (REPO / "scripts/custom/run_official.sh").read_text()
