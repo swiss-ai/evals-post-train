@@ -51,8 +51,9 @@ class Resumable:
     letter in the new order: the official scoring (letter == the ideal's letter; the refusal choice is unsure) is the
     same as if the answer had been given in this run."""
 
-    def __init__(self, agent, path: Path, every: float = 30.0):
+    def __init__(self, agent, path: Path, every: float = 30.0, unanswerable=None):
         self.agent, self.path, self.every = agent, path, every
+        self.unanswerable = unanswerable   # labbench's UnanswerableError: the Evaluator scores it unsure (and not correct)
         self.saved = json.loads(path.read_text()) if path.exists() else {}
         self.resumed: list[dict] = []
         self._last = 0.0
@@ -68,11 +69,20 @@ class Resumable:
         if key in self.saved:
             entry = self.saved[key]
             self.resumed.append({**entry, "id": key, "resumed": True})
+            if entry.get("unanswerable") and self.unanswerable:
+                raise self.unanswerable(entry["unanswerable"])
             if entry["choice"] is None:
                 return None
             letters = [c[1:c.index(")")] for c in input.choices if choice_text(input.choices, c[1:c.index(")")]) == entry["choice"]]
             return letters[0] if letters else None
-        answer = await self.agent.run_task(input)
+        try:
+            answer = await self.agent.run_task(input)
+        except Exception as e:
+            if self.unanswerable is None or not isinstance(e, self.unanswerable):
+                raise
+            self.saved[key] = {"choice": None, "raw_output": None, "unanswerable": str(e)}
+            self.flush()
+            raise
         raw = next((e["raw_output"] for e in reversed(self.agent.task_buffer) if str(e["id"]) == key), None)
         self.saved[key] = {"choice": choice_text(input.choices, answer), "raw_output": raw}
         if time.monotonic() - self._last >= self.every:
@@ -93,7 +103,17 @@ async def run(a):
     # three timed-out attempts end the whole run (tenacity RetryError). Only the client timeout changes, not the protocol.
     import openai
     agent.client = openai.AsyncOpenAI(timeout=float(os.environ.get("OFFICIAL_REQUEST_TIMEOUT", "21600")))
-    task = Resumable(agent, a.out_dir / "answers.partial.json")
+    # A reply without a final answer (content None: the whole budget went to reasoning) makes the official MCQ parser
+    # raise TypeError and end the run; it is scored as the official agent scores an unanswerable question: unsure.
+    complete = agent.get_completion
+
+    async def get_completion(*args, **kwargs):
+        out = await complete(*args, **kwargs)
+        if out is None:
+            raise labbench.evaluator.UnanswerableError("the reply has no final answer (content None)")
+        return out
+    agent.get_completion = get_completion
+    task = Resumable(agent, a.out_dir / "answers.partial.json", unanswerable=labbench.evaluator.UnanswerableError)
     results = await evaluator.score_agent(task.run_task, n_threads=a.n_threads)
     task.flush()
     return results, agent.task_buffer + task.resumed
