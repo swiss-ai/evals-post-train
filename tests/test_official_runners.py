@@ -202,6 +202,21 @@ class SciCodeVerifiedSummaryTests(unittest.TestCase):
         self.assertAlmostEqual(s["subproblem_pass_rate"], 2 / 3)          # (2/3 + 2/3) / 2
         self.assertEqual(s["main_problem_range"], [0.5, 0.5])
 
+    def test_a_repeat_missing_a_step_verdict_is_flagged(self):
+        import tempfile
+        from scripts.custom.official.scicode_verified import summarize
+
+        def rec(problem, rep, steps):
+            value = {**steps, "main_problem": float(all(v == 1.0 for v in steps.values()))}
+            return json.dumps({"sample_score": {"score": {"value": value}, "group_id": 0, "generation_index": rep,
+                                                "sample_metadata": {"problem_id": problem}}})
+        lines = [rec("7", 0, {"7.1": 1.0, "7.2": 0.0}), rec("7", 1, {"7.1": 1.0})]   # repeat 1 lost 7.2's verdict
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as f:
+            f.write("\n".join(lines) + "\n")
+        s = summarize([f.name], 2)
+        os.unlink(f.name)
+        self.assertFalse(s["step_ids_identical_across_repeats"])
+
 
 class RunnerFolderTests(unittest.TestCase):
     def test_scicode_refuses_resume_and_latest_moves_only_on_success(self):

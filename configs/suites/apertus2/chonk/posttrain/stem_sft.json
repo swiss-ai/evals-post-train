@@ -172,7 +172,7 @@
    }
   },
   {
-   "label": "SciCode-Verified (AMD setup: with background, mean@4)",
+   "label": "SciCode-Verified (AMD task setup: with background, mean@4; STEM sampling)",
    "group": "Scientific Code",
    "task": "official_scicode_verified",
    "framework": "official",

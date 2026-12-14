@@ -158,6 +158,9 @@ def sandbox_selftest(env2024: str, env2025: str) -> None:
           flush=True)
 
 
+FULL_SPLIT_STEPS = 287   # graded steps of SciCode-Verified's 64 test problems
+
+
 def summarize(review_files: list, repeats: int) -> dict:
     """pass@1 averaged over the repeats, as AMD reports: per repeat, the share of problems whose every graded step
     passed and the share of graded steps that passed; then the mean (and range) over the repeats."""
@@ -178,7 +181,11 @@ def summarize(review_files: list, repeats: int) -> dict:
                      "main_problem_pass_rate": sum(v["main_problem"] for v in samples.values()) / len(samples),
                      "subproblem_pass_rate": sum(steps) / len(steps) if steps else None})
     mean = lambda k: sum(r[k] for r in rows) / len(rows) if rows else None
+    # the graded (problem, step) ids of each repeat: a repeat missing a verdict would shrink its denominator unnoticed
+    ids = [frozenset((p, k) for p, value in samples.items() for k in value if k != "main_problem")
+           for _, samples in sorted(per.items())]
     return {"per_repeat": rows, "repeats_found": len(rows), "repeats_expected": repeats,
+            "step_ids_identical_across_repeats": len(set(ids)) <= 1,
             "main_problem_pass_rate": mean("main_problem_pass_rate"),
             "subproblem_pass_rate": mean("subproblem_pass_rate"),
             "main_problem_range": [min(r["main_problem_pass_rate"] for r in rows), max(r["main_problem_pass_rate"] for r in rows)] if rows else None,
@@ -226,12 +233,19 @@ def main(argv=None):
           f"repeats {a.repeats}, dataset revision {DATASET_REVISION[:8]}", flush=True)
     run_task(cfg)
     reviews = sorted(glob.glob(str(work / "reviews" / "*" / "*.jsonl")))
-    summary = {"benchmark": "scicode_verified", "protocol": "AMD (EvalScope PR #1978 701e8ea, SciCode-Verified "
-               f"{DATASET_REVISION[:8]}, with background, official prompts, grading_envs=or, {a.repeats} repeats)",
+    sampling = ", ".join(f"{k} {request[k]}" for k in ("temperature", "top_p", "reasoning_effort") if k in request)
+    summary = {"benchmark": "scicode_verified", "protocol": "AMD task and grading (EvalScope PR #1978 701e8ea, SciCode-Verified "
+               f"{DATASET_REVISION[:8]}, with background, official prompts, grading_envs=or, {a.repeats} repeats), "
+               f"sampling of the model under test ({sampling or 'server defaults'}; AMD: temperature 1.0, top_p 0.95, "
+               "reasoning_effort medium)",
                "generation": generation, "extra_params": extra, "limit": a.limit, **summarize(reviews, a.repeats)}
     expected_problems = a.limit or (len(extra["problem_ids"]) if "problem_ids" in extra else 64)
+    full = not a.limit and "problem_ids" not in extra
     summary["complete"] = (summary["repeats_found"] == a.repeats
-                           and all(r["problems"] == expected_problems for r in summary["per_repeat"]))
+                           and all(r["problems"] == expected_problems for r in summary["per_repeat"])
+                           and summary["step_ids_identical_across_repeats"]
+                           # the full test split grades 287 steps per repeat (1,148 verdicts over AMD's 4 repeats)
+                           and (not full or all(r["steps"] == FULL_SPLIT_STEPS for r in summary["per_repeat"])))
     (a.out_dir / "summary.json").write_text(json.dumps(summary, indent=1))
     print("OFFICIAL_SCICODE_VERIFIED " + json.dumps(summary), flush=True)
     return 0 if summary["complete"] else 1
