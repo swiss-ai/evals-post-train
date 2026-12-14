@@ -142,6 +142,14 @@ class RunArgsTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 run.parse_args(base + ["docker"])
 
+    def test_sandbox_cpu_request_is_for_opensandbox(self):
+        base = ["--benchmark", "swe_bench", "--gold", "--out-dir", "w", "--sandbox-cpu-request", "500m", "--sandbox"]
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}):
+            env = run.harbor_env(run.parse_args(base + ["opensandbox"]))
+            self.assertEqual(env["OPENSANDBOX_CPU_REQUEST"], "500m")
+            with self.assertRaises(SystemExit):
+                run.parse_args(base + ["docker"])
+
     def test_docker_hub_mirror_is_for_the_kata_endpoint(self):
         with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}, clear=True):
             args = run.parse_args(["--benchmark", "swe_bench", "--gold", "--out-dir", "w", "--sandbox", "opensandbox"])
@@ -1237,6 +1245,24 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
                 asyncio.run(osb_env.SecureSandbox.create("image", resource={"cpu": "1", "memory": "4096Mi"}, metadata={}))
         kwargs = create.call_args.kwargs
         self.assertEqual(kwargs["resource_requests"], {"cpu": "1", "memory": "4096Mi", "ephemeral-storage": "500M"})
+        self.assertEqual(kwargs["resource"], {"cpu": "1", "memory": "4096Mi"})
+
+    def test_cpu_request_overrides_only_the_request_and_keeps_the_limit(self):
+        create = mock.AsyncMock()
+        with mock.patch.object(osb_env.Sandbox, "create", classmethod(lambda cls, *a, **k: create(*a, **k))):
+            with mock.patch.dict(os.environ, {osb_env.CPU_REQUEST_ENV: "500m", osb_env.STORAGE_REQUEST_ENV: "500M"}):
+                asyncio.run(osb_env.SecureSandbox.create("image", resource={"cpu": "1", "memory": "4096Mi"}, metadata={}))
+        kwargs = create.call_args.kwargs
+        self.assertEqual(kwargs["resource_requests"], {"cpu": "500m", "memory": "4096Mi", "ephemeral-storage": "500M"})
+        self.assertEqual(kwargs["resource"], {"cpu": "1", "memory": "4096Mi"})
+
+        create.reset_mock()
+        with mock.patch.object(osb_env.Sandbox, "create", classmethod(lambda cls, *a, **k: create(*a, **k))):
+            with mock.patch.dict(os.environ, {osb_env.CPU_REQUEST_ENV: "500m"}):
+                os.environ.pop(osb_env.STORAGE_REQUEST_ENV, None)
+                asyncio.run(osb_env.SecureSandbox.create("image", resource={"cpu": "1", "memory": "4096Mi"}, metadata={}))
+        kwargs = create.call_args.kwargs
+        self.assertEqual(kwargs["resource_requests"], {"cpu": "500m", "memory": "4096Mi"})
         self.assertEqual(kwargs["resource"], {"cpu": "1", "memory": "4096Mi"})
 
     def test_docker_hub_images_come_from_the_mirror(self):

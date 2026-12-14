@@ -160,6 +160,8 @@ class SuiteTests(unittest.TestCase):
             (config,) = [json.loads(f.partition("=")[2]) for f in flags if f.startswith("config=")]
             self.assertEqual(config, {"top_p": 0.95, "timeout": 600, "capability_overrides": {"send_reasoning_content": True}}, task)
             self.assertIn("temperature=1.0", flags, task)
+            self.assertEqual(flags[flags.index("--sandbox-storage-request") + 1], "500M", task)
+            self.assertEqual(flags[flags.index("--sandbox-cpu-request") + 1], "500m", task)
         self.assertFalse({"--temperature", "--top-p", "--top-k"} & set(swe["flags"]))
         self.assertNotIn("swe_bench", rows)
         self.assertNotIn("terminal_bench_2", rows)
@@ -194,6 +196,7 @@ class SuiteTests(unittest.TestCase):
                 self.assertNotIn("--pass-at-k", flags, oc_task)
             self.assertEqual(flags[flags.index("--max-concurrency") + 1], "500", oc_task)
             self.assertEqual(flags[flags.index("--sandbox-storage-request") + 1], "500M", oc_task)
+            self.assertEqual(flags[flags.index("--sandbox-cpu-request") + 1], "500m", oc_task)
             self.assertEqual(
                 json.loads(flags[flags.index("--agent-kwarg") + 1].partition("=")[2]),
                 {
@@ -220,6 +223,7 @@ class SuiteTests(unittest.TestCase):
                 self.assertNotIn("--pass-at-k", pi_flags, pi_task)
             self.assertEqual(pi_flags[pi_flags.index("--max-concurrency") + 1], "500", pi_task)
             self.assertEqual(pi_flags[pi_flags.index("--sandbox-storage-request") + 1], "500M", pi_task)
+            self.assertEqual(pi_flags[pi_flags.index("--sandbox-cpu-request") + 1], "500m", pi_task)
 
     def test_harbor_agent_is_told_the_window_of_its_setup(self):
         # max_input_tokens is the window terminus-2 is told (it summarises before it fills). It is
