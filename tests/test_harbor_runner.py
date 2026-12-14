@@ -837,7 +837,8 @@ class SummaryTest(unittest.TestCase):
             self.assertIsNone(error("APIConnectionError\n", reward=1.0))
             self.assertIsNone(error("done\n", session_text='{"id":"1","messages":[]}\n'))
             self.assertIsNone(error("done\n", tokens=42))
-            # Hermes exiting 1 on its repetition-loop guard is a model failure, not an infra error.
+            # Hermes exiting 1 on its repetition-loop guard is a model failure, not an infra error,
+            # even when Harbor truncates the stop banner out of exception_message.
             rep_trial = {
                 "verifier_result": {"rewards": {"reward": 0.0}},
                 "agent_info": {"name": "hermes"},
@@ -847,6 +848,18 @@ class SummaryTest(unittest.TestCase):
                 },
             }
             self.assertIsNone(run.evaluation_error(rep_trial, False, Path(d)))
+            (Path(d) / "agent" / "hermes.txt").write_text("tool output\n⚠️ **Response Stopped — Repetition Detected**\n")
+            trunc_trial = {
+                "verifier_result": {"rewards": {"reward": 0.0}},
+                "agent_info": {"name": "hermes"},
+                "exception_info": {
+                    "exception_type": "NonZeroAgentExitCodeError",
+                    "exception_message": "Command failed (exit 1): hermes ...\nstdout: ... [13699 chars truncated] ...",
+                },
+            }
+            self.assertIsNone(run.evaluation_error(trunc_trial, False, Path(d)))
+            (Path(d) / "agent" / "hermes.txt").write_text("Traceback: ConnectionRefusedError\n")
+            self.assertEqual(run.evaluation_error(trunc_trial, False, Path(d)), "NonZeroAgentExitCodeError")
 
     def test_unscored_trials_are_set_aside_for_a_rerun(self):
         with tempfile.TemporaryDirectory() as tmp:

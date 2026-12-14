@@ -911,7 +911,7 @@ def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[s
             return "ApiError"
     if agent == "hermes" and kind is None:
         hermes_err = hermes_last_error(trial, trial_dir)
-        if hermes_err and not CONTEXT_OVERFLOW.search(hermes_err):
+        if hermes_err and not CONTEXT_OVERFLOW.search(hermes_err) and not HERMES_MODEL_STOP.search(hermes_err):
             return "ApiError"
     if kind not in AGENT_EXIT_ERRORS:  # none, or raised after the agent was done (e.g. closing the sandbox)
         return None
@@ -919,8 +919,11 @@ def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[s
     output = (error.get("exception_message") or "").rsplit("\nstdout: ", 1)[-1]
     if CONTEXT_OVERFLOW.search(f"{kind} {output}") or CONTEXT_OVERFLOW.search(after_reply):
         return None
-    if agent == "hermes" and HERMES_MODEL_STOP.search(output):
-        return None
+    if agent == "hermes":
+        hermes_log = trial_dir / "agent" / "hermes.txt"
+        hermes_tail = hermes_log.read_text(errors="replace")[-2048:] if hermes_log.is_file() else ""
+        if HERMES_MODEL_STOP.search(output) or HERMES_MODEL_STOP.search(hermes_tail) or CONTEXT_OVERFLOW.search(hermes_tail):
+            return None
     # OpenHands gave up on a request that timed out once more than it retries: a reply that never ended.
     never_ended = failed[-1:] == [(OPENHANDS_TIMEOUT, "False")] and not server_failing
     return None if never_ended else kind
