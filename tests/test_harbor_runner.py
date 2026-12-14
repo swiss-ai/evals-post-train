@@ -345,8 +345,8 @@ class HarborCommandTest(unittest.TestCase):
             self.assertNotIn("max_input_tokens", agent.options.config)
 
     def test_openhands_benchmarks_are_the_same_datasets_under_their_own_names(self):
-        for name in ("swe_bench", "terminal_bench_2"):
-            for suffix in ("openhands", "opencode", "pi"):
+        for name in ("swe_bench", "terminal_bench_2", "multi_swe_bench", "deep_swe"):
+            for suffix in ("openhands", "opencode", "pi", "codex", "hermes"):
                 self.assertEqual(run.BENCHMARKS[f"{name}_{suffix}"], run.BENCHMARKS[name])
 
     def test_pi_kwargs_wires_custom_endpoint_and_reasoning_effort(self):
@@ -397,6 +397,107 @@ class HarborCommandTest(unittest.TestCase):
                 self.assertEqual(provider["baseUrl"], "http://127.0.0.1:8000/v1")
                 self.assertEqual(provider["api"], "openai-completions")
                 self.assertEqual(provider["models"], [{"id": "org/m", "reasoning": True}])
+
+    def test_codex_kwargs_wires_custom_endpoint_and_reasoning_effort(self):
+        base = ["--benchmark", "swe_bench_codex", "--model", "org/m", "--api-base-url", "http://10.0.0.5:8080/v1",
+                "--out-dir", "w", "--sandbox", "opensandbox", "--agent", "codex", "--model-tunnel", "--chisel-dir", "/c",
+                "--agent-kwarg", "version=0.177.4"]
+
+        def aks(*extra):
+            out = run.agent_kwargs(run.parse_args(base + list(extra)))
+            return {k: v for k, _, v in (kv.partition("=") for kv in out)}
+
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}):
+            got = aks("--reasoning-effort", "high", "--agent-kwarg", 'model_info={"max_input_tokens": 32768}')
+            self.assertEqual(got, {"version": "0.177.4", "web_search": "disabled", "reasoning_effort": "high"})
+            self.assertNotIn("api_base", got)
+            self.assertNotIn("model_info", got)
+            # user's web_search override is kept; none passes through directly
+            got_live = aks("--reasoning-effort", "none", "--agent-kwarg", "web_search=live")
+            self.assertEqual(got_live["reasoning_effort"], "none")
+            self.assertEqual(got_live["web_search"], "live")
+            # explicit sampling flags and --enable-thinking are refused
+            for bad in (["--temperature", "0.7"], ["--sampling-profile", "greedy"], ["--enable-thinking"]):
+                with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                    aks(*bad)
+            with mock.patch.object(run, "patched_tasks", return_value=Path("t")), \
+                    mock.patch.object(run, "harbor_bin", return_value="harbor"):
+                cmd = run.harbor_command(run.parse_args(base + ["--reasoning-effort", "high"]), "swe_bench_codex", Path("w/jobs"))
+            self.assertEqual(cmd[cmd.index("-a") + 1], "codex")
+            self.assertEqual(cmd[cmd.index("-m") + 1], "openai/org/m")
+            self.assertEqual(run.harbor_env(run.parse_args(base))["OPENAI_BASE_URL"], "http://127.0.0.1:8000/v1")
+
+    @unittest.skipUnless(HAS_HARBOR, "needs harbor")
+    def test_harbors_codex_agent_takes_the_kwargs_and_endpoint_we_give_it(self):
+        from harbor.agents.installed.codex import Codex
+        from harbor.cli.utils import parse_kwargs
+
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k", "EVAL_MODEL_API_KEY": "local"}):
+            args = run.parse_args(["--benchmark", "swe_bench_codex", "--model", "org/m", "--api-base-url", "http://10.0.0.5:8080/v1",
+                                   "--out-dir", "w", "--sandbox", "opensandbox", "--agent", "codex", "--model-tunnel", "--chisel-dir", "/c",
+                                   "--reasoning-effort", "high", "--agent-kwarg", "version=0.177.4",
+                                   "--agent-kwarg", 'model_info={"max_input_tokens": 32768}'])
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, run.harbor_env(args)):
+                agent = Codex(logs_dir=Path(tmp), model_name="openai/org/m", **parse_kwargs(run.agent_kwargs(args)))
+                self.assertEqual((agent._version, agent.options.web_search, agent.options.reasoning_effort),
+                                 ("0.177.4", "disabled", "high"))
+                cfg = agent._build_effective_config(agent._resolved_base_url())
+                self.assertEqual(cfg["openai_base_url"], "http://127.0.0.1:8000/v1")
+                self.assertEqual(cfg["web_search"], "disabled")
+
+    def test_hermes_kwargs_wires_custom_endpoint_and_chat_completions_format(self):
+        base = ["--benchmark", "swe_bench_hermes", "--model", "org/m", "--api-base-url", "http://10.0.0.5:8080/v1",
+                "--out-dir", "w", "--sandbox", "opensandbox", "--agent", "hermes", "--model-tunnel", "--chisel-dir", "/c",
+                "--agent-kwarg", "version=v1.0.4"]
+
+        def aks(*extra):
+            out = run.agent_kwargs(run.parse_args(base + list(extra)))
+            return {k: v for k, _, v in (kv.partition("=") for kv in out)}
+
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}):
+            # suite setups pass --reasoning-effort and model_info; both are dropped for Hermes
+            got = aks("--reasoning-effort", "high", "--agent-kwarg", 'model_info={"max_input_tokens": 32768}')
+            self.assertEqual(got, {"version": "v1.0.4"})
+            self.assertNotIn("api_base", got)
+            self.assertNotIn("model_info", got)
+            self.assertNotIn("reasoning_effort", got)
+            # explicit sampling flags and --enable-thinking are refused
+            for bad in (["--temperature", "0.7"], ["--sampling-profile", "greedy"], ["--enable-thinking"]):
+                with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                    aks(*bad)
+            with mock.patch.object(run, "patched_tasks", return_value=Path("t")), \
+                    mock.patch.object(run, "harbor_bin", return_value="harbor"):
+                cmd = run.harbor_command(run.parse_args(base + ["--reasoning-effort", "high"]), "swe_bench_hermes", Path("w/jobs"))
+            self.assertEqual(cmd[cmd.index("-a") + 1], "hermes")
+            self.assertEqual(cmd[cmd.index("-m") + 1], "openai/org/m")
+            self.assertEqual(cmd[cmd.index("--base-url") + 1], "http://127.0.0.1:8000/v1")
+            self.assertEqual(cmd[cmd.index("--api-format") + 1], "openai_chat_completions")
+
+    @unittest.skipUnless(HAS_HARBOR, "needs harbor")
+    def test_harbors_hermes_agent_takes_the_kwargs_and_endpoint_we_give_it(self):
+        import yaml
+        from harbor.agents.installed.hermes import Hermes
+        from harbor.cli.utils import parse_kwargs
+        from harbor.models.model_api_format import ModelApiFormat
+
+        with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k", "EVAL_MODEL_API_KEY": "local"}):
+            args = run.parse_args(["--benchmark", "swe_bench_hermes", "--model", "org/m", "--api-base-url", "http://10.0.0.5:8080/v1",
+                                   "--out-dir", "w", "--sandbox", "opensandbox", "--agent", "hermes", "--model-tunnel", "--chisel-dir", "/c",
+                                   "--reasoning-effort", "high", "--agent-kwarg", "version=v1.0.4",
+                                   "--agent-kwarg", 'model_info={"max_input_tokens": 32768}'])
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, run.harbor_env(args)):
+                agent = Hermes(
+                    logs_dir=Path(tmp),
+                    model_name="openai/org/m",
+                    base_url="http://127.0.0.1:8000/v1",
+                    model_api_format=ModelApiFormat.OPENAI_CHAT_COMPLETIONS,
+                    **parse_kwargs(run.agent_kwargs(args)),
+                )
+                self.assertEqual(agent._version, "v1.0.4")
+                cfg = yaml.safe_load(agent._build_config_yaml("org/m", agent.options.max_turns, connection=agent.model_connection))
+                self.assertEqual(cfg["provider"], "custom:runtime")
+                self.assertEqual(cfg["custom_providers"][0]["base_url"], "http://127.0.0.1:8000/v1")
+                self.assertEqual(cfg["custom_providers"][0]["api_mode"], "chat_completions")
 
     def test_other_agents_and_gold_runs_take_no_sampling(self):
         args = run.parse_args(
@@ -673,6 +774,49 @@ class SummaryTest(unittest.TestCase):
             self.assertIsNone(error(assistant_line("error", "Connection error"), reward=1.0))  # a pass always counts
             self.assertIsNone(error(assistant_line("error", "502") + assistant_line("stop")))  # recovered on a later turn
             self.assertIsNone(error(assistant_line("stop")))
+
+    def test_codex_exit_zero_turn_failed_is_unscored_unless_context_overflow_or_pass(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d, "agent/codex.txt")
+            log.parent.mkdir(parents=True)
+
+            def error(events, reward=0.0):
+                log.write_text("".join(json.dumps(e) + "\n" for e in events))
+                trial = {"verifier_result": {"rewards": {"reward": reward}}, "agent_info": {"name": "codex"}}
+                return run.evaluation_error(trial, False, Path(d))
+
+            self.assertEqual(error([{"type": "turn.failed", "error": {"message": "502 Bad Gateway"}}]), "ApiError")
+            self.assertEqual(error([{"type": "error", "message": "Connection refused"}]), "ApiError")
+            self.assertIsNone(error([{"type": "turn.failed", "error": {"message": "maximum context length exceeded"}}]))
+            self.assertIsNone(error([{"type": "turn.failed", "error": {"message": "502"}}], reward=1.0))
+            self.assertIsNone(error([{"type": "error", "message": "502"}, {"type": "turn.completed"}]))
+            self.assertIsNone(error([{"type": "turn.completed"}]))
+
+    def test_hermes_exit_zero_without_session_is_unscored_unless_context_overflow_or_pass(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d, "agent/hermes.txt")
+            sess = Path(d, "agent/hermes-session.jsonl")
+            log.parent.mkdir(parents=True)
+
+            def error(output, session_text=None, tokens=0, reward=0.0):
+                log.write_text(output)
+                if session_text is None:
+                    sess.unlink(missing_ok=True)
+                else:
+                    sess.write_text(session_text)
+                trial = {
+                    "verifier_result": {"rewards": {"reward": reward}},
+                    "agent_info": {"name": "hermes"},
+                    "agent_result": {"n_output_tokens": tokens},
+                }
+                return run.evaluation_error(trial, False, Path(d))
+
+            self.assertEqual(error("APIConnectionError: Connection refused\n"), "ApiError")
+            self.assertEqual(error(""), "ApiError")
+            self.assertIsNone(error("maximum context length is 32768 tokens\n"))
+            self.assertIsNone(error("APIConnectionError\n", reward=1.0))
+            self.assertIsNone(error("done\n", session_text='{"id":"1","messages":[]}\n'))
+            self.assertIsNone(error("done\n", tokens=42))
 
     def test_unscored_trials_are_set_aside_for_a_rerun(self):
         with tempfile.TemporaryDirectory() as tmp:

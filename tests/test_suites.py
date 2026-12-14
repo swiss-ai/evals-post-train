@@ -127,7 +127,7 @@ class SuiteTests(unittest.TestCase):
         # The default of the runner, written down: the agent reaches package indexes only, not the
         # code hosts that have the fix. The flag exists for SWE-bench Verified and Pro only.
         rows = harbor_rows()
-        swe_verified = {"swe_bench_openhands", "swe_bench_opencode", "swe_bench_pi"}
+        swe_verified = {"swe_bench_openhands", "swe_bench_opencode", "swe_bench_pi", "swe_bench_codex", "swe_bench_hermes"}
         for task in swe_verified:
             flags = rows[task]["flags"]
             self.assertEqual(flags[flags.index("--agent-network") + 1], "allowlist", task)
@@ -165,10 +165,11 @@ class SuiteTests(unittest.TestCase):
         self.assertNotIn("terminal_bench_2", rows)
         # the setup's own window and effort reach the agent through the same flags (run.py drops the window for OpenHands, OpenCode and Pi)
         for suite_name, tasks in (
-            (SWE_SUITE, ("swe_bench_openhands", "swe_bench_opencode", "swe_bench_pi",
-                         "multi_swe_bench_openhands", "multi_swe_bench_opencode", "multi_swe_bench_pi",
-                         "deep_swe_openhands", "deep_swe_opencode", "deep_swe_pi")),
-            (TERMINAL_SUITE, ("terminal_bench_2_openhands", "terminal_bench_2_opencode", "terminal_bench_2_pi")),
+            (SWE_SUITE, ("swe_bench_openhands", "swe_bench_opencode", "swe_bench_pi", "swe_bench_codex", "swe_bench_hermes",
+                         "multi_swe_bench_openhands", "multi_swe_bench_opencode", "multi_swe_bench_pi", "multi_swe_bench_codex", "multi_swe_bench_hermes",
+                         "deep_swe_openhands", "deep_swe_opencode", "deep_swe_pi", "deep_swe_codex", "deep_swe_hermes")),
+            (TERMINAL_SUITE, ("terminal_bench_2_openhands", "terminal_bench_2_opencode", "terminal_bench_2_pi",
+                              "terminal_bench_2_codex", "terminal_bench_2_hermes")),
         ):
             suite = suites.load(suite_name)
             for task in tasks:
@@ -220,6 +221,27 @@ class SuiteTests(unittest.TestCase):
                 self.assertNotIn("--pass-at-k", pi_flags, pi_task)
             self.assertEqual(pi_flags[pi_flags.index("--max-concurrency") + 1], "500", pi_task)
             self.assertEqual(pi_flags[pi_flags.index("--sandbox-storage-request") + 1], "500M", pi_task)
+        for agent_name, ver_re in (("codex", r"^version=\d+\.\d+\.\d+$"), ("hermes", r"^version=v\d+\.\d+\.\d+$")):
+            for base, prefix, attempts, pass_at_k in (("swe_bench_openhands", "swe_bench", "3", "2,3"),
+                                                      ("multi_swe_bench_openhands", "multi_swe_bench", "3", "2,3"),
+                                                      ("deep_swe_openhands", "deep_swe", "3", "2,3"),
+                                                      ("terminal_bench_2_openhands", "terminal_bench_2", "4", None)):
+                task = f"{prefix}_{agent_name}"
+                row = rows[task]
+                self.assertEqual((row["repeats"], row["metric"]), (rows[base]["repeats"], rows[base]["metric"]), task)
+                flags = row["flags"]
+                self.assertEqual(flags[flags.index("--agent") + 1], agent_name, task)
+                self.assertIn("--model-tunnel", flags, task)
+                self.assertRegex(flags[flags.index("--agent-kwarg") + 1], ver_re, task)
+                self.assertEqual(flags[flags.index("--attempts") + 1], attempts, task)
+                if pass_at_k is not None:
+                    self.assertEqual(flags[flags.index("--pass-at-k") + 1], pass_at_k, task)
+                else:
+                    self.assertNotIn("--pass-at-k", flags, task)
+                self.assertEqual(flags[flags.index("--max-concurrency") + 1], "500", task)
+                self.assertEqual(flags[flags.index("--sandbox-storage-request") + 1], "500M", task)
+                if agent_name == "codex":
+                    self.assertIn("web_search=disabled", flags, task)
 
     def test_harbor_agent_is_told_the_window_of_its_setup(self):
         # max_input_tokens is the window terminus-2 is told (it summarises before it fills). It is
