@@ -138,10 +138,10 @@ class SuiteTests(unittest.TestCase):
     def test_openhands_rows_pin_agent_sampling_and_reasoning(self):
         rows = harbor_rows()
         tb_oh = rows["terminal_bench_2_openhands"]
-        self.assertEqual(tb_oh["repeats"]["n"], 4)
-        self.assertEqual(tb_oh["metric"]["label"], "pass@1, pass@4, mean@4")
-        self.assertEqual(tb_oh["flags"][tb_oh["flags"].index("--attempts") + 1], "4")
-        self.assertNotIn("--pass-at-k", tb_oh["flags"])
+        self.assertEqual(tb_oh["repeats"]["n"], 3)
+        self.assertEqual(tb_oh["metric"]["label"], "pass@1, pass@3")
+        self.assertEqual(tb_oh["flags"][tb_oh["flags"].index("--attempts") + 1], "3")
+        self.assertEqual(tb_oh["flags"][tb_oh["flags"].index("--pass-at-k") + 1], "2,3")
         # SWE-bench Verified runs OpenHands (capped at 100 steps), OpenCode and Pi (their own step limits):
         # 3 attempts (pass@1, pass@3), sampling temperature 1.0 and top_p 0.95 on OpenHands and OpenCode
         swe = rows["swe_bench_openhands"]
@@ -181,7 +181,7 @@ class SuiteTests(unittest.TestCase):
         for base, oc_task, attempts, pass_at_k in (("swe_bench_openhands", "swe_bench_opencode", "3", "2,3"),
                                                    ("multi_swe_bench_openhands", "multi_swe_bench_opencode", "3", "2,3"),
                                                    ("deep_swe_openhands", "deep_swe_opencode", "3", "2,3"),
-                                                   ("terminal_bench_2_openhands", "terminal_bench_2_opencode", "4", None)):
+                                                   ("terminal_bench_2_openhands", "terminal_bench_2_opencode", "3", "2,3")):
             oh_row, oc_row = rows[base], rows[oc_task]
             self.assertEqual((oc_row["repeats"], oc_row["metric"]), (oh_row["repeats"], oh_row["metric"]), oc_task)
             flags = oc_row["flags"]
@@ -206,7 +206,7 @@ class SuiteTests(unittest.TestCase):
         for base, pi_task, attempts, pass_at_k in (("swe_bench_openhands", "swe_bench_pi", "3", "2,3"),
                                                    ("multi_swe_bench_openhands", "multi_swe_bench_pi", "3", "2,3"),
                                                    ("deep_swe_openhands", "deep_swe_pi", "3", "2,3"),
-                                                   ("terminal_bench_2_openhands", "terminal_bench_2_pi", "4", None)):
+                                                   ("terminal_bench_2_openhands", "terminal_bench_2_pi", "3", "2,3")):
             pi_row = rows[pi_task]
             self.assertEqual((pi_row["repeats"], pi_row["metric"]), (rows[base]["repeats"], rows[base]["metric"]), pi_task)
             pi_flags = pi_row["flags"]
