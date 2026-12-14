@@ -748,6 +748,9 @@ CONTEXT_OVERFLOW = re.compile(
     "maximum context length|ContextWindowExceeded|ContextLengthExceeded|context_length_exceeded|reduce the length of the input"
     "|LLMContextWindowExceedError"
 )
+# Hermes stops a run with exit code 1 when its own stream guard catches the model in a repetition loop:
+# that is a model failure, not an infrastructure error.
+HERMES_MODEL_STOP = re.compile(r"Response Stopped.{0,10}Repetition Detected")
 # Harbor's exceptions for an agent that exited with an error (NonZeroAgentExitCodeError and its subclasses).
 AGENT_EXIT_ERRORS = (
     "NonZeroAgentExitCodeError", "ApiError", "ApiRateLimitError", "ApiUsageLimitError", "ApiInternalServerError",
@@ -906,6 +909,8 @@ def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[s
     # After the command, which quotes the task.
     output = (error.get("exception_message") or "").rsplit("\nstdout: ", 1)[-1]
     if CONTEXT_OVERFLOW.search(f"{kind} {output}") or CONTEXT_OVERFLOW.search(after_reply):
+        return None
+    if agent == "hermes" and HERMES_MODEL_STOP.search(output):
         return None
     # OpenHands gave up on a request that timed out once more than it retries: a reply that never ended.
     never_ended = failed[-1:] == [(OPENHANDS_TIMEOUT, "False")] and not server_failing

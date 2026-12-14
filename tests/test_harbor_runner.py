@@ -829,6 +829,16 @@ class SummaryTest(unittest.TestCase):
             self.assertIsNone(error("APIConnectionError\n", reward=1.0))
             self.assertIsNone(error("done\n", session_text='{"id":"1","messages":[]}\n'))
             self.assertIsNone(error("done\n", tokens=42))
+            # Hermes exiting 1 on its repetition-loop guard is a model failure, not an infra error.
+            rep_trial = {
+                "verifier_result": {"rewards": {"reward": 0.0}},
+                "agent_info": {"name": "hermes"},
+                "exception_info": {
+                    "exception_type": "NonZeroAgentExitCodeError",
+                    "exception_message": "Command failed (exit 1): hermes ...\nstdout: ⚠️ **Response Stopped — Repetition Detected**",
+                },
+            }
+            self.assertIsNone(run.evaluation_error(rep_trial, False, Path(d)))
 
     def test_unscored_trials_are_set_aside_for_a_rerun(self):
         with tempfile.TemporaryDirectory() as tmp:
