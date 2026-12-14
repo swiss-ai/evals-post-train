@@ -67,6 +67,8 @@ OPENSANDBOX_ENVIRONMENT = "scripts.harbor.opensandbox_environment:KataSandboxEnv
 ENVIRONMENTS = {"docker": DOCKER_ENVIRONMENT, "k8s": K8S_ENVIRONMENT, "opensandbox": OPENSANDBOX_ENVIRONMENT}
 # On OpenSandbox, `--agent opencode` runs the binary the server mounts instead of installing one in every trial.
 MOUNTED_OPENCODE_AGENT = "scripts.harbor.mounted_opencode:MountedOpenCode"
+# Codex with a 1200 s setup timeout and no redundant apt nodejs/npm install before nvm.
+CODEX_AGENT = "scripts.harbor.codex_agent:CodexAgent"
 # Hermes v1.x uses `hermes --version` (Harbor 0.25.0's built-in installer calls removed `hermes version`)
 # and skips unused browser/cua-driver installs.
 HERMES_AGENT = "scripts.harbor.hermes_agent:HermesAgent"
@@ -634,6 +636,8 @@ def harbor_command(args: argparse.Namespace, name: str, jobs_dir: Path) -> List[
         provider = OPENCODE_PROVIDER if args.agent == "opencode" else "openai"
         if (args.agent, args.sandbox) == ("opencode", "opensandbox"):
             agent = MOUNTED_OPENCODE_AGENT
+        elif args.agent == "codex":
+            agent = CODEX_AGENT
         elif args.agent == "hermes":
             agent = HERMES_AGENT
         else:

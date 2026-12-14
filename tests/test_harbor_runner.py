@@ -423,14 +423,14 @@ class HarborCommandTest(unittest.TestCase):
             with mock.patch.object(run, "patched_tasks", return_value=Path("t")), \
                     mock.patch.object(run, "harbor_bin", return_value="harbor"):
                 cmd = run.harbor_command(run.parse_args(base + ["--reasoning-effort", "high"]), "swe_bench_codex", Path("w/jobs"))
-            self.assertEqual(cmd[cmd.index("-a") + 1], "codex")
+            self.assertEqual(cmd[cmd.index("-a") + 1], run.CODEX_AGENT)
             self.assertEqual(cmd[cmd.index("-m") + 1], "openai/org/m")
             self.assertEqual(run.harbor_env(run.parse_args(base))["OPENAI_BASE_URL"], "http://127.0.0.1:8000/v1")
 
     @unittest.skipUnless(HAS_HARBOR, "needs harbor")
     def test_harbors_codex_agent_takes_the_kwargs_and_endpoint_we_give_it(self):
-        from harbor.agents.installed.codex import Codex
         from harbor.cli.utils import parse_kwargs
+        from scripts.harbor.codex_agent import CodexAgent
 
         with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k", "EVAL_MODEL_API_KEY": "local"}):
             args = run.parse_args(["--benchmark", "swe_bench_codex", "--model", "org/m", "--api-base-url", "http://10.0.0.5:8080/v1",
@@ -438,7 +438,9 @@ class HarborCommandTest(unittest.TestCase):
                                    "--reasoning-effort", "high", "--agent-kwarg", "version=0.177.4",
                                    "--agent-kwarg", 'model_info={"max_input_tokens": 32768}'])
             with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, run.harbor_env(args)):
-                agent = Codex(logs_dir=Path(tmp), model_name="openai/org/m", **parse_kwargs(run.agent_kwargs(args)))
+                agent = CodexAgent(logs_dir=Path(tmp), model_name="openai/org/m", **parse_kwargs(run.agent_kwargs(args)))
+                self.assertEqual(agent.name(), "codex")
+                self.assertEqual(agent.DEFAULT_SETUP_TIMEOUT_SEC, 1200.0)
                 self.assertEqual((agent._version, agent.options.web_search, agent.options.reasoning_effort),
                                  ("0.177.4", "disabled", "high"))
                 cfg = agent._build_effective_config(agent._resolved_base_url())
