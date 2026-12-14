@@ -55,7 +55,7 @@ All replicas were ready after under 4 minutes and no request failed. In the same
 A `serve` command submits one job, which runs every row it selects on the same 20 nodes. Selecting one row with `--task` gives that benchmark its own:
 
 ```bash
-python -m scripts.common.suites serve apertus2/chonk/posttrain/swe_expert --setup chonk-lc-131k-v0.3-iter_0017903 \
+python -m scripts.common.suites serve apertus2/chonk/posttrain/agentic_expert --setup chonk-lc-131k-v0.3-iter_0017903 \
     --served-name chonk-v03 --framework harbor --task swe_bench_openhands --submit
 ```
 
