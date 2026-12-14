@@ -136,10 +136,10 @@ class SuiteTests(unittest.TestCase):
     def test_openhands_rows_pin_agent_sampling_and_reasoning(self):
         rows = harbor_rows()
         tb_oh = rows["terminal_bench_2_openhands"]
-        self.assertEqual(tb_oh["repeats"]["n"], 4)
-        self.assertEqual(tb_oh["metric"]["label"], "pass@1, pass@4, mean@4")
-        self.assertEqual(tb_oh["flags"][tb_oh["flags"].index("--attempts") + 1], "4")
-        self.assertNotIn("--pass-at-k", tb_oh["flags"])
+        self.assertEqual(tb_oh["repeats"]["n"], 3)
+        self.assertEqual(tb_oh["metric"]["label"], "pass@1, pass@3")
+        self.assertEqual(tb_oh["flags"][tb_oh["flags"].index("--attempts") + 1], "3")
+        self.assertEqual(tb_oh["flags"][tb_oh["flags"].index("--pass-at-k") + 1], "2,3")
         # SWE-bench Verified runs OpenHands (capped at 100 steps), OpenCode and Pi (their own step limits):
         # 3 attempts (pass@1, pass@3), sampling temperature 1.0 and top_p 0.95 on OpenHands and OpenCode
         swe = rows["swe_bench_openhands"]
@@ -158,6 +158,8 @@ class SuiteTests(unittest.TestCase):
             (config,) = [json.loads(f.partition("=")[2]) for f in flags if f.startswith("config=")]
             self.assertEqual(config, {"top_p": 0.95, "timeout": 600, "capability_overrides": {"send_reasoning_content": True}}, task)
             self.assertIn("temperature=1.0", flags, task)
+            self.assertEqual(flags[flags.index("--sandbox-storage-request") + 1], "500M", task)
+            self.assertEqual(flags[flags.index("--sandbox-cpu-request") + 1], "500m", task)
         self.assertFalse({"--temperature", "--top-p", "--top-k"} & set(swe["flags"]))
         self.assertNotIn("swe_bench", rows)
         self.assertNotIn("terminal_bench_2", rows)
@@ -178,7 +180,7 @@ class SuiteTests(unittest.TestCase):
         for base, oc_task, attempts, pass_at_k in (("swe_bench_openhands", "swe_bench_opencode", "3", "2,3"),
                                                    ("multi_swe_bench_openhands", "multi_swe_bench_opencode", "3", "2,3"),
                                                    ("deep_swe_openhands", "deep_swe_opencode", "3", "2,3"),
-                                                   ("terminal_bench_2_openhands", "terminal_bench_2_opencode", "4", None)):
+                                                   ("terminal_bench_2_openhands", "terminal_bench_2_opencode", "3", "2,3")):
             oh_row, oc_row = rows[base], rows[oc_task]
             self.assertEqual((oc_row["repeats"], oc_row["metric"]), (oh_row["repeats"], oh_row["metric"]), oc_task)
             flags = oc_row["flags"]
@@ -191,6 +193,7 @@ class SuiteTests(unittest.TestCase):
                 self.assertNotIn("--pass-at-k", flags, oc_task)
             self.assertEqual(flags[flags.index("--max-concurrency") + 1], "500", oc_task)
             self.assertEqual(flags[flags.index("--sandbox-storage-request") + 1], "500M", oc_task)
+            self.assertEqual(flags[flags.index("--sandbox-cpu-request") + 1], "500m", oc_task)
             self.assertEqual(
                 json.loads(flags[flags.index("--agent-kwarg") + 1].partition("=")[2]),
                 {
@@ -203,7 +206,7 @@ class SuiteTests(unittest.TestCase):
         for base, pi_task, attempts, pass_at_k in (("swe_bench_openhands", "swe_bench_pi", "3", "2,3"),
                                                    ("multi_swe_bench_openhands", "multi_swe_bench_pi", "3", "2,3"),
                                                    ("deep_swe_openhands", "deep_swe_pi", "3", "2,3"),
-                                                   ("terminal_bench_2_openhands", "terminal_bench_2_pi", "4", None)):
+                                                   ("terminal_bench_2_openhands", "terminal_bench_2_pi", "3", "2,3")):
             pi_row = rows[pi_task]
             self.assertEqual((pi_row["repeats"], pi_row["metric"]), (rows[base]["repeats"], rows[base]["metric"]), pi_task)
             pi_flags = pi_row["flags"]
@@ -217,11 +220,12 @@ class SuiteTests(unittest.TestCase):
                 self.assertNotIn("--pass-at-k", pi_flags, pi_task)
             self.assertEqual(pi_flags[pi_flags.index("--max-concurrency") + 1], "500", pi_task)
             self.assertEqual(pi_flags[pi_flags.index("--sandbox-storage-request") + 1], "500M", pi_task)
+            self.assertEqual(pi_flags[pi_flags.index("--sandbox-cpu-request") + 1], "500m", pi_task)
         for agent_name, ver_re in (("codex", r"^version=\d+\.\d+\.\d+$"), ("hermes", r"^version=v\d+\.\d+\.\d+$")):
             for base, prefix, attempts, pass_at_k in (("swe_bench_openhands", "swe_bench", "3", "2,3"),
                                                       ("multi_swe_bench_openhands", "multi_swe_bench", "3", "2,3"),
                                                       ("deep_swe_openhands", "deep_swe", "3", "2,3"),
-                                                      ("terminal_bench_2_openhands", "terminal_bench_2", "4", None)):
+                                                      ("terminal_bench_2_openhands", "terminal_bench_2", "3", "2,3")):
                 task = f"{prefix}_{agent_name}"
                 row = rows[task]
                 self.assertEqual((row["repeats"], row["metric"]), (rows[base]["repeats"], rows[base]["metric"]), task)
@@ -236,6 +240,7 @@ class SuiteTests(unittest.TestCase):
                     self.assertNotIn("--pass-at-k", flags, task)
                 self.assertEqual(flags[flags.index("--max-concurrency") + 1], "500", task)
                 self.assertEqual(flags[flags.index("--sandbox-storage-request") + 1], "500M", task)
+                self.assertEqual(flags[flags.index("--sandbox-cpu-request") + 1], "500m", task)
                 if agent_name == "codex":
                     self.assertIn("web_search=disabled", flags, task)
 

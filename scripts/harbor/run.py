@@ -208,6 +208,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "not a limit. --sandbox opensandbox only.",
     )
     p.add_argument(
+        "--sandbox-cpu-request",
+        help="CPU each sandbox requests, as a Kubernetes quantity (e.g. 500m): a request, not a limit "
+        "(the task's CPU limit stays unchanged). --sandbox opensandbox only.",
+    )
+    p.add_argument(
         "--model-tunnel",
         action="store_true",
         help="For an agent that runs inside the sandbox (OpenHands, ...): open a reverse tunnel from "
@@ -229,6 +234,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         args.pass_at_k = [int(k) for k in ks]
     if args.sandbox_storage_request and args.sandbox != "opensandbox":
         p.error("--sandbox-storage-request needs --sandbox opensandbox")
+    if args.sandbox_cpu_request and args.sandbox != "opensandbox":
+        p.error("--sandbox-cpu-request needs --sandbox opensandbox")
     if args.agent == "openhands":
         # Harbor's agent for openhands-ai up to 1.6.0, whose packages leak into the task's shell.
         p.error(f"run OpenHands with --agent {OPENHANDS}")
@@ -684,6 +691,8 @@ def harbor_env(args: argparse.Namespace) -> Dict[str, str]:
         env.setdefault("OPENSANDBOX_RUN_LABEL", f"harbor-{uuid.uuid4().hex[:12]}")
         if args.sandbox_storage_request:
             env["OPENSANDBOX_STORAGE_REQUEST"] = args.sandbox_storage_request
+        if args.sandbox_cpu_request:
+            env["OPENSANDBOX_CPU_REQUEST"] = args.sandbox_cpu_request
     return env
 
 
