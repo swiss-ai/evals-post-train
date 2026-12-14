@@ -22,7 +22,8 @@ IMAGE_REPOSITORY = "swiss-ai/evals-post-train-eval"
 REGISTRY = endpoint("ghcr")["registry"]  # configs/endpoints.json
 # What the image is built from: the paths of .github/workflows/eval-image.yml. A commit
 # that changes none of them runs in the image of the last one that did.
-IMAGE_INPUTS = ("containers/Dockerfile.eval", "containers/eval-image-inputs.txt", "requirements", "scripts/harbor/fetch_chisel.sh", ".github/workflows/eval-image.yml")
+# The pins of the repositories jobs fetch (scripts/common/pinned_repo.sh) are not: the image has none of them.
+IMAGE_INPUTS = ("containers/Dockerfile.eval", "containers/eval-image-inputs.txt", "requirements", ":(exclude)requirements/lm-eval-harness.txt", ":(exclude)requirements/apertus2.txt", "scripts/harbor/fetch_chisel.sh", ".github/workflows/eval-image.yml")
 # Runs an eval's command as its srun step: passes the step's SIGTERM on to all of its processes.
 FORWARD_TERM = REPO_ROOT / "scripts" / "direct_serving" / "forward_term.sh"
 # sbatch/srun that run in place, so lm-eval's launcher (which submits Slurm jobs) runs inline.
@@ -272,17 +273,6 @@ def run_calls(parallel: int, evals: list[str], serial_evals: list[str], first: i
     if serial_evals:
         calls.append(call(1, first + len(evals), list(serial_evals)))
     return "\n".join(calls)
-
-
-def after_calls(commands: list[str]) -> str:
-    """`commands` one after another in the eval image, once the evals are over: no preflight, and one that fails is
-    only reported, the job's status stays that of its evals."""
-    return "\n".join(
-        'srun --overlap --nodes=1 --ntasks=1 --nodelist="${nodes[0]}" --environment="$eval_edf" \\\n'
-        f"    bash -c {shlex.quote(eval_command(command))} \\\n"
-        f"    || echo {shlex.quote(f'warning: exited with an error after the evals: {command}')} >&2"
-        for command in commands
-    )
 
 
 def checked_image_commit(commit: str | None) -> str:

@@ -1,0 +1,19 @@
+{
+  "apertus-1.5-8b": {
+    "model_id": "swiss-ai/Apertus-v1.5-8B",
+    "sampling": "greedy",
+    "flags": {"lmms_eval": ["--max-new-tokens", "16384", "--seed", "1234"]},
+    "launch": {
+      "model_path": "/capstor/store/cscs/swissai/infra01/hf_models/models/swiss-ai/Apertus-v1.5-8B",
+      "environment": "containers/env_vllm_apertus1p5.toml",
+      "nodes": 1,
+      "time": "02:00:00",
+      "framework_args": ["--data-parallel-size", "4", "--max-model-len", "131072", "--gpu-memory-utilization", "0.6"]
+    }
+  },
+  "qwen3-vl-8b": {
+    "model_id": "Qwen/Qwen3-VL-8B-Instruct",
+    "sampling": "greedy",
+    "flags": {"lmms_eval": ["--max-new-tokens", "16384", "--seed", "1234"]}
+  }
+}

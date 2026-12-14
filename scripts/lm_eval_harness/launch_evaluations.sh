@@ -16,9 +16,15 @@
 #
 # Options:
 #   --name <name>        - Override the eval run name (default: auto-derived from model path)
+#   --model-id <owner/model> - Write Every Eval Ever records of the complete results in the job that ends
+#                          the run (docs/results.md); without it, a notice and no records.
 #   --task <task>         - Task name for 'single' mode (e.g. hellaswag, gsm8k_cot)
 #   --wandb-project <name> - Override the W&B project name (default: e-p-t-pool)
 #   --no-wandb           - Don't upload the results to W&B (exports WANDB_MODE=disabled)
+#   --meta <key=value>, --checkpoint-metadata <file>
+#                        - Optional arbitrary checkpoint metadata (repeatable --meta; numeric/bool/JSON
+#                          values keep their types): persisted to checkpoint_metadata.json in the run
+#                          output directory and logged to W&B (scripts/common/checkpoint_metadata.py)
 #   --chat-template      - Apply the chat template to every task (the default)
 #   --no-chat-template   - Apply it to none (base models)
 #   --chat-template-by-type - Generative tasks with the chat template, log-likelihood ones
@@ -59,6 +65,8 @@
 #   --api-request-timeout S - seconds of silence before a request is retried (default 3600).
 #                          Generations are streamed, so a long reply that keeps coming is not cut; once the
 #                          retries are used up the run fails and its results are lost
+#   --api-server-timeout S - ask the serving platform to allow S seconds for one request (header
+#                          X-Request-Timeout). Unset: the platform's own limit (15 min)
 #   --api-endpoint <e>   - 'auto' (default): generative tasks on /v1/chat/completions (the server
 #                          renders and parses), log-likelihood tasks on /v1/completions, and so tasks with an
 #                          answer prefill unless the server takes the reasoning back (see the docs);
@@ -149,6 +157,11 @@ source scripts/common/secrets.sh
 [[ -n "${CSCS_SERVING_API:-}" ]] && export CSCS_SERVING_API
 
 # --- Argument parsing ---
+LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
+# Only this launch's: its jobs inherit both (scripts/common/eee_export.sh), so none may come from the caller's shell.
+export EEE_MODEL_ID=""
+unset LAUNCH_SETTINGS CHECKPOINT_METADATA_JSON CHECKPOINT_METADATA_FILE
+CHECKPOINT_META_ARGS=()
 EVAL_MODE=""
 if (( $# > 0 )) && [[ "$1" != --* ]]; then
     EVAL_MODE=$1
@@ -172,6 +185,7 @@ API_REQUESTS_PER_MINUTE_FLAG=""
 API_MAX_RETRIES_FLAG=""
 API_NUM_CONCURRENT_FLAG=""
 API_REQUEST_TIMEOUT_FLAG=""
+API_SERVER_TIMEOUT_FLAG=""
 API_ENDPOINT_FLAG=""
 CHAT_FORMAT_FLAG="${CHAT_FORMAT:-}"
 PREFILL_MODE_FLAG=""
@@ -217,6 +231,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --model)        MODEL_PATH="$2";              shift 2 ;;
         --name)         MODEL_NAME="$2";              shift 2 ;;
+        --model-id)     EEE_MODEL_ID="$2";            shift 2 ;;
         --chunk-size)   EVAL_CHUNK_SIZE="$2";         shift 2 ;;
         --max-parallel) EVAL_MAX_PARALLEL="$2";       shift 2 ;;
         --max-retries)  EVAL_MAX_RETRIES="$2";        shift 2 ;;
@@ -238,6 +253,7 @@ while [[ $# -gt 0 ]]; do
         --api-max-retries) API_MAX_RETRIES_FLAG="$2"; shift 2 ;;
         --api-num-concurrent) API_NUM_CONCURRENT_FLAG="$2"; shift 2 ;;
         --api-request-timeout) API_REQUEST_TIMEOUT_FLAG="$2"; shift 2 ;;
+        --api-server-timeout) API_SERVER_TIMEOUT_FLAG="$2"; shift 2 ;;
         --api-endpoint) API_ENDPOINT_FLAG="$2";       shift 2 ;;
         --chat-format)  CHAT_FORMAT_FLAG="$2";        shift 2 ;;
         --prefill-mode) PREFILL_MODE_FLAG="$2";       shift 2 ;;
@@ -261,6 +277,7 @@ while [[ $# -gt 0 ]]; do
         --wandb-entity)  WANDB_ENTITY_FLAG="$2";        shift 2 ;;
         --wandb-project) WANDB_PROJECT_FLAG="$2";       shift 2 ;;
         --no-wandb)      export WANDB_MODE=disabled;    shift ;;
+        --meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         --account)       SBATCH_ACCOUNT_FLAG="$2";      shift 2 ;;
         --repeat-config) export EVAL_REPEAT_CONFIG="$2"; shift 2 ;;
         --repeats)       REPEATS_FLAG="$2"; shift 2 ;;
@@ -348,6 +365,10 @@ if [[ -n "${EVAL_INLINE_SLURM:-}" && "$EVAL_FAILURE_POLICY" != "fail-fast" ]]; t
     echo "Error: --failure-policy $EVAL_FAILURE_POLICY submits Slurm array jobs, which a direct-serving job runs in place; use fail-fast"
     exit 1
 fi
+if (( ${#CHECKPOINT_META_ARGS[@]} > 0 )); then
+    CHECKPOINT_METADATA_JSON=$(python3 -m scripts.common.checkpoint_metadata --format json "${CHECKPOINT_META_ARGS[@]}") || exit 1
+    export CHECKPOINT_METADATA_JSON
+fi
 
 # --- Resolve the flags together ---
 # What the thinking, repeats, chat-format, effort, endpoint and sampling flags mean together is resolved and checked by
@@ -355,7 +376,7 @@ fi
 # jobs) and the ambient variables they fall back to, and prints the shell statements that set what is used below and
 # export what the jobs read. Captured first, so a refused combination stops the launcher: `eval "$(...)"` would hide
 # the exit code. It must run before dispatch so the forced chat template reaches the run.
-LAUNCH_OUT=$(THINKING_UMBRELLA="$THINKING_UMBRELLA" ENABLE_THINKING_OVERRIDE="$ENABLE_THINKING_OVERRIDE" THINK_END_TOKEN="$THINK_END_TOKEN" THINK_START_TOKEN="$THINK_START_TOKEN" AUTODETECT_THINK_TOKENS="$AUTODETECT_THINK_TOKENS" TRACK_THINKING_METRICS="$TRACK_THINKING_METRICS" LOG_LENGTH_METRICS="$LOG_LENGTH_METRICS" REASONING_EFFORT="$REASONING_EFFORT" REPEATS_FLAG="$REPEATS_FLAG" REPEAT_METRIC_FLAG="$REPEAT_METRIC_FLAG" CHAT_FORMAT_FLAG="$CHAT_FORMAT_FLAG" PREFILL_MODE_FLAG="$PREFILL_MODE_FLAG" ANSWER_FRAME_FLAG="$ANSWER_FRAME_FLAG" CUSTOM_TOKENIZER="$CUSTOM_TOKENIZER" MAX_LENGTH="$MAX_LENGTH" BOS_FLAG="$BOS_FLAG" CHAT_TEMPLATE_OVERRIDE="$CHAT_TEMPLATE_OVERRIDE" API_ENDPOINT_FLAG="$API_ENDPOINT_FLAG" API_BASE_URL_FLAG="$API_BASE_URL_FLAG" API_MODEL_NAME_FLAG="$API_MODEL_NAME_FLAG" API_MAX_RETRIES_FLAG="$API_MAX_RETRIES_FLAG" API_NUM_CONCURRENT_FLAG="$API_NUM_CONCURRENT_FLAG" API_REQUEST_TIMEOUT_FLAG="$API_REQUEST_TIMEOUT_FLAG" API_REQUESTS_PER_MINUTE_FLAG="$API_REQUESTS_PER_MINUTE_FLAG" JUDGE_REQUESTS_PER_MINUTE_FLAG="$JUDGE_REQUESTS_PER_MINUTE_FLAG" SAMPLING_TEMPERATURE_FLAG="$SAMPLING_TEMPERATURE_FLAG" SAMPLING_TOP_P_FLAG="$SAMPLING_TOP_P_FLAG" SAMPLING_TOP_K_FLAG="$SAMPLING_TOP_K_FLAG" SAMPLING_MIN_P_FLAG="$SAMPLING_MIN_P_FLAG" SAMPLING_REPETITION_PENALTY_FLAG="$SAMPLING_REPETITION_PENALTY_FLAG" SAMPLING_PROFILE_FLAG="$SAMPLING_PROFILE_FLAG" SAMPLING_CONFIG_FLAG="$SAMPLING_CONFIG_FLAG" TRUST_REMOTE_CODE_FLAG="$TRUST_REMOTE_CODE_FLAG" MODEL_PATH="$MODEL_PATH" \
+LAUNCH_OUT=$(THINKING_UMBRELLA="$THINKING_UMBRELLA" ENABLE_THINKING_OVERRIDE="$ENABLE_THINKING_OVERRIDE" THINK_END_TOKEN="$THINK_END_TOKEN" THINK_START_TOKEN="$THINK_START_TOKEN" AUTODETECT_THINK_TOKENS="$AUTODETECT_THINK_TOKENS" TRACK_THINKING_METRICS="$TRACK_THINKING_METRICS" LOG_LENGTH_METRICS="$LOG_LENGTH_METRICS" REASONING_EFFORT="$REASONING_EFFORT" REPEATS_FLAG="$REPEATS_FLAG" REPEAT_METRIC_FLAG="$REPEAT_METRIC_FLAG" CHAT_FORMAT_FLAG="$CHAT_FORMAT_FLAG" PREFILL_MODE_FLAG="$PREFILL_MODE_FLAG" ANSWER_FRAME_FLAG="$ANSWER_FRAME_FLAG" CUSTOM_TOKENIZER="$CUSTOM_TOKENIZER" MAX_LENGTH="$MAX_LENGTH" BOS_FLAG="$BOS_FLAG" CHAT_TEMPLATE_OVERRIDE="$CHAT_TEMPLATE_OVERRIDE" API_ENDPOINT_FLAG="$API_ENDPOINT_FLAG" API_BASE_URL_FLAG="$API_BASE_URL_FLAG" API_MODEL_NAME_FLAG="$API_MODEL_NAME_FLAG" API_MAX_RETRIES_FLAG="$API_MAX_RETRIES_FLAG" API_NUM_CONCURRENT_FLAG="$API_NUM_CONCURRENT_FLAG" API_REQUEST_TIMEOUT_FLAG="$API_REQUEST_TIMEOUT_FLAG" API_SERVER_TIMEOUT_FLAG="$API_SERVER_TIMEOUT_FLAG" API_REQUESTS_PER_MINUTE_FLAG="$API_REQUESTS_PER_MINUTE_FLAG" JUDGE_REQUESTS_PER_MINUTE_FLAG="$JUDGE_REQUESTS_PER_MINUTE_FLAG" SAMPLING_TEMPERATURE_FLAG="$SAMPLING_TEMPERATURE_FLAG" SAMPLING_TOP_P_FLAG="$SAMPLING_TOP_P_FLAG" SAMPLING_TOP_K_FLAG="$SAMPLING_TOP_K_FLAG" SAMPLING_MIN_P_FLAG="$SAMPLING_MIN_P_FLAG" SAMPLING_REPETITION_PENALTY_FLAG="$SAMPLING_REPETITION_PENALTY_FLAG" SAMPLING_PROFILE_FLAG="$SAMPLING_PROFILE_FLAG" SAMPLING_CONFIG_FLAG="$SAMPLING_CONFIG_FLAG" TRUST_REMOTE_CODE_FLAG="$TRUST_REMOTE_CODE_FLAG" MODEL_PATH="$MODEL_PATH" \
     python3 -m scripts.lm_eval_harness.launch_args) || exit 1
 eval "$LAUNCH_OUT"
 
@@ -449,6 +470,7 @@ echo "  API:    ${API_BASE_URL} (model=${API_MODEL_NAME:-<from --model>})"
 echo "  API RPM: ${API_REQUESTS_PER_MINUTE:-unlimited}"
 echo "  API max retries: ${API_MAX_RETRIES:-3 (default)}, concurrent requests: ${API_NUM_CONCURRENT:-8 (default)}"
 echo "  API request timeout: ${API_REQUEST_TIMEOUT:-3600 (default)} s"
+echo "  API server timeout: ${API_SERVER_TIMEOUT:-unset}"
 case "$API_CHAT_ENDPOINT" in
     true) echo "  API endpoint: chat-completions" ;;
     false) echo "  API endpoint: completions" ;;
@@ -546,6 +568,9 @@ echo "  Chat:   $APPLY_CHAT_TEMPLATE"
 [[ -n "$MAX_LENGTH" ]] && echo "  Max length: $MAX_LENGTH"
 [[ -n "$HARNESS_BRANCH" ]] && echo "  Harness branch: $HARNESS_BRANCH"
 echo "  W&B:    $WANDB_ENTITY/$WANDB_PROJECT"
+if [[ -n "${CHECKPOINT_METADATA_JSON:-}" ]]; then
+    echo "  Meta:   $(python3 -m scripts.common.checkpoint_metadata --from-json "$CHECKPOINT_METADATA_JSON" --format summary)"
+fi
 echo "======================================"
 
 source scripts/lm_eval_harness/evaluation_orchestrator.sh

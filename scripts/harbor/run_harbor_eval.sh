@@ -11,7 +11,7 @@
 #   terminal_bench_2_1 Terminal-Bench 2.1, 89 tasks (Artificial Analysis's protocol: --attempts 3)
 #   terminal_bench_4   Terminal-Bench 4.0.0, 66 tasks
 #   deep_swe           DeepSWE v1.1, 113 tasks
-#   multi_swe_bench_openhands, deep_swe_openhands   The two above, under their own names for --agent openhands
+#   <bench>_{openhands,opencode,pi}  swe_bench, terminal_bench_2, multi_swe_bench and deep_swe under their own names for in-sandbox agents
 #   slop_code_bench    SlopCodeBench, 36 problems
 #   senior_swe_bench   Senior SWE-bench v2026.06, 50 public tasks (--sandbox docker or opensandbox, not
 #                       k8s: wildcard-hostname network allowlists, which a NetworkPolicy cannot
@@ -63,6 +63,8 @@
 #                               its reasoning_effort kwarg; they win over your own --agent-kwarg of the same name.
 #                               so terminus-2 knows a served model's context window.
 #   --name <name>              Run name (default: derived from --model).
+#   --model-id <owner/model>   Write Every Eval Ever records of the complete results when the run is over
+#                              (docs/results.md); without it, a notice and no records.
 #   --artifacts-dir <path>, --model-serve-id <id>  The run folder is <path>/<id> (scripts/common/artifacts.py).
 #   --out-dir <path>          Output dir (default: <run folder>/results/harbor/<name>): jobs/<benchmark>/ (Harbor's
 #                               trials) and summary.json.
@@ -81,6 +83,8 @@
 #                               internet (configs/agent_allowlists.json).
 #   --sandbox-storage-request <quantity>  --sandbox opensandbox: the ephemeral storage each
 #                               sandbox requests (e.g. 500M); a request, not a limit.
+#   --sandbox-cpu-request <quantity>      --sandbox opensandbox: the CPU each sandbox requests
+#                               (e.g. 500m); a request, not a limit (the task's CPU limit stays unchanged).
 #   --model-tunnel              An agent that runs inside the sandbox (OpenHands, ...) cannot reach the
 #   --chisel-dir <dir>          model on Clariden from Breithorn: open a reverse tunnel from every sandbox to
 #                               --api-base-url (chisel, scripts/harbor/model_tunnel.py; the node's client from
@@ -95,6 +99,10 @@
 #                               a W&B key is available, also when some trials were not scored
 #                               (n_errors > 0); not for --gold runs.
 #   --no-wandb                  Don't upload (also WANDB_MODE=disabled).
+#   --meta <key=value>, --checkpoint-metadata <file>
+#                               Optional arbitrary checkpoint metadata (repeatable --meta; numeric/bool/JSON
+#                               values keep their types): persisted to <out-dir>/checkpoint_metadata.json
+#                               and logged to W&B (scripts/common/checkpoint_metadata.py).
 #
 # Environment (keys also from scripts/secrets.env, see scripts/common/secrets.sh):
 #   TARGET_API_KEY   key for --api-base-url (default: the CSCS key for that URL,
@@ -140,11 +148,19 @@ GOLD=0
 API_BASE_URL=${API_BASE_URL:-""}
 NO_WANDB=0
 RUN_ARGS=()
+BENCHMARKS=""
+EEE_MODEL_ID=""
+LAUNCH_SETTINGS=""
+CHECKPOINT_META_ARGS=()
+CHECKPOINT_METADATA_JSON=""
+CHECKPOINT_METADATA_FILE=""
+LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
     case "$1" in
         --model) MODEL=$2; shift 2 ;;
         --name) NAME=$2; shift 2 ;;
+        --model-id) EEE_MODEL_ID=$2; shift 2 ;;
         --out-dir) WORK_DIR=$2; shift 2 ;;
         --artifacts-dir) export ARTIFACTS_DIR=$2; shift 2 ;;
         --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
@@ -154,12 +170,14 @@ while (( $# > 0 )); do
         --wandb-entity) WANDB_ENTITY=$2; shift 2 ;;
         --wandb-project) WANDB_PROJECT=$2; shift 2 ;;
         --no-wandb) NO_WANDB=1; shift ;;
-        --benchmark|--agent|--agent-kwarg|--agent-env|--agent-network|--limit|--task|--max-concurrency|--attempts|--pass-at-k|--timeout-multiplier|\
+        --benchmark) BENCHMARKS=$2; RUN_ARGS+=("$1" "$2"); shift 2 ;;
+        --agent|--agent-kwarg|--agent-env|--agent-network|--limit|--task|--max-concurrency|--attempts|--pass-at-k|--timeout-multiplier|\
         --temperature|--top-p|--top-k|--min-p|--repetition-penalty|--sampling-profile|--sampling-config)
             RUN_ARGS+=("$1" "$2"); shift 2 ;;
         --enable-thinking|--no-enable-thinking|--model-tunnel) RUN_ARGS+=("$1"); shift ;;
-        --chisel-dir|--sandbox-storage-request) RUN_ARGS+=("$1" "$2"); shift 2 ;;
+        --chisel-dir|--sandbox-storage-request|--sandbox-cpu-request) RUN_ARGS+=("$1" "$2"); shift 2 ;;
         --reasoning-effort) RUN_ARGS+=("$1" "$2"); shift 2 ;;
+        --meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) die "Unknown argument: $1 (see --help)" ;;
     esac
@@ -194,6 +212,9 @@ if [[ -z "$SANDBOX" ]]; then
 fi
 [[ "$SANDBOX" == docker || "$SANDBOX" == k8s || "$SANDBOX" == opensandbox ]] ||
     die "--sandbox must be docker, k8s or opensandbox, got: $SANDBOX"
+if (( ${#CHECKPOINT_META_ARGS[@]} > 0 )); then
+    CHECKPOINT_METADATA_JSON=$(python3 -m scripts.common.checkpoint_metadata --format json "${CHECKPOINT_META_ARGS[@]}") || exit 1
+fi
 
 NAME=${NAME:-$(echo "${MODEL:-gold}" | tr '/: ' '---')}
 ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "${MODEL:-gold}") || exit 1
@@ -236,6 +257,13 @@ else
 fi
 
 mkdir -p "$WORK_DIR"
+# Not for --gold: the reference solutions are no model's result.
+(( GOLD )) || LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$WORK_DIR" --framework harbor \
+    --tasks "$BENCHMARKS" --launcher scripts/harbor/run_harbor_eval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || exit 1
+if [[ -n "$CHECKPOINT_METADATA_JSON" ]]; then
+    CHECKPOINT_METADATA_FILE=$(python3 -m scripts.common.checkpoint_metadata \
+        --from-json "$CHECKPOINT_METADATA_JSON" --out-dir "$WORK_DIR" --format path) || exit 1
+fi
 CMD=("$PY" -m scripts.harbor.run "${MODEL_ARGS[@]}" --out-dir "$WORK_DIR" --sandbox "$SANDBOX"
      ${RUN_ARGS[@]+"${RUN_ARGS[@]}"})
 echo "Running: ${CMD[*]}"
@@ -257,9 +285,14 @@ if (( STATUS == 143 )); then
 fi
 echo "Done. Scores and run metadata: $WORK_DIR/summary.json"
 
+# shellcheck source=scripts/common/eee_export.sh
+source scripts/common/eee_export.sh
+eee_export "$PY"
+
 if (( WANDB_UPLOAD )) && [[ -f "$WORK_DIR/summary.json" ]]; then
     UPLOAD_CMD=("$PY" -m scripts.results.update_wandb_harbor --entity "$WANDB_ENTITY"
                 --project "$WANDB_PROJECT" --name "$NAME" --out-dir "$WORK_DIR")
+    [[ -n "$CHECKPOINT_METADATA_FILE" ]] && UPLOAD_CMD+=(--checkpoint-metadata "$CHECKPOINT_METADATA_FILE")
     echo ""
     echo "Uploading results to wandb"
     echo "Running: ${UPLOAD_CMD[*]}"

@@ -33,6 +33,7 @@ usage() {
     echo " API_NUM_CONCURRENT: Concurrent requests (default: 8)."
     echo " API_REQUESTS_PER_MINUTE: Optional endpoint-wide request limit for the benchmarked model."
     echo " API_MAX_RETRIES: Retries per request (default: 3)."
+    echo " API_SERVER_TIMEOUT: Seconds the serving platform should allow for one request (X-Request-Timeout; default: unset)."
     echo " API_REQUEST_TIMEOUT: Seconds to wait for one request before retrying it (default: 3600; lm-eval's own 300 cuts off long reasoning)."
     echo " JUDGE_REQUESTS_PER_MINUTE: Optional endpoint-wide request limit, applied separately to each judge model."
     echo " JUDGE_MODEL_PREFIX: Preferred host scope for judge model IDs (default: USER on a CSCS gateway, none elsewhere)."
@@ -132,10 +133,8 @@ load_prepared_eval_env() {
         return 1
     fi
     if [[ "${EVAL_ENV_KIND:-}" == "prebuilt" ]]; then
-        # Written by the launcher for EVAL_PREBUILT_ENV=1: the paths exist only
-        # inside the container, which checks them itself (LOAD_ENV_CMD below).
-        [[ -n "${EVAL_HARNESS_OVERLAY:-}" ]] \
-            || { EVAL_ENV_CHECK_ERROR="manifest has no EVAL_HARNESS_OVERLAY"; return 1; }
+        # Written by the launcher for EVAL_PREBUILT_ENV=1: the container fetches the
+        # harness at this commit itself (LOAD_ENV_CMD below).
         [[ -n "${EVAL_RESOLVED_HARNESS_REPO:-}" ]] \
             || { EVAL_ENV_CHECK_ERROR="manifest has no EVAL_RESOLVED_HARNESS_REPO"; return 1; }
         [[ "${EVAL_RESOLVED_HARNESS_COMMIT:-}" =~ ^[0-9a-f]{40}$ ]] \
@@ -203,6 +202,7 @@ API_MAX_RETRIES=${API_MAX_RETRIES:-3}
 # lm-eval's default 300s abandons and retries long reasoning (32k tokens on a busy
 # endpoint takes ~20-30 min). Only a ceiling -- a request returns as soon as it is done.
 API_REQUEST_TIMEOUT=${API_REQUEST_TIMEOUT:-3600}
+API_SERVER_TIMEOUT=${API_SERVER_TIMEOUT:-""}
 export JUDGE_REQUESTS_PER_MINUTE=${JUDGE_REQUESTS_PER_MINUTE:-""}
 # JUDGE_MODEL_PREFIX is not defaulted here: the harness prefixes $USER on a CSCS gateway by itself, and a
 # judge of your own is asked for under its plain name.
@@ -323,6 +323,12 @@ mkdir -p "$HARNESS_EVAL_DIR"
 # for Slurm). Nothing in the results pipeline reads it: the readers glob results_*.json and samples_*.jsonl.
 exec > >(tee -a "$HARNESS_EVAL_DIR/run.log") 2> >(tee -a "$HARNESS_EVAL_DIR/run.log" >&2)
 cp "$EVAL_RUN_CONFIG" "$HARNESS_EVAL_DIR/.eval-run-config.json"
+if [[ -n "${CHECKPOINT_METADATA_FILE:-}" && -f "$CHECKPOINT_METADATA_FILE" ]]; then
+    cp "$CHECKPOINT_METADATA_FILE" "$HARNESS_EVAL_DIR/checkpoint_metadata.json"
+elif [[ -n "${CHECKPOINT_METADATA_JSON:-}" ]]; then
+    python3 -m scripts.common.checkpoint_metadata --from-json "$CHECKPOINT_METADATA_JSON" \
+        --out-dir "$HARNESS_EVAL_DIR" --format path >/dev/null
+fi
 
 # What job_settings.py has to say about the run (the raised budget, the tokenizer, the sampling): printed here so
 # it is kept with the results. GEN_KWARGS (its --gen_kwargs) updates every task's YAML.
@@ -366,29 +372,37 @@ fi
 echo "Using lm-evaluation-harness: $EVAL_RESOLVED_HARNESS_REPO@$EVAL_RESOLVED_HARNESS_COMMIT"
 
 if [[ "${EVAL_ENV_KIND:-}" == "prebuilt" ]]; then
-# EVAL_PREBUILT_ENV=1: the container (containers/Dockerfile.eval) already has
-# every package and the pinned harness. Check it, never install: a mismatch means the job runs
-# in an image built from a different commit.
+# EVAL_PREBUILT_ENV=1: the container (containers/Dockerfile.eval) already has every package; the
+# harness (at the manifest's commit) and, for --chat-format apertus2 only, apertus-common (at
+# requirements/apertus2.txt's) are fetched once per commit (scripts/common/pinned_repo.sh) and unpacked
+# on the node. Nothing else is installed.
+FETCH_APERTUS_COMMON=""
+IMPORT_APERTUS_COMMON=""
+if [[ "${CHAT_FORMAT:-}" == "apertus2" ]]; then
+    FETCH_APERTUS_COMMON="
+pinned_requirement '$PWD/requirements/apertus2.txt' apertus_common || exit 1
+apertus_common_dir=\$PINNED_REPO_DIR
+trap 'rm -rf \"\$harness_dir\" \"\$apertus_common_dir\"' EXIT
+export PYTHONPATH=\$apertus_common_dir:\$PYTHONPATH
+echo apertus_common_path=\$apertus_common_dir"
+    IMPORT_APERTUS_COMMON=", apertus_common"
+fi
 LOAD_ENV_CMD="
 echo Container entered: \$(date -Is)
 # lm-eval's packages are in the image's venv, first on PATH by the image's ENV. Not every runtime
 # applies that (enroot/pyxis keep the base image's PATH, so python is the image's own, without them).
 export PATH=\"\${LM_EVAL_VENV:-/opt/lm-eval-venv}/bin:\$PATH\"
-if [[ ! -f '$EVAL_HARNESS_OVERLAY/.complete' || ! -d '$EVAL_HARNESS_OVERLAY/lm_eval' ]]; then
-    echo 'EVAL_PREBUILT_ENV=1, but this container has no harness at $EVAL_HARNESS_OVERLAY. Use the image built from this commit (containers/Dockerfile.eval).' >&2
-    exit 1
-fi
-container_harness_commit=\$(cat '$EVAL_HARNESS_OVERLAY/.commit' 2>/dev/null || true)
-if [[ \"\$container_harness_commit\" != '$EVAL_RESOLVED_HARNESS_COMMIT' ]]; then
-    echo \"The container's harness is $EVAL_RESOLVED_HARNESS_REPO@\$container_harness_commit, but this run's manifest pins $EVAL_RESOLVED_HARNESS_COMMIT. Use the image built from this commit.\" >&2
-    exit 1
-fi
-export PYTHONPATH='$EVAL_HARNESS_OVERLAY'\${PYTHONPATH:+:\$PYTHONPATH}
-if ! python -c 'import accelerate, datasets, transformers, wandb, lm_eval, apertus_common'; then
+source '$PWD/scripts/common/pinned_repo.sh'
+pinned_repo '$EVAL_RESOLVED_HARNESS_REPO' '$EVAL_RESOLVED_HARNESS_COMMIT' lm_eval || exit 1
+harness_dir=\$PINNED_REPO_DIR
+trap 'rm -rf \"\$harness_dir\"' EXIT
+export PYTHONPATH=\$harness_dir\${PYTHONPATH:+:\$PYTHONPATH}
+$FETCH_APERTUS_COMMON
+if ! python -c 'import accelerate, datasets, transformers, wandb, lm_eval$IMPORT_APERTUS_COMMON'; then
     echo 'EVAL_PREBUILT_ENV=1, but this container is missing evaluation packages (import check above).' >&2
     exit 1
 fi
-echo Evaluation environment activated: \$(date -Is) prebuilt=true harness_path='$EVAL_HARNESS_OVERLAY'
+echo Evaluation environment activated: \$(date -Is) prebuilt=true harness_path=\$harness_dir
 "
 else
 LOAD_ENV_CMD="
@@ -567,7 +581,9 @@ cd $PWD && python -m scripts.results.merge_split_results --split_dirs$PASS_DIRS 
 fi
 
 # Environment preparation happens once in a dependency job. This duration is
-# therefore evaluation-only and remains meaningful when results are aggregated.
+# therefore evaluation-only and remains meaningful when results are aggregated; in the
+# prebuilt image it includes unpacking the harness (seconds), and the first job on a new
+# harness commit also its fetch (~20 s).
 START_TIME=$(date +%s)
 echo "Starting evaluation timing: $(date -Is)"
 
@@ -613,6 +629,15 @@ echo "Evaluation time: ${DURATION} seconds ($(($DURATION / 60)) minutes and $(($
 # Goodbye.
 echo "Evaluation finished"
 
+# A run that is not a chunk ends here, with no aggregation job: this launch's Every Eval Ever records
+# (scripts/common/eee_export.sh; LAUNCH_SETTINGS and EEE_MODEL_ID come from the launcher), before the
+# upload, which may fail.
+if [[ "$EVAL_CHUNKED" != "true" ]]; then
+    srun -ul --mpi=pmix --environment="$BASE_CONTAINER_ENV" bash -c \
+        "cd $PWD && source scripts/common/eee_export.sh && eee_export python" ||
+        echo "WARNING: the Every Eval Ever export did not run; the results are not affected." >&2
+fi
+
 if [[ "$EVAL_CHUNKED" == "true" ]]; then
     echo "Chunk job done. Skipping W&B upload; the controller will aggregate completed chunks."
     echo "Results in: $HARNESS_EVAL_DIR"
@@ -621,6 +646,9 @@ elif [[ "${WANDB_MODE:-}" == disabled || -z "${WANDB_API_KEY:-}" ]]; then
 else
     echo "Uploading results to wandb"
     WANDB_CMD="cd $PWD && python -m scripts.results.update_wandb_alignment --entity $WANDB_ENTITY --project $WANDB_PROJECT --logs_root $HARNESS_EVAL_DIR --name $NAME --main_metrics $TABLE_METRICS --eval_duration $DURATION"
+    if [[ -f "$HARNESS_EVAL_DIR/checkpoint_metadata.json" ]]; then
+        WANDB_CMD="$WANDB_CMD --checkpoint-metadata '$HARNESS_EVAL_DIR/checkpoint_metadata.json'"
+    fi
     echo "Running command to upload results to wandb:"
     echo "$WANDB_CMD"
     # Run in the evaluation environment, like the evaluation itself: the container's own python has no wandb.

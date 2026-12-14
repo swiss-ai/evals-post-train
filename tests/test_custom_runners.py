@@ -76,7 +76,14 @@ class RetrievalDefaultTest(unittest.TestCase):
                 env={"PATH": "/usr/bin:/bin", "HOME": d, "EVAL_PREBUILT_ENV": "1",
                      "TAU2_UPSTREAM_DIR": str(root), "TAU2_UPSTREAM_REF_FILE": str(ref)},
             )
+            self.launches = [json.loads(p.read_text()) for p in Path(d, "work/launch_settings").glob("*.json")]
             return Path(d, "args").read_text().split()
+
+    def test_the_launch_saves_its_settings_with_the_results(self):
+        self._tau2_args("retail", "--num-trials", "4")
+        (saved,) = self.launches
+        self.assertEqual((saved["framework"], saved["tasks"]), ("tau2", ["retail"]))
+        self.assertEqual(saved["argv"][-2:], ["--num-trials", "4"])
 
     def test_banking_defaults_to_the_offline_bm25(self):
         args = self._tau2_args("banking_knowledge")

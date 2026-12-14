@@ -11,6 +11,7 @@ Results are uploaded to W&B after evaluation completes (or after aggregation for
 - **`main_results`** table: summary metrics specified in the `*_main_table.txt` config
 - **Flat metrics**: all task metrics logged as `task_name/metric_name`
 - **`eval_duration`**: evaluation-only runtime for a direct/fail-fast evaluation; chunk aggregation sums the runtimes recorded by completed chunks (an explicit `EVAL_DURATION` overrides this for legacy recovery)
+- **Checkpoint metadata** (optional, [checkpoint-metadata.md](checkpoint-metadata.md)): when `--meta key=value` or `--checkpoint-metadata <file>` is passed (or persisted in `checkpoint_metadata.json`), all provided fields are recorded in `wandb.config`, and all numeric fields are also logged to `wandb.log` and `wandb.summary`
 
 Because *every* flat metric is uploaded, not just the `*_main_table.txt` subset, the
 [thinking metrics](lm-eval-harness.md#thinking--reasoning-metrics) reach W&B as `task_name/thinking_format_correct`
@@ -75,7 +76,7 @@ python -m scripts.results.update_wandb_all_models \
   --logs_root /path/to/eval-logs
 ```
 
-To upload a finished Inspect AI, Harbor or EvalScope run afterwards (e.g. one run with `--no-wandb`), run the framework's module from that framework's environment: `scripts.results.update_wandb_inspect`, `update_wandb_harbor` or `update_wandb_evalscope` (see [inspect-ai.md](inspect-ai.md), [harbor.md](harbor.md), [evalscope.md](evalscope.md)).
+To upload a finished Inspect AI, Harbor or EvalScope run afterwards (e.g. one run with `--no-wandb`), run the framework's module from that framework's environment: `scripts.results.update_wandb_inspect`, `update_wandb_harbor` or `update_wandb_evalscope` (see [inspect-ai.md](inspect-ai.md), [harbor.md](harbor.md), [evalscope.md](evalscope.md)). Every uploader auto-discovers `checkpoint_metadata.json` in the run output directory and also accepts `--meta key=value` and `--checkpoint-metadata <path>` ([checkpoint-metadata.md](checkpoint-metadata.md)).
 
 ---
 
@@ -99,44 +100,59 @@ The binary metrics used for correctness classification are defined in `BINARY_ME
 
 ## Every Eval Ever and Hugging Face exports
 
-### A suite run
+### Launched runs
 
-A [`suites serve` or `evaluate`](suites.md) job runs this itself after a setup's rows, with the setup's `model_id`.
-By hand, e.g. after `suites run`:
+Every launcher saves what it was given in its output folder, before the run starts:
+`launch_settings/<time>.json` holds the framework, the tasks, the launcher and its command line, the judge settings
+it read from the environment (`JUDGE_API_BASE`, `HARMBENCH_JUDGE_MODEL`, ...; `RESULT_ENV` in
+`scripts/common/launch_settings.py`) and the repo's commit. Values on the command line that look like secrets
+are replaced: of `KEY=VALUE` and of JSON `"KEY": "VALUE"`, where the key ends in key, token, secret or password
+(`OPENAI_API_KEY`, `HF_TOKEN`, `api_key`; not `max_tokens`). lm-eval's output folder is
+`results/lm_eval/<entity>/<project>/<name>/`, shared by the runs of a model, so it holds every launch's settings.
+Harbor and EvalScope `--gold` runs and lm-eval `--debug` runs save none.
+
+Given `--model-id <owner/model>` (the model's Hugging Face id), every launcher turns the complete results of its own
+launch into EEE records when the run is over, with what the launch was given; without it, the launcher prints a
+notice and writes none. lm-eval does it in the job that finishes the run (the aggregation job, or the evaluation job
+itself with `--failure-policy fail-fast`). [Suite](suites.md) rows get their setup's `model_id`. A failed export is a
+warning and leaves the run's status. Only a result of this launch is exported: when its run failed, an earlier
+launch's complete result of the task is not taken for its own. A result belongs to the last launch of its task
+before it was written, so two launches of one task into one folder at the same time cannot be told apart. An lm-eval
+launch that resumes counts the complete results it takes over from earlier launches as its own; it takes over only
+results of the same run configuration. By hand, of one launch or of every launch in a folder
+(a run folder, or one launch's output folder):
 
 ```bash
-python scripts/results/export_eval_results.py suite apertus2/chonk/posttrain/sft \
-  --setup chonk-lc-131k-v0.3-iter_0017903 \
-  --run-dir <artifacts dir>/<served name> \
-  --model-id swiss-ai/<model>
+python scripts/results/export_eval_results.py launch <out dir>/launch_settings/<time>.json --model-id swiss-ai/<model>
+python scripts/results/export_eval_results.py launches <artifacts dir>/<served name> --model-id swiss-ai/<model>
 ```
 
-The records go to a new `eee_export/<time>/` in the run folder, so under the suite's `artifacts_dir`. Each [suite](suites.md) row with a complete result in the [run folder](artifacts.md) becomes an export of its own in
-`eee_export/<time>/<task>/` (lm-eval, Inspect, Harbor, BFCL and tau2 rows; reading Inspect logs needs `inspect_ai`).
-The row's suite settings are in `source_metadata.additional_details` (`suite_*`: setup, launcher flags, repeats,
-sampling profile, judge settings, serving). Rows without a complete result are listed and left out: no result, a
-`--limit` run, an unfinished one, one with unscored trials, tasks or samples, or one with failed requests (BFCL:
-a context overflow or a refused tool call is the model's failure and counts). Which Harbor trials are unscored is
-[the runner's rule](harbor.md).
+The records go to a new `eee_export/<time>/` in the launch's output folder (or the folder given), one export a task in
+`eee_export/<time>/<framework>/<task>/` (lm-eval, Inspect, Harbor, BFCL, tau2, EvalScope and lmms-eval tasks; reading
+Inspect logs needs `inspect_ai`). A task is its framework's: Harbor's and EvalScope's `swe_bench` are exported apart,
+EvalScope's records named `evalscope_<task>` (tau2's `tau2_<domain>`). The launch's settings are
+in `source_metadata.additional_details`: `launch_framework`, `launch_tasks`, `launch_command` (the launcher and its
+arguments), `launch_env` and `launch_commit`. Each result gets the settings of the last launch of its task in its
+output folder before the result was written; a result without one is left out, as are those of runs from before
+launch settings were saved. Tasks without a complete result are listed and left out: no result, a `--limit` run, an
+unfinished one, one with unscored trials, tasks or samples, or one with failed requests (BFCL: a context overflow or
+a refused tool call is the model's failure and counts). Which Harbor trials are unscored is
+[the runner's rule](harbor.md); an EvalScope run counts with no `evaluation_errors` ([evalscope.md](evalscope.md)), an
+lmms-eval run when its `summary.json` was written, which the runner does only for a run with every request answered
+([lmms-eval.md](lmms-eval.md)).
 LTB, MultiJail and SimpleQA are never exported: their scorers count a judge reply they cannot use against the model,
 and the results do not show it. A tau2 `--limit` run is recognised by the `<run name>.limit` file its launcher writes.
-Of several results of a row the newest is taken.
+Of several complete results of a task (also in several output folders) the newest is taken.
+A `launches` export holds every complete result of the folder, not only one launch's, so publish from the newest one.
 
 In every EEE record, paths on the cluster or a laptop are cut to their last part and internal hosts are replaced.
 Look a record over before publishing it all the same.
-
-The settings are those saved by the last launch before the result was written (`suite_settings/<task>/<time>.json`,
-written by `suites run`, `serve` and `evaluate` without `--limit`); a result without them is left out, so only runs
-launched from a suite are published. Nothing runs the export
-after an evaluation; call it by hand.
-
-Runs from before the [current layout](artifacts.md) (`<framework>/<served name>/`) are not found.
 
 ### One lm-eval run
 
 Completed lm-evaluation-harness runs can be converted into:
 
-- [Every Eval Ever (EEE)](https://huggingface.co/datasets/evaleval/EEE_datastore) schema `0.2.2` aggregate records
+- [Every Eval Ever (EEE)](https://huggingface.co/datasets/evaleval/EEE_datastore) schema `0.3.0` aggregate records
 - optional EEE instance-level JSONL records from lm-eval sample logs
 - reviewable Hugging Face `.eval_results/*.yaml` previews for registered Hub benchmarks
 
@@ -211,8 +227,12 @@ the source links will not resolve yet.
 ### Validate and review
 
 ```bash
-# Check generated records, instance checksums, and expected files.
+# Check generated records, instance checksums, expected files, and (when installed) the official every_eval_ever validator.
 python scripts/results/export_eval_results.py validate \
+  eval-results/Apertus-release-2026-07
+
+# Require the official every_eval_ever validator (fails if not installed; set EEE_VALIDATOR or install requirements/eee-runtime.lock).
+python scripts/results/export_eval_results.py validate --official \
   eval-results/Apertus-release-2026-07
 
 # Verify EEE collection names and Hugging Face benchmark task IDs remotely.
@@ -229,10 +249,18 @@ The export manifest (`manifest.yaml`, containing JSON-compatible YAML) lists:
 
 The manifest is YAML because the official EEE validator treats every `.json`
 file recursively as an aggregate `EvaluationLog`; this way the complete output
-directory holds no other `.json`. `every_eval_ever validate` (0.3.0) takes files,
-not directories: `find <output dir> -name '*.json' -print0 | xargs -0 every_eval_ever validate`. The local
+directory holds no other `.json`. Every export (`export`, `launch`, `launches`) and `validate` automatically runs
+the official `every_eval_ever validate` (0.3.0) over every generated `.json` and `_samples.jsonl` file whenever the
+validator is available: baked into the prebuilt eval image (`EEE_VALIDATOR=/opt/eee-venv/bin/every_eval_ever`),
+on `PATH`, or cached once from `requirements/eee-runtime.lock` by `scripts/common/eee_export.sh` outside the prebuilt
+image. Any error or warning fails the export/validation step (leaving a launcher run's own status unaffected). By hand,
+`every_eval_ever validate` takes files, not directories, and checks that each path is
+`data/<benchmark>/<developer>/<model>/<uuid>.json`, as in the EEE datastore: run it from the `eee/`
+folder that holds `data/` (one per task of an export), as in
+`cd <task export>/eee && find data \( -name '*.json' -o -name '*.jsonl' \) -print0 | xargs -0 every_eval_ever validate`
+(the `.jsonl` files are lm-eval's sample rows). The local
 validator still accepts legacy exports containing `manifest.json`, and
-re-exporting migrates that file to `manifest.yaml`.
+re-exporting migrates that file to `manifest.yaml`. Records of an older schema than `0.3.0` fail it: re-export them.
 
 Every task with numeric results is exported. Use `--strict-mappings` to require a reviewed mapping for every numeric task instead of using the fallback described below.
 

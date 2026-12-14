@@ -2,9 +2,9 @@
 
 import os
 
-from scripts.common import artifacts
+from scripts.common import artifacts, checkpoint_metadata as ckpt_meta
 from scripts.common.suites.flags import flags_for, sampling_for
-from scripts.common.suites.settings import save_settings
+from scripts.common.suites.schema import setup
 
 HELPER_URL = "{helper_url}"
 JUDGE_URL = "{judge_url}"
@@ -13,14 +13,14 @@ JUDGE_URL = "{judge_url}"
 class Runner:
     """How a suite row becomes one command of a framework's runner.
 
-    Every runner takes --model, --api-base-url and --limit, and all but tau2 take --wandb-project/--no-wandb.
+    Every runner takes --model, --api-base-url and --limit, and all but tau2 and lmms_eval take --wandb-project/--no-wandb.
     What differs is data, kept here and nowhere else:
       script, sbatch  the runner, and whether the row is `sbatch script` (qos and partition as --qos=x before
                       the script) or `bash script <subcommand>` (a login-node launcher that submits its own
                       jobs: qos and partition as --qos x at the end);
       task_flag       how the benchmark is named there, and task_value what it is called;
       out_flag        where the row's results go (lm_eval's sit under the W&B project: none);
-      wandb           whether it uploads to W&B (tau2 prints its summary instead);
+      wandb           whether it uploads to W&B (tau2 and lmms_eval print their summary instead);
       parallel        whether a serving job may run this row beside others (`suites serve`): lm_eval and inspect do;
                       the agentic and sandboxed ones run one after another, after those;
       sampling_profile, api_model_name   the flags only some runners take."""
@@ -50,11 +50,13 @@ RUNNERS = {
     "bfcl": Runner("scripts/custom/run_bfcl.sbatch", "--version", task_value=lambda task: task.removeprefix("bfcl_"),
                    sampling_profile=True),
     "tau2": Runner("scripts/custom/run_tau2_bench.sbatch", "--domain", wandb=False, sampling_profile=True),
+    "lmms_eval": Runner("scripts/lmms_eval/run_lmms_eval.sbatch", "--task", wandb=False, sampling_profile=True),
 }
 
 
 def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, no_wandb=False,
-             qos=None, partition=None, fetch=False, helper_url=None, artifacts_dir=None, judge_url=None):
+             qos=None, partition=None, fetch=False, helper_url=None, artifacts_dir=None, judge_url=None,
+             checkpoint_metadata=None):
     """One launch per (model, benchmark), models in the order given, benchmarks in table order.
 
     `models` maps a setup name to the name the model is served under. Every launch is its own Slurm job (lm_eval:
@@ -68,11 +70,13 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
     A flag may carry `{helper_url}`: the endpoint of a helper model launched alongside (tau2's simulated user
     and judge), which the caller names with helper_url. A row's env may carry `{judge_url}`: the endpoint of the
     judge model its scorer calls, likewise served by a job of its own, which the caller names with judge_url.
-    fetch=True is for commands about to be submitted: it downloads a pinned tokenizer and, without a limit (those
-    results are never exported), saves each row's suite settings in its run folder.
+    A setup's model_id goes to every launch as --model-id, so that each writes the Every Eval Ever records of its
+    complete results when it is over (docs/results.md).
+    fetch=True is for commands about to be submitted: it downloads a pinned tokenizer.
     Returns [{"setup", "label", "framework", "run_dir", "argv"}]."""
     scheduling = {"flags": (["--qos", qos] if qos else []) + (["--partition", partition] if partition else []),
                   "equals": ([f"--qos={qos}"] if qos else []) + ([f"--partition={partition}"] if partition else [])}
+    meta_flags = ckpt_meta.to_cli_args(ckpt_meta.validate(checkpoint_metadata)) if checkpoint_metadata else []
     root = artifacts.artifacts_dir(artifacts_dir or suite.get("artifacts_dir"), below=suite["name"])
     rows = []
     for setup_name, served in models.items():
@@ -94,6 +98,8 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
                     raise ValueError(f"{bench['label']} needs the endpoint of its judge model: pass --judge-url")
                 env = {k: v.replace(JUDGE_URL, judge_url) for k, v in env.items()}
             rest = ["--model", served]
+            if setup(suite, setup_name).get("model_id"):
+                rest += ["--model-id", setup(suite, setup_name)["model_id"]]
             if api_base_url:
                 rest += ["--api-base-url", api_base_url]
             if limit:
@@ -104,6 +110,8 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
                 rest += ["--api-model-name", api_model_name or served]
             if runner.sampling_profile:
                 rest += ["--sampling-profile", sampling_for(suite, setup_name, bench["task"])]
+            if meta_flags:
+                rest += meta_flags
             rest += ["--artifacts-dir", root, "--model-serve-id", serve_id]
             if runner.out_flag:
                 rest += [runner.out_flag, f"{run_dir}/results/{framework}/{bench['task']}"]
@@ -112,7 +120,5 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
             if env:
                 # The row's judge settings (not secrets): `env` sets them for the launcher, whose Slurm jobs inherit them.
                 argv = ["env", *(f"{k}={v}" for k, v in env.items()), *argv]
-            if fetch and not limit:
-                save_settings(run_dir, suite, setup_name, bench)
             rows.append({"setup": setup_name, "label": bench["label"], "framework": framework, "run_dir": run_dir, "argv": argv})
     return rows

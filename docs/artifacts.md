@@ -6,9 +6,10 @@ Everything of one served model is in one folder:
 <artifacts dir>/<model serve id>/
 ├── logs/<job id>/                  Slurm output of the job; of a direct-serving job also the server's logs,
 │                                   its endpoint_url, the submitted job.sh and the eval image's file
-├── results/<framework>/<run>/      each framework's own output, which resuming reads
-├── suite_settings/<task>/<time>.json   a suite row's settings at each launch, for the EEE export (results.md)
-└── eee_export/<time>/<task>/       Every Eval Ever records, when exported (results.md)
+└── results/<framework>/<run>/      each framework's own output, which resuming reads
+    ├── checkpoint_metadata.json    optional checkpoint metadata, when provided (checkpoint-metadata.md)
+    ├── launch_settings/<time>.json what each launch there was given, for the EEE export (results.md)
+    └── eee_export/<time>/<framework>/<task>/   its Every Eval Ever records, with --model-id (results.md)
 ```
 
 | | Chosen by, first match wins |

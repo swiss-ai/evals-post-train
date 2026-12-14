@@ -6,10 +6,10 @@ import shlex
 import subprocess
 import sys
 
-from scripts.common import artifacts
+from scripts.common import artifacts, checkpoint_metadata as ckpt_meta
 from scripts.common.suites.flags import flags_for, sampling_for
 from scripts.common.suites.runners import HELPER_URL, JUDGE_URL, commands
-from scripts.common.suites.serve import check_frameworks, eval_commands, evaluate_argv, export_command, job_argv
+from scripts.common.suites.serve import check_frameworks, eval_commands, evaluate_argv, job_argv
 from scripts.common.suites.schema import REPO_ROOT, launch_for, load, served_name, setup, suite_names
 
 
@@ -35,6 +35,7 @@ def _job_options(parser, time):
     parser.add_argument("--judge-url", help="endpoint of the judge model of the rows whose env says {judge_url}")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--no-wandb", action="store_true")
+    ckpt_meta.add_cli_args(parser, include_file=True)
     parser.add_argument("--partition")
     parser.add_argument("--qos")
     parser.add_argument("--time", help=time)
@@ -51,17 +52,10 @@ def _check_rows(args):
 
 def _rows(suite, args, setup_name, served, exclusive=()):
     """The setup's eval commands that `args` select: (parallel-safe, one at a time, of the `exclusive` frameworks)."""
+    metadata = ckpt_meta.from_cli_args(args)
     return eval_commands(suite, setup_name, served, args.framework, args.task, args.limit, args.no_wandb,
                          args.helper_url, fetch=args.submit, exclusive=exclusive, artifacts_dir=args.artifacts_dir,
-                         judge_url=args.judge_url)
-
-
-def _export(suite, args, setup_name, served):
-    """The setup's export_command, saying so when a full run will have none."""
-    command = export_command(suite, args.suite, setup_name, served, args.limit, args.artifacts_dir)
-    if not command and not args.limit:
-        print(f"{setup_name} has no model_id: no EEE export after its rows", file=sys.stderr)
-    return command
+                         judge_url=args.judge_url, checkpoint_metadata=metadata)
 
 
 def _run(what, argv, **kwargs):
@@ -72,15 +66,25 @@ def _run(what, argv, **kwargs):
     return done
 
 
+def _launch(args, rows):
+    """Print `suites run`'s rows, and start them with --submit."""
+    for row in rows:
+        print(shlex.join(row["argv"]), flush=True)
+        if args.submit:
+            os.makedirs(os.path.join(row["run_dir"], "logs"), exist_ok=True)
+            done = subprocess.run(row["argv"], cwd=REPO_ROOT)
+            if done.returncode:
+                raise ValueError(f"{row['setup']} / {row['label']} failed ({done.returncode}); the later launches were not started")
+
+
 def _serving_job(suite, args, name):
     """One setup's serving job: (what it does, its command)."""
     served = args.served_name or served_name(suite, name)
     parallel = None if args.serve_only else args.parallel or setup(suite, name).get("launch", {}).get("parallel", 1)
     evals, serial, _ = ([], [], []) if args.serve_only else _rows(suite, args, name, served)
     what = "only serving" if args.serve_only else f"{len(evals)} evals up to {parallel} at a time, then {len(serial)} one at a time"
-    after = None if args.serve_only else _export(suite, args, name, served)
     return what, job_argv(args.suite, name, served, evals, parallel, args.partition, args.qos, args.time,
-                          args.job_name, args.submit, serial, args.serve_only, args.artifacts_dir, after)
+                          args.job_name, args.submit, serial, args.serve_only, args.artifacts_dir)
 
 
 def _serve(args):
@@ -95,7 +99,10 @@ def _serve(args):
         raise ValueError("--setup: each setup once")
     if args.served_name and (len(args.setup) > 1 or args.serve_only):
         raise ValueError("--served-name goes with one setup and its own rows; `evaluate` calls a model by its setup's name")
-    if args.serve_only and (args.framework or args.task or args.parallel or args.helper_url or args.judge_url or args.limit or args.no_wandb):
+    if args.serve_only and (
+        args.framework or args.task or args.parallel or args.helper_url or args.judge_url or args.limit or args.no_wandb
+        or args.meta or args.checkpoint_metadata is not None
+    ):
         raise ValueError("--serve-only runs no rows: give the row options to `evaluate`")
     _check_rows(args)
     jobs = {name: _serving_job(suite, args, name) for name in args.setup}  # all of them before the first submission
@@ -151,9 +158,8 @@ def _evaluate(args):
     servers = [(job_id, *_rows(suite, args, name, name, exclusive)) for name, job_id in attached.items()]
     root = artifacts.artifacts_dir(args.artifacts_dir or suite.get("artifacts_dir"), below=suite["name"])
     mounts = [launch["model_path"] for launch in launches.values()]
-    exports = {job_id: _export(suite, args, name, name) for name, job_id in attached.items()}
     argv = evaluate_argv(servers, parallel, mounts, args.partition, args.qos, args.time, args.job_name,
-                         args.cancel_servers, args.submit, root, {job: command for job, command in exports.items() if command})
+                         args.cancel_servers, args.submit, root)
     count = sum(len(rows) for _, *kinds in servers for rows in kinds)
     print(f"1 eval job for {len(servers)} server{'s' * (len(servers) != 1)}: {count} evals, up to {parallel} "
           "at a time against each", file=sys.stderr)
@@ -186,6 +192,7 @@ def main(argv=None):
     run_p.add_argument("--judge-url", help="endpoint of the judge model of the rows whose env says {judge_url}, served by a job of its own")
     run_p.add_argument("--limit", type=int)
     run_p.add_argument("--no-wandb", action="store_true")
+    ckpt_meta.add_cli_args(run_p, include_file=True)
     run_p.add_argument("--qos")
     run_p.add_argument("--partition")
     run_p.add_argument("--artifacts-dir", help="where the run folders go (default: the suite's artifacts_dir, else a folder named after the suite under ARTIFACTS_DIR or the default one)")
@@ -240,18 +247,13 @@ def main(argv=None):
                     raise ValueError(f"--model must be SETUP=SERVED_NAME, once per setup (got {item!r})")
                 setup(suite, setup_name)
                 models[setup_name] = served
+            metadata = ckpt_meta.from_cli_args(args)
             rows = commands(suite, models, args.api_base_url, args.api_model_name, args.limit, args.no_wandb,
                             args.qos, args.partition, fetch=args.submit, helper_url=args.helper_url, judge_url=args.judge_url,
-                            artifacts_dir=args.artifacts_dir)
+                            artifacts_dir=args.artifacts_dir, checkpoint_metadata=metadata)
             print(f"{len(rows)} launches: {len(models)} model{'s' * (len(models) != 1)} x "
                   f"{len(suite['benchmarks'])} benchmarks", file=sys.stderr)
-            for row in rows:
-                print(shlex.join(row["argv"]))
-                if args.submit:
-                    os.makedirs(os.path.join(row["run_dir"], "logs"), exist_ok=True)
-                    done = subprocess.run(row["argv"], cwd=REPO_ROOT)
-                    if done.returncode:
-                        raise ValueError(f"{row['setup']} / {row['label']} failed ({done.returncode}); the later launches were not started")
+            _launch(args, rows)
         elif args.command == "serve":
             _serve(args)
         elif args.command == "evaluate":

@@ -18,8 +18,8 @@ configs/suites/<name>.json holds two things:
               wall time and the layout arguments; scripts/direct_serving/job.py --suite/--setup reads it) and
               tokenizer {repo, revision, path} (a tokenizer pinned in a git repository; lm_eval
               gets --tokenizer <local copy>, which `flags` fetches once into the cache) and
-              model_id (owner/model, the name in the Every Eval Ever records: with it, a `serve` or `evaluate`
-              job exports the run folder after the setup's rows, unless --limit)
+              model_id (owner/model, the name in the Every Eval Ever records: with it, `run`, `serve` and
+              `evaluate` export the run folder after the setup's rows, unless --limit)
 
 `run` starts every (model, benchmark) pair as its own launch, so each one is its own Slurm job (lm_eval: the
 launcher's `single` mode; inspect: `sbatch run_inspect_eval.sbatch`). --model SETUP=SERVED_NAME names a

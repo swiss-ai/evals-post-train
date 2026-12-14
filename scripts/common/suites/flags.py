@@ -9,7 +9,7 @@ from scripts.common.suites.schema import benchmark, setup
 
 
 def _checkout_dir(spec):
-    root = os.environ.get("EVAL_ENV_CACHE_ROOT") or f"{os.environ.get('SCRATCH') or '/tmp'}/eval-envs"
+    root = os.environ.get("EVAL_ENV_CACHE_ROOT") or f"{os.environ.get('SCRATCH') or '/tmp'}/evals-post-train/eval-envs"
     return Path(root) / "tokenizers" / spec["revision"]
 
 

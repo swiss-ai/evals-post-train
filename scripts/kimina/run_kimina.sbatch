@@ -15,7 +15,8 @@
 #   export KIMINA_API_KEY=...   # the eval needs the same one
 #   sbatch scripts/kimina/run_kimina.sbatch
 #
-# The job clones the server at the commit of requirements/kimina-server.commit, copies Lean and Mathlib
+# The job takes the server at the commit of requirements/kimina-server.commit (fetched once per commit,
+# scripts/common/pinned_repo.sh), copies Lean and Mathlib
 # into memory, and once the server answers writes its URL (the eval's KIMINA_URL) to KIMINA_URL_FILE.
 # It serves until the job ends. The server compiles model-written code: treat its node as running
 # untrusted code.
@@ -52,6 +53,8 @@ export UV_NO_CACHE=1 UV_NO_BUILD=1
 # shellcheck source=scripts/common/locked_venv.sh
 source scripts/common/locked_venv.sh
 locked_venv requirements/kimina-runtime.lock "3.11.*" || die "Installing requirements/kimina-runtime.lock failed."
+# shellcheck source=scripts/common/pinned_repo.sh
+source scripts/common/pinned_repo.sh
 
 # The server's checkout and the copy of Lean live in memory, in a directory of this job alone.
 work=$(mktemp -d /dev/shm/kimina.XXXXXX)
@@ -69,10 +72,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 0' TERM INT
 
-echo "Cloning $repo at $commit"
-git init -q "$work/server"
-git -C "$work/server" fetch -q --depth 1 "https://github.com/$repo.git" "$commit"
-git -C "$work/server" checkout -q --detach FETCH_HEAD
+pinned_checkout "$repo" "$commit" "$work/server" || die "Could not get $repo@$commit."
 
 echo "Copying Lean and Mathlib into $work"
 "$LOCKED_VENV/bin/python" scripts/kimina/stage_lean.py "$LEAN_TOOLCHAIN" "$LEAN_ROOT" "$work"
@@ -99,8 +99,14 @@ init_repls=$("$LOCKED_VENV/bin/python" -c 'import json, sys; print(json.dumps({s
 ) &
 server_pid=$!
 
+# Asked with the venv's Python, never through a proxy: curl is not on every node or image (the evaluation image
+# has none).
+answers() {
+    "$LOCKED_VENV/bin/python" -c 'import sys, urllib.request as u
+u.build_opener(u.ProxyHandler({})).open(sys.argv[1], timeout=5)' "http://127.0.0.1:$KIMINA_PORT/health" 2>/dev/null
+}
 started=$SECONDS
-until curl -sf --noproxy '*' "http://127.0.0.1:$KIMINA_PORT/health" >/dev/null; do
+until answers; do
     kill -0 "$server_pid" 2>/dev/null || die "The server exited during start-up."
     (( SECONDS - started < 900 )) || die "The server did not answer within 900 s."
     sleep 2

@@ -49,6 +49,19 @@ class TargetTests(unittest.TestCase):
         targets = router.Targets(["a", "b", "c"], ranks=2)
         self.assertEqual({targets.pick([])[0] for _ in range(3)}, {"a", "b", "c"})
 
+    def test_new_chats_spread_over_the_replicas_while_earlier_ones_run(self) -> None:
+        # Each chat is still running when the next one starts (an agent's first request).
+        targets = router.Targets(["a", "b"], ranks=4)
+        picked = []
+        for number in range(8):
+            picked.append(targets.pick(router.prefix_keys(_chat("system", f"task {number}"))))
+            targets.running[picked[-1]] += 1
+        self.assertEqual([backend for backend, _ in picked], ["a", "b"] * 4)
+        self.assertEqual(len(set(picked)), 8)
+        # and after one finishes, its engine (now the idlest) takes the next new chat
+        targets.running[picked[5]] -= 1
+        self.assertEqual(targets.pick(router.prefix_keys(_chat("system", "task 8"))), picked[5])
+
     def test_a_body_without_messages_has_no_keys(self) -> None:
         for body in (b"", b"not json", b'{"prompt": [1, 2]}', b"[1]"):
             self.assertEqual(router.prefix_keys(body), [])

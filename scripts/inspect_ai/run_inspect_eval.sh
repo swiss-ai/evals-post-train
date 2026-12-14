@@ -11,9 +11,9 @@
 #   - Any Inspect-native model string passed straight through, e.g. --model anthropic/claude-...
 #     (you manage that provider's own env vars, e.g. ANTHROPIC_API_KEY).
 #   - A model served behind an OpenAI-compatible HTTP endpoint (CSCS serving, `vllm serve`, ...),
-#     the same way this repo's lm-eval-harness pipeline already evaluates against one with
-#     `--backend openai`: pass --api-base-url and --model becomes the bare served model name.
-#     This wraps --model through Inspect's generic `openai-api` provider.
+#     the same way this repo's lm-eval-harness pipeline reaches every model: pass --api-base-url
+#     and --model becomes the bare served model name. This wraps --model through Inspect's
+#     generic `openai-api` provider.
 #
 # Some benchmarks need extra model roles beyond the model under test (e.g. tau2-bench's
 # "user"-role simulator, or an LLM-as-judge "grader" role) or extra task parameters (e.g. tau2's
@@ -59,6 +59,8 @@
 #                              .out/.err logs read like lm-eval-harness's; pass `-- --display
 #                              <mode>` to override (e.g. --display none).
 #   --name <name>              Run name, used for the log directory (default: derived from --model).
+#   --model-id <owner/model>   Write Every Eval Ever records of the complete results when the run is over
+#                              (docs/results.md); without it, a notice and no records.
 #   --out-dir <path>          Where Inspect writes .eval log files (default: <run folder>/results/inspect/<name>).
 #   --artifacts-dir <path>, --model-serve-id <id>  The run folder is <path>/<id> (scripts/common/artifacts.py).
 #   --sandbox <type>           Override the tasks' sandbox (Inspect's --sandbox): docker, local or
@@ -73,6 +75,10 @@
 #   --wandb-project <project>  WANDB_PROJECT; default apertus/e-p-t-pool).
 #                              Uploaded whenever a W&B key is available, like lm-eval-harness runs.
 #   --no-wandb                 Don't upload (also WANDB_MODE=disabled), e.g. for a smoke test.
+#   --meta <key=value>, --checkpoint-metadata <file>
+#                              Optional arbitrary checkpoint metadata (repeatable --meta; numeric/bool/JSON
+#                              values keep their types): persisted to <out-dir>/checkpoint_metadata.json
+#                              and logged to W&B (scripts/common/checkpoint_metadata.py).
 #   --temperature V, --top-p V, --top-k V, --min-p V, --repetition-penalty V
 #                              Sampling of the model under test (defaults: configs/sampling_defaults.json,
 #                              0.6 / 0.95; 'none' leaves one out). Passed as Inspect's own --temperature,
@@ -146,12 +152,18 @@ SAMPLING_TEMPERATURE_FLAG=""; SAMPLING_TOP_P_FLAG=""; SAMPLING_TOP_K_FLAG=""
 SAMPLING_MIN_P_FLAG=""; SAMPLING_REPETITION_PENALTY_FLAG=""
 SAMPLING_PROFILE_FLAG=""; SAMPLING_CONFIG_FLAG=""
 THINKING_ENABLE_FLAG=""; THINKING_EFFORT_FLAG=""
+CHECKPOINT_META_ARGS=()
+CHECKPOINT_METADATA_JSON=""
+CHECKPOINT_METADATA_FILE=""
+LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
+EEE_MODEL_ID=""
 
 while (( $# > 0 )); do
     case "$1" in
         --task) TASKS=$2; shift 2 ;;
         --model) MODEL=$2; shift 2 ;;
         --name) NAME=$2; shift 2 ;;
+        --model-id) EEE_MODEL_ID=$2; shift 2 ;;
         --provider-name) PROVIDER_NAME=$2; shift 2 ;;
         --model-role) MODEL_ROLES+=("$2"); shift 2 ;;
         --task-arg) TASK_ARGS+=("$2"); shift 2 ;;
@@ -175,6 +187,7 @@ while (( $# > 0 )); do
         --enable-thinking) THINKING_ENABLE_FLAG=--enable-thinking; shift ;;
         --no-enable-thinking) THINKING_ENABLE_FLAG=--no-enable-thinking; shift ;;
         --reasoning-effort) THINKING_EFFORT_FLAG=$2; shift 2 ;;
+        --meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         --) shift; EXTRA_ARGS+=("$@"); break ;;
         *) die "Unknown argument: $1 (see --help)" ;;
@@ -185,6 +198,9 @@ done
 [[ -n "$MODEL" ]] || die "Missing --model. See --help."
 [[ -z "$SANDBOX" || "$SANDBOX" == docker || "$SANDBOX" == local || "$SANDBOX" == opensandbox ]] ||
     die "--sandbox must be docker, local or opensandbox, got: $SANDBOX"
+if (( ${#CHECKPOINT_META_ARGS[@]} > 0 )); then
+    CHECKPOINT_METADATA_JSON=$(python3 -m scripts.common.checkpoint_metadata --format json "${CHECKPOINT_META_ARGS[@]}") || exit 1
+fi
 # shellcheck source=scripts/common/secrets.sh
 source scripts/common/secrets.sh
 # A `gateway` judge (scripts/inspect_ai/tasks/*_gateway.py) on a CSCS gateway.
@@ -245,6 +261,12 @@ source scripts/common/preflight.sh
 preflight_done
 
 mkdir -p "$LOGS_DIR"
+LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$LOGS_DIR" --framework inspect --tasks "$TASKS" \
+    --launcher scripts/inspect_ai/run_inspect_eval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || exit 1
+if [[ -n "$CHECKPOINT_METADATA_JSON" ]]; then
+    CHECKPOINT_METADATA_FILE=$(python3 -m scripts.common.checkpoint_metadata \
+        --from-json "$CHECKPOINT_METADATA_JSON" --out-dir "$LOGS_DIR" --format path) || exit 1
+fi
 
 # Snapshot existing .eval logs so the W&B upload below (if requested) only picks up logs this
 # run produces, not ones already sitting in $LOGS_DIR from a previous run against the same name.
@@ -408,6 +430,10 @@ fi
 echo ""
 echo "Done. View results with: inspect view --log-dir $LOGS_DIR"
 
+# shellcheck source=scripts/common/eee_export.sh
+source scripts/common/eee_export.sh
+eee_export python
+
 if (( WANDB_UPLOAD )); then
     NEW_LOGS=$(comm -13 <(echo "$PRE_RUN_LOGS") <(find "$LOGS_DIR" -name '*.eval' 2>/dev/null | sort))
     if [[ -z "$NEW_LOGS" ]]; then
@@ -416,6 +442,7 @@ if (( WANDB_UPLOAD )); then
         UPLOAD_CMD=(python -m scripts.results.update_wandb_inspect --entity "$WANDB_ENTITY" \
             --project "$WANDB_PROJECT" --name "$NAME")
         while IFS= read -r log; do UPLOAD_CMD+=(--eval-log "$log"); done <<< "$NEW_LOGS"
+        [[ -n "$CHECKPOINT_METADATA_FILE" ]] && UPLOAD_CMD+=(--checkpoint-metadata "$CHECKPOINT_METADATA_FILE")
 
         echo ""
         echo "Uploading results to wandb"

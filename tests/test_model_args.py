@@ -184,6 +184,15 @@ def build(**override):
 
 
 class GoldenTests(unittest.TestCase):
+    def test_a_server_timeout_is_sent_as_a_header_and_only_when_set(self):
+        self.assertEqual(model_args.server_timeout_args(""), "")
+        # As the shell and then the harness read it: a quoted argument, split again with shlex, the value a dict.
+        argument = shlex.split(model_args.server_timeout_args("3600"))[0]
+        key, value = shlex.split(argument)[0].split("=", 1)
+        self.assertEqual((key, ast.literal_eval(value)), ("extra_headers", {"X-Request-Timeout": "3600"}))
+        with self.assertRaises(ValueError):
+            model_args.server_timeout_args("1h")
+
     def test_each_case_matches_what_the_shell_built(self):
         for name, override, expected in GOLDEN:
             with self.subTest(name):

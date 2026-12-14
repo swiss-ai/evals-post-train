@@ -1,0 +1,4 @@
+# lmms-eval for scripts/lmms_eval/: the fork and commit swiss-ai/MLLM-eval-suite pins.
+# Fetched by scripts/lmms_eval/fetch_lmms_eval.sh and put on PYTHONPATH; its dependencies come from the
+# container (containers/env_lmms_eval.toml), so there is no lock. Format: <owner>/<repo> <commit>.
+swiss-ai/lmms-eval a0650005739d6d3022335110956e02d4848c389f
