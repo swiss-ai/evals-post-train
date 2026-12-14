@@ -55,7 +55,10 @@ def main(argv=None):
 
     task = critpt_generate(**config)
     model = f"openai-api/official/{a.model}"
-    logs = inspect_eval(task, model=model, epochs=a.epochs, log_dir=str(a.out_dir / "logs"),
+    # openai-api keeps openai's 600 s client default: a 122880-token reply on a loaded server takes longer and is retried
+    # until the job ends (job 4171118: 9 of 350 challenge-epochs). Only the client timeout changes, not the protocol.
+    timeout = float(os.environ.get("OFFICIAL_REQUEST_TIMEOUT", "21600"))
+    logs = inspect_eval(task, model=model, model_args={"client_timeout": timeout}, epochs=a.epochs, log_dir=str(a.out_dir / "logs"),
                         max_connections=a.max_connections, fail_on_error=False, display="plain",
                         **json.loads(a.generate_json))
     status = logs[0].status if logs else "none"
