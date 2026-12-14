@@ -468,7 +468,7 @@ class HarborCommandTest(unittest.TestCase):
             with mock.patch.object(run, "patched_tasks", return_value=Path("t")), \
                     mock.patch.object(run, "harbor_bin", return_value="harbor"):
                 cmd = run.harbor_command(run.parse_args(base + ["--reasoning-effort", "high"]), "swe_bench_hermes", Path("w/jobs"))
-            self.assertEqual(cmd[cmd.index("-a") + 1], "hermes")
+            self.assertEqual(cmd[cmd.index("-a") + 1], run.HERMES_AGENT)
             self.assertEqual(cmd[cmd.index("-m") + 1], "openai/org/m")
             self.assertEqual(cmd[cmd.index("--base-url") + 1], "http://127.0.0.1:8000/v1")
             self.assertEqual(cmd[cmd.index("--api-format") + 1], "openai_chat_completions")
@@ -476,9 +476,9 @@ class HarborCommandTest(unittest.TestCase):
     @unittest.skipUnless(HAS_HARBOR, "needs harbor")
     def test_harbors_hermes_agent_takes_the_kwargs_and_endpoint_we_give_it(self):
         import yaml
-        from harbor.agents.installed.hermes import Hermes
         from harbor.cli.utils import parse_kwargs
         from harbor.models.model_api_format import ModelApiFormat
+        from scripts.harbor.hermes_agent import HermesAgent
 
         with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k", "EVAL_MODEL_API_KEY": "local"}):
             args = run.parse_args(["--benchmark", "swe_bench_hermes", "--model", "org/m", "--api-base-url", "http://10.0.0.5:8080/v1",
@@ -486,14 +486,24 @@ class HarborCommandTest(unittest.TestCase):
                                    "--reasoning-effort", "high", "--agent-kwarg", "version=v1.0.4",
                                    "--agent-kwarg", 'model_info={"max_input_tokens": 32768}'])
             with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, run.harbor_env(args)):
-                agent = Hermes(
+                agent = HermesAgent(
                     logs_dir=Path(tmp),
                     model_name="openai/org/m",
                     base_url="http://127.0.0.1:8000/v1",
                     model_api_format=ModelApiFormat.OPENAI_CHAT_COMPLETIONS,
                     **parse_kwargs(run.agent_kwargs(args)),
                 )
+                self.assertEqual(agent.name(), "hermes")
                 self.assertEqual(agent._version, "v1.0.4")
+                self.assertIn("hermes --version", agent.get_version_command())
+                with mock.patch.object(agent, "ensure_system_dependencies", new=mock.AsyncMock()), \
+                        mock.patch.object(agent, "exec_as_agent", new=mock.AsyncMock()) as exec_agent:
+                    asyncio.run(agent.install(mock.Mock()))
+                install_cmd = exec_agent.await_args.kwargs["command"]
+                self.assertIn("--skip-browser --skip-computer-use", install_cmd)
+                self.assertIn("--branch v1.0.4", install_cmd)
+                self.assertIn("hermes --version", install_cmd)
+                self.assertNotIn("hermes version", install_cmd)
                 cfg = yaml.safe_load(agent._build_config_yaml("org/m", agent.options.max_turns, connection=agent.model_connection))
                 self.assertEqual(cfg["provider"], "custom:runtime")
                 self.assertEqual(cfg["custom_providers"][0]["base_url"], "http://127.0.0.1:8000/v1")

@@ -67,6 +67,9 @@ OPENSANDBOX_ENVIRONMENT = "scripts.harbor.opensandbox_environment:KataSandboxEnv
 ENVIRONMENTS = {"docker": DOCKER_ENVIRONMENT, "k8s": K8S_ENVIRONMENT, "opensandbox": OPENSANDBOX_ENVIRONMENT}
 # On OpenSandbox, `--agent opencode` runs the binary the server mounts instead of installing one in every trial.
 MOUNTED_OPENCODE_AGENT = "scripts.harbor.mounted_opencode:MountedOpenCode"
+# Hermes v1.x uses `hermes --version` (Harbor 0.25.0's built-in installer calls removed `hermes version`)
+# and skips unused browser/cua-driver installs.
+HERMES_AGENT = "scripts.harbor.hermes_agent:HermesAgent"
 # OpenHands is Harbor's agent for the OpenHands SDK (openhands-ai 1.7.0 and later no longer have the agent
 # Harbor's `openhands` starts).
 OPENHANDS = "openhands-sdk"
@@ -629,7 +632,12 @@ def harbor_command(args: argparse.Namespace, name: str, jobs_dir: Path) -> List[
         cmd += ["-a", "oracle"]
     else:
         provider = OPENCODE_PROVIDER if args.agent == "opencode" else "openai"
-        agent = MOUNTED_OPENCODE_AGENT if (args.agent, args.sandbox) == ("opencode", "opensandbox") else args.agent
+        if (args.agent, args.sandbox) == ("opencode", "opensandbox"):
+            agent = MOUNTED_OPENCODE_AGENT
+        elif args.agent == "hermes":
+            agent = HERMES_AGENT
+        else:
+            agent = args.agent
         cmd += ["-a", agent, "-m", f"{provider}/{args.model}"]
         if args.agent == "hermes":
             # Force Hermes's custom chat_completions provider against the endpoint rather than URL/provider guessing.
