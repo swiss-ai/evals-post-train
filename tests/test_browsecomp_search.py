@@ -3,6 +3,9 @@ cache, credits and faults, and an episode through inspect_ai's own eval() with m
 with BrowseComp-Plus (tests/test_browsecomp_plus.py)."""
 
 import asyncio
+import hashlib
+import json
+import os
 import tempfile
 import unittest
 from unittest import mock
@@ -79,6 +82,33 @@ class ToolTests(unittest.TestCase):
                     asyncio.run(bcs.fetch()(url=url, goal="g"))
         self.assertEqual(tavily.call_count, 1)
 
+    def test_fetch_asks_for_the_goals_parts_of_the_page_and_shows_them_cut_to_their_length(self):
+        page = {"results": [{"url": "https://a.org", "raw_content": "y" * 9000}]}
+        with mock.patch.object(bcs, "_tavily", mock.AsyncMock(return_value=page)) as tavily:
+            text = asyncio.run(bcs.fetch()(url="https://a.org", goal="g"))
+        request = {"urls": ["https://a.org"], "query": "g", "chunks_per_source": bcs.FETCH_CHUNKS}
+        self.assertEqual(tavily.call_args.args[:2], ("extract", request))
+        self.assertEqual(text, "https://a.org\n\n" + "y" * bcs.MAX_FETCH_CHARS)
+
+    def test_tavilys_answers_with_missing_or_empty_fields_reach_the_model_without_a_crash(self):
+        failed = {"results": [], "failed_results": [{"url": "u", "error": "timeout"}]}
+        pages = [
+            (failed, "the page could not be read: timeout."),
+            ({"results": [], "failed_results": []}, "the page could not be read: Tavily returned no text."),
+            ({"results": []}, "the page could not be read: Tavily returned no text."),
+        ]
+        for page, error in pages:
+            with mock.patch.object(bcs, "_tavily", mock.AsyncMock(return_value=page)):
+                with self.assertRaises(ToolError) as caught:
+                    asyncio.run(bcs.fetch()(url="https://a.org", goal="g"))
+            self.assertEqual(caught.exception.message, error)
+        empty = {"results": [{"url": "https://a.org", "raw_content": None}]}
+        with mock.patch.object(bcs, "_tavily", mock.AsyncMock(return_value=empty)):
+            self.assertEqual(asyncio.run(bcs.fetch()(url="https://a.org", goal="g")), "The page has no text.")
+        odd = {"results": [{"title": None, "url": "https://example.org/n", "content": None}, {"title": "No URL"}]}
+        with mock.patch.object(bcs, "_tavily", mock.AsyncMock(return_value=odd)):
+            self.assertEqual(asyncio.run(bcs.search()(query="q")), "[1]  - https://example.org/n\n")
+
 
 def _tavily(responses: list, cache: str | None, queries: list[str]):
     """`_tavily` for each query in turn, against a Tavily that gives `responses` in order (an exception is raised).
@@ -125,7 +155,7 @@ class TavilyTests(unittest.TestCase):
         self.assertEqual((answers[0], sent, credits), (answers[1], ["a", "f", "f"], 2))
 
     def test_a_rate_limit_or_a_fault_is_tried_again_and_a_refusal_reaches_the_model(self):
-        faults = [httpx.Response(429), httpx.ConnectError("down"), httpx.Response(503)]
+        faults = [httpx.Response(429), httpx.ConnectError("down"), httpx.ReadTimeout("slow"), httpx.Response(503)]
         for responses, expected in (
             (faults + [_ok()], dict),
             ([httpx.Response(400, text="Query is missing.")], ToolError),
@@ -135,16 +165,53 @@ class TavilyTests(unittest.TestCase):
             self.assertIsInstance(answers[0], expected)
             self.assertEqual(len(sent), len(responses))
 
-    def test_a_tavily_that_keeps_failing_stops_the_run_after_more_than_a_minute(self):
+    def test_a_tavily_that_keeps_failing_stops_the_run_after_about_three_minutes_naming_the_last_fault(self):
         answers, sent, _, pauses = _tavily([httpx.Response(503)] * bcs.ATTEMPTS, None, ["a"])
         self.assertIsInstance(answers[0], RuntimeError)
+        self.assertIn("HTTP 503", str(answers[0]))
         self.assertEqual(len(sent), bcs.ATTEMPTS)
-        self.assertGreater(sum(pauses), 60)
+        self.assertTrue(170 < sum(pauses) < 220, sum(pauses))
+
+    def test_a_cache_that_cannot_be_read_or_written_stops_the_run(self):
+        with tempfile.TemporaryDirectory() as cache:
+            request = json.dumps(["search", {"query": "a", "include_usage": True}], sort_keys=True)
+            key = hashlib.sha256(request.encode()).hexdigest()
+            os.makedirs(os.path.join(cache, key[:2]))
+            with open(os.path.join(cache, key[:2], f"{key}.json"), "wb") as f:
+                f.write(b"\xff not json")
+            answers, sent, _, _ = _tavily([_ok()], cache, ["a"])
+            self.assertIsInstance(answers[0], RuntimeError)
+            self.assertEqual(sent, [])
+            with mock.patch.object(bcs.os, "replace", side_effect=PermissionError("read-only")):
+                answers, _, _, _ = _tavily([_ok()], cache, ["b"])
+            self.assertIsInstance(answers[0], RuntimeError)
+
+    def test_a_page_read_without_text_is_not_kept(self):
+        def page(*results):
+            answer = {"results": list(results), "failed_results": [], "usage": {"credits": 0}}
+            return httpx.Response(200, json=answer, request=httpx.Request("POST", "https://api.tavily.com/extract"))
+
+        async def run(cache):
+            for _ in range(4):
+                await bcs._tavily("extract", {"urls": ["u"], "query": "q"}, cache)
+
+        pages = [page(), page({"url": "u", "raw_content": ""}), page({"url": "u", "raw_content": "text"})]
+        with (
+            tempfile.TemporaryDirectory() as cache,
+            mock.patch.object(httpx.AsyncClient, "post", mock.AsyncMock(side_effect=pages)) as post,
+            mock.patch.object(bcs, "store", return_value=Store()),
+            mock.patch.dict("os.environ", {"TAVILY_API_KEY": "k"}),
+        ):
+            asyncio.run(run(cache))
+        self.assertEqual(post.call_count, 3)  # the fourth read comes from the cache
 
 
 class EpisodeTests(unittest.TestCase):
-    def test_an_episode_counts_the_calls_that_reached_tavily_and_their_credits(self):
+    def test_an_episode_counts_its_calls_without_a_tool_error_and_the_credits_tavily_reports(self):
+        sent = []
+
         async def post(self, url, json, headers):
+            sent.append((url, headers, json))
             return httpx.Response(200, json=RESULTS, request=httpx.Request("POST", url))
 
         search = ModelOutput.for_tool_call("mockllm", "search", {"query": "x"})
@@ -164,7 +231,11 @@ class EpisodeTests(unittest.TestCase):
             sample = resolve_sample_attachments(log.samples[0])  # read before the directory goes
         first = next(e for e in sample.events if e.event == "model")
         judge = next(e for e in sample.events if e.event == "model" and e.model == "mockllm/grader")
+        body = {"query": "x", "search_depth": "basic", "max_results": 5, "exclude_domains": bcs.EXCLUDED}
+        request = ("https://api.tavily.com/search", {"Authorization": "Bearer k"}, {**body, "include_usage": True})
+        self.assertEqual(sent, [request, request])
         self.assertEqual([m.role for m in first.input], ["system", "user"])
+        self.assertEqual(first.input[0].text, bcs.INSTRUCTIONS)
         self.assertEqual(first.input[1].text, bcs.QUERY_TEMPLATE.format(Question="Who?"))
         self.assertEqual(sample.store["question"], "Who?")
         prompt = bcs.GRADER_TEMPLATE.format(question="Who?", response="Exact Answer: X", correct_answer="X")
@@ -172,9 +243,33 @@ class EpisodeTests(unittest.TestCase):
         score = sample.scores["judge"]
         self.assertEqual(score.value, CORRECT)
         self.assertEqual(
-            {k: score.metadata[k] for k in ("search_calls", "fetch_calls", "tavily_credits", "confidence")},
-            {"search_calls": 2, "fetch_calls": 0, "tavily_credits": 2, "confidence": 90.0},
+            {k: score.metadata[k] for k in ("search_calls", "fetch_calls", "tavily_credits", "judged", "confidence")},
+            {"search_calls": 2, "fetch_calls": 0, "tavily_credits": 2, "judged": True, "confidence": 90.0},
         )
+
+    def test_a_fault_of_tavily_or_of_its_cache_stops_the_run_instead_of_reaching_the_model(self):
+        search = ModelOutput.for_tool_call("mockllm", "search", {"query": "x"})
+        outputs = [search, ModelOutput.from_content("mockllm", "X")]
+        task = Task(dataset=[Sample(id="0", input="Who?", target="X")], solver=bcs.search_solver(), scorer=bcs.judge())
+        tavily = mock.AsyncMock(side_effect=RuntimeError("the Tavily cache could not be read"))
+        with mock.patch.object(bcs, "_tavily", tavily), tempfile.TemporaryDirectory() as logs:
+            log = inspect_eval(
+                task, model=get_model("mockllm/m", custom_outputs=outputs), display="none", log_dir=logs,
+                model_roles={"grader": get_model("mockllm/grader")},
+            )[0]
+        self.assertEqual(log.status, "error")
+        self.assertIn("the Tavily cache could not be read", log.error.message)
+
+    def test_the_task_takes_inspect_evals_questions_without_a_model_and_gives_the_tools_the_cache(self):
+        questions = [Sample(id="q", input="Who?", target="X")]
+        with (
+            mock.patch.object(bcs, "browse_comp", return_value=Task(dataset=questions)) as browse_comp,
+            mock.patch.object(bcs, "search_solver", wraps=bcs.search_solver) as solver,
+        ):
+            task = bcs.browsecomp_search(tavily_cache="/cache")
+        self.assertEqual(browse_comp.call_args.kwargs, {"scorer_model": "mockllm/model"})
+        self.assertEqual(solver.call_args.args, ("/cache",))
+        self.assertEqual([sample.id for sample in task.dataset], ["q"])
 
 
 if __name__ == "__main__":
