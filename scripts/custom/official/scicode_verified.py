@@ -134,8 +134,9 @@ def sandbox_selftest(env2024: str, env2025: str) -> None:
     probe = ("import json, os, socket, subprocess\n"
              "out = {}\n"
              "for label, py in (('2024', '/opt/env2024/bin/python'), ('2025', '/opt/env2025/bin/python')):\n"
-             "    out[label] = subprocess.run([py, '-c', 'import numpy, scipy, h5py, sympy, matplotlib; "
-             "print(numpy.__version__, scipy.__version__)'], capture_output=True, text=True).stdout.strip()\n"
+             "    out[label] = subprocess.run([py, '-c', 'import platform, numpy, scipy, h5py, sympy, matplotlib; "
+             "print(platform.python_version_tuple()[0] + \".\" + platform.python_version_tuple()[1], numpy.__version__, "
+             "scipy.__version__)'], capture_output=True, text=True).stdout.strip()\n"
              f"out['checkout_visible'] = os.path.exists({os.getcwd()!r})\n"
              "try:\n    socket.create_connection(('1.1.1.1', 53), timeout=3); out['network'] = True\n"
              "except OSError:\n    out['network'] = False\n"
@@ -151,10 +152,10 @@ def sandbox_selftest(env2024: str, env2025: str) -> None:
     if p.returncode:
         raise SystemExit(f"SciCode-Verified sandbox does not run: {p.stderr[-2000:]}")
     got = json.loads(p.stdout.strip().splitlines()[-1])
-    want = {"2024": "1.26.4 1.13.1", "2025": "2.4.2 1.17.1"}
+    want = {"2024": "3.11 1.26.4 1.13.1", "2025": "3.12 2.4.2 1.17.1"}   # the adapter's image: python:3.11 / 3.12
     if got["2024"] != want["2024"] or got["2025"] != want["2025"] or got["checkout_visible"] or got["network"]:
-        raise SystemExit(f"SciCode-Verified sandbox self-test failed: {got} (want numpy/scipy {want}, no checkout, no network)")
-    print(f"sandbox self-test: env2024 numpy/scipy {got['2024']}, env2025 {got['2025']}, no network, checkout invisible",
+        raise SystemExit(f"SciCode-Verified sandbox self-test failed: {got} (want python numpy scipy {want}, no checkout, no network)")
+    print(f"sandbox self-test: env2024 python/numpy/scipy {got['2024']}, env2025 {got['2025']}, no network, checkout invisible",
           flush=True)
 
 

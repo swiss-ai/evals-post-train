@@ -46,8 +46,23 @@ These are the only differences from the authors' own runs. None of them changes 
 | Reply cap | 131,072 tokens (GPQA's upstream 1,000 is too short for a reasoning model); CritPt 122,880 (its formatting turn re-sends the solve turn); SciCode-Verified 65,536 per step (AMD's) |
 | Request timeout | 21,600 s for GPQA, HLE predictions, LAB-Bench and CritPt (the OpenAI client default of 600 s, and HLE's own 600 s, cut off long reasoning replies on a loaded server, and their retries then end the run); SciCode-Verified 5,400 s (AMD's) |
 | HLE judge | `google/gemma-4-31B-it` (served by the suite's judge helper, structured outputs) instead of o3-mini; judge budget 16,384 instead of 4,096. Label results "text-only, Gemma-judged". |
-| SciCode-Verified sandbox | EvalScope grades in a Docker image; Clariden has no Docker. The adapter's own grading script runs unchanged in **bubblewrap** (no network, environment cleared, the checkout invisible), with the two locked grading environments mounted where the image has them (`/opt/env2024`, `/opt/env2025`) and the adapter's build context at `/workspace`. Each run self-tests the versions, the missing network and the hidden checkout first. A run counts as complete only with every problem and the same 287 graded steps in each repeat. |
+| SciCode-Verified sandbox | EvalScope grades in a Docker image; Clariden has no Docker. The adapter's own grading script runs unchanged in **bubblewrap** (no network, environment cleared, the checkout invisible), with the two locked grading environments mounted where the image has them (`/opt/env2024`, `/opt/env2025`) and the adapter's build context at `/workspace` (see Execution environments). A run counts as complete only with every problem and the same 287 graded steps in each repeat. |
 | LAB-Bench, reply without a final answer | When the whole budget goes to reasoning (no final content), the upstream parser raises `TypeError` and ends the run. Such a reply is scored as upstream scores an unanswerable question: unsure (not correct, not covered). |
+
+## Execution environments
+
+Each runner runs in its own locked environment (`requirements/<name>-official.lock`, built by
+`scripts/common/locked_venv.sh` under `$SCRATCH/evals-post-train/eval-envs`). Only SciCode runs model-written code;
+GPQA, HLE-Diamond and LAB-Bench only parse text, and CritPt is graded on Artificial Analysis's server.
+
+| Benchmark | Where the model's code runs | Versions |
+|---|---|---|
+| **SciCode-Verified** | The adapter's own grading script, unchanged, in **bubblewrap** (no network, environment cleared, the checkout invisible). It mounts two locked environments where the adapter's Docker image has them, plus the adapter's build context at `/workspace` (`process_data.py`, `test_util.py`, the cleaned `test_data.h5`). The wrapper runs `/opt/env2024` first and `/opt/env2025` only if that fails, with 1,800 s each and BLAS/OpenMP threads set to 1. | As the image's Dockerfile: `/opt/env2024` **Python 3.11**, numpy 1.26.4, scipy 1.13.1, h5py, sympy, matplotlib<3.10; `/opt/env2025` **Python 3.12**, numpy 2.4.2, scipy 1.17.1, h5py, sympy, matplotlib (`requirements/scicode-verified-grading-2024.txt`, `-2025.txt`; the unpinned packages are locked). Each run first checks the Python, numpy and scipy versions inside the sandbox, the missing network and the hidden checkout. |
+| SciCode original (opt-in) | The upstream Inspect task runs the tests with the runner environment's Python, against `test_data.h5` | Upstream pins none (`numpy`, `scipy` unversioned in its `pyproject.toml`); `requirements/scicode-official.lock` fixes them |
+
+Differences from AMD's image that remain:
+- **CPU architecture.** Clariden is aarch64 (GH200); the image is normally built on x86-64. numpy and scipy use OpenBLAS on both, so floating-point results can differ in the last bits. The tests compare with tolerances.
+- **Patch versions.** `python:3.11-slim` gives whatever 3.11.x is current at build time; the lock and the uv-managed Python fix one. The same goes for the unpinned h5py, sympy and matplotlib.
 
 ## Checking prompt parity
 

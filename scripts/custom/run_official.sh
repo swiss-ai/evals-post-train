@@ -199,9 +199,10 @@ print(" ".join(out))' "$REQUEST")
         ;;
     scicode_verified)
         # the two grading environments of the adapter's image (/opt/env2024, /opt/env2025), each in its own locked venv
-        locked_venv requirements/scicode-verified-grading-2024.lock 3.11 || die "Installing the 2024 grading environment failed."
+        locked_venv requirements/scicode-verified-grading-2024.lock "3.11.*" ||   # exactly the image's Python, not >= 3.11
+        die "Installing the 2024 grading environment failed."
         ENV2024=$LOCKED_VENV/bin/python
-        locked_venv requirements/scicode-verified-grading-2025.lock 3.12 || die "Installing the 2025 grading environment failed."
+        locked_venv requirements/scicode-verified-grading-2025.lock "3.12.*" || die "Installing the 2025 grading environment failed."
         ENV2025=$LOCKED_VENV/bin/python
         export OFFICIAL_BWRAP_DIR=${OFFICIAL_BWRAP_DIR:-${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}}/evals-post-train/eval-envs}/bwrap-host}
         export EVALSCOPE_CACHE=${EVALSCOPE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/evalscope} MODELSCOPE_CACHE=${MODELSCOPE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/modelscope}
