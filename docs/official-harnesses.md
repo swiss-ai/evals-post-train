@@ -89,6 +89,27 @@ only sends requests; the grading runs on the OpenSandbox cluster's CPUs.
   only `read:packages`), all in `scripts/secrets.env`. They stay with the runner (the token goes to the OpenSandbox server
   with the create request): pods never see them.
 
+## SciCode-Verified: generation and grading as separate phases
+
+Grading never changes a verdict by when or in what order it runs: each step's test script is self-contained (the
+code of steps 1..k and step k's tests, run in a fresh process). So the runner (`scicode_verified.py --phase`,
+`scripts/custom/official/scicode_verified_phases.py`) can:
+
+- **grade a problem's steps in parallel** (always; `--serial-steps` restores the adapter's one-after-another order).
+  A problem with several slow steps no longer adds them up: grading's wall time is bounded by the slowest single step
+  (two environments × 1,800 s), not the slowest problem.
+- **generate and grade separately**: `--phase generate` saves every prediction and grades nothing (its `summary.json`
+  says `"graded": false`, and the run does not become `latest`); `--phase grade` grades the saved predictions of the
+  same run folder and never calls the model (a missing prediction stops it).
+
+`run_official.sh` picks the phase with `OFFICIAL_SCV_PHASE`: `all`, `generate`, `grade` (with `OFFICIAL_RESUME_DIR`),
+or `split`, the default with OpenSandbox. `split` generates in the current job, which can end when generation is
+done, and submits `scripts/custom/official/scicode_verified_grade.sbatch` for the grading (with `/usr/bin/sbatch`, also
+from a direct-serving job, whose `sbatch` runs scripts in place; options in `OFFICIAL_SCV_GRADE_SBATCH_ARGS`, default
+`-A infra01 -p highprio --qos highprio2`). That job only runs the client: the grading runs on OpenSandbox. It
+becomes `latest` once graded. Rerunning the generation of a complete run submits no second grading job while one is
+queued (`grade_job` in the run folder).
+
 ## Checking prompt parity
 
 `scripts/custom/official/prompt_parity/run.sh` runs each official runner on one question against a local stub server

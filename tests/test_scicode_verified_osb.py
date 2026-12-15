@@ -15,7 +15,7 @@ except ImportError:
     osb = None
 
 
-def fake_sdk(plan):
+def fake_sdk(plan, failing_creates=0):
     """Sandbox.create returns pods whose `python3` command answers from `plan` (one entry per step run, in order)."""
     created, killed, commands = [], [], []
 
@@ -44,7 +44,12 @@ def fake_sdk(plan):
         async def kill(self):
             killed.append(self.id)
 
+    failures = [failing_creates]
+
     async def create(image, **kwargs):
+        if failures[0]:
+            failures[0] -= 1
+            raise TimeoutError("create request timed out")
         pod = Pod(len(created))
         created.append((image, kwargs))
         return pod
@@ -59,8 +64,8 @@ def fake_sdk(plan):
 
 @unittest.skipIf(osb is None, "needs the opensandbox client (requirements/scicode-verified-official.lock)")
 class PodPoolTests(unittest.TestCase):
-    def pool(self, plan, size=2):
-        modules, created, killed, commands = fake_sdk(plan)
+    def pool(self, plan, size=2, failing_creates=0):
+        modules, created, killed, commands = fake_sdk(plan, failing_creates)
         patch = mock.patch.dict(sys.modules, modules)
         patch.start()
         self.addCleanup(patch.stop)
@@ -90,6 +95,12 @@ class PodPoolTests(unittest.TestCase):
         self.assertEqual(pool.grade("code", 10)["status"], "success")
         self.assertEqual(killed, ["pod0"])
         self.assertEqual(len(created), 2)
+
+    def test_a_pod_that_cannot_be_created_is_retried_like_a_lost_one(self):
+        pool, created, killed, _ = self.pool(["pass"], failing_creates=2)
+        self.assertEqual(pool.grade("code", 10)["status"], "success")
+        self.assertEqual(len(created), 1)
+        self.assertEqual(pool.created, 1)   # the failed creates are not counted as pool members
 
     def test_three_lost_pods_stop_the_run_instead_of_scoring_the_step(self):
         pool, created, killed, _ = self.pool(["lost", "lost", "lost"])

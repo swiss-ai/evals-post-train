@@ -135,12 +135,14 @@ pinned_checkout "$REPO" "$COMMIT" "$CHECKOUT" || die "Fetching $REPO@$COMMIT fai
 finish() {   # a successful run becomes the benchmark folder's `latest`; a failed one does not
     local rc=$?
     rm -rf "$CHECKOUT"
-    if (( rc == 0 )) && [[ -f "$WORKDIR/summary.json" ]]; then
+    if (( rc == 0 )) && [[ -f "$WORKDIR/summary.json" ]] && ! grep -q '"graded": false' "$WORKDIR/summary.json"; then
         # One atomic switch publishes a run: `latest` is replaced by rename (mv -T of a fresh link), and summary.json
         # is a fixed link through it, so the two can never name different runs, also when runs finish concurrently.
         local tmp="$BASE_DIR/.latest.$BASHPID.$RANDOM" tmps="$BASE_DIR/.summary.$BASHPID.$RANDOM"
         ln -sfn "$WORKDIR" "$tmp" && mv -T "$tmp" "$BASE_DIR/latest"
         ln -sfn latest/summary.json "$tmps" && mv -T "$tmps" "$BASE_DIR/summary.json"   # the same fixed link every time
+    elif (( rc == 0 )) && [[ -f "$WORKDIR/summary.json" ]]; then
+        echo "generation complete, not graded yet: $WORKDIR becomes $BASE_DIR/latest when its grading phase has graded it"
     else
         echo "run failed (exit $rc): $BASE_DIR/latest and summary.json still name the last successful run; this run is $WORKDIR (last_attempt)" >&2
     fi
@@ -217,9 +219,29 @@ print(" ".join(out))' "$REQUEST")
             SCV_ARGS+=(--pods "${OFFICIAL_SCV_PODS:-64}")
         fi
         export EVALSCOPE_CACHE=${EVALSCOPE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/evalscope} MODELSCOPE_CACHE=${MODELSCOPE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/modelscope}
+        # Phases: OFFICIAL_SCV_PHASE=all (generate and grade here), generate, grade (the saved predictions of
+        # OFFICIAL_RESUME_DIR only), or split (the default with OpenSandbox: generate here, then submit
+        # scicode_verified_grade.sbatch for the grading, so this job holds no GPU node during it; the run becomes
+        # `latest` when that job has graded it). A problem's steps are graded in parallel (scicode_verified_phases.py).
+        SCV_PHASE=${OFFICIAL_SCV_PHASE:-$([[ "$SCV_SANDBOX" == opensandbox ]] && echo split || echo all)}
         "$PY" -m scripts.custom.official.scicode_verified --model "$MODEL" --api-base-url "$API_BASE_URL" \
-            --api-key "$TARGET_API_KEY" --out-dir "$WORKDIR" "${SCV_ARGS[@]}" \
-            --repeats "${EPOCHS:-4}" ${LIMIT:+--limit "$LIMIT"} --concurrency "$CONC" --request-json "$REQUEST" ;;
+            --api-key "$TARGET_API_KEY" --out-dir "$WORKDIR" "${SCV_ARGS[@]}" --phase "${SCV_PHASE/split/generate}" \
+            --repeats "${EPOCHS:-4}" ${LIMIT:+--limit "$LIMIT"} --concurrency "$CONC" --request-json "$REQUEST"
+        if [[ "$SCV_PHASE" == split ]]; then
+            # the real sbatch: inside a direct-serving job, PATH's sbatch runs a script in place (inline_slurm)
+            SCV_SBATCH=${OFFICIAL_SCV_SBATCH:-/usr/bin/sbatch}
+            GRADE_JOB=$(cat "$WORKDIR/grade_job" 2>/dev/null || true)
+            if [[ -n "$GRADE_JOB" ]] && squeue -h -j "$GRADE_JOB" 2>/dev/null | grep -q .; then
+                echo "official scicode_verified: grading job $GRADE_JOB for $WORKDIR is already queued or running"
+            else
+                # shellcheck disable=SC2086  # the extra sbatch options are word-split on purpose
+                GRADE_JOB=$("$SCV_SBATCH" --parsable ${OFFICIAL_SCV_GRADE_SBATCH_ARGS:--A infra01 -p highprio --qos highprio2} \
+                    --output "$WORKDIR/grade-%j.log" scripts/custom/official/scicode_verified_grade.sbatch \
+                    "$PWD" "$WORKDIR" "$BASE_DIR") || die "Submitting the grading job failed."
+                echo "$GRADE_JOB" > "$WORKDIR/grade_job"
+                echo "official scicode_verified: predictions complete; grading job $GRADE_JOB submitted (log $WORKDIR/grade-$GRADE_JOB.log)"
+            fi
+        fi ;;
     critpt)
         export OFFICIAL_BASE_URL=$API_BASE_URL OFFICIAL_API_KEY=$TARGET_API_KEY
         "$PY" -m scripts.custom.official.critpt --checkout "$CHECKOUT" --model "$MODEL" --out-dir "$WORKDIR" \

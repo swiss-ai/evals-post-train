@@ -28,6 +28,7 @@ import glob
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -87,10 +88,14 @@ def bwrap_command(env2024: str, env2025: str, workspace_src: Path, run_dir: Path
     return args
 
 
-def install_local_backend(env2024: str, env2025: str):
+def install_local_backend(env2024: str, env2025: str, max_running: int = 0):
     """EvalScope's code execution (CodeExecutionSandboxMixin, the documented plug-in point for non-ms_enclave
     backends) runs each python_executor call in bubblewrap instead of a Docker pool."""
+    import threading
     from evalscope.api.mixin import code_execution_sandbox_mixin as mixin
+
+    # steps of a problem are graded in parallel (scicode_verified_phases): at most this many sandboxes at once here
+    RUNNING = threading.BoundedSemaphore(max_running or max(1, (os.cpu_count() or 8) // 2))
 
     class BwrapBackend(mixin.CodeExecutionBackend):
         def __init__(self, adapter):
@@ -109,7 +114,7 @@ def install_local_backend(env2024: str, env2025: str):
             if language.lower() != "python" or not isinstance(code, str):
                 return {"status": "error", "error": f"bwrap backend: only python code, got {language}"}
             workspace = Path(self.adapter.docker_path)
-            with tempfile.TemporaryDirectory(prefix="scv-") as tmp:
+            with RUNNING, tempfile.TemporaryDirectory(prefix="scv-") as tmp:
                 run_dir = Path(tmp)
                 (run_dir / "_scv_step.py").write_text(code)
                 cmd = bwrap_command(env2024, env2025, workspace, run_dir) + ["/opt/env2025/bin/python", "/workspace/_scv_step.py"]
@@ -210,10 +215,35 @@ def main(argv=None):
     ap.add_argument("--problem-ids", default="", help="comma-separated problem ids (the adapter's problem_ids)")
     ap.add_argument("--concurrency", type=int, default=128, help="AMD's --eval-batch-size")
     ap.add_argument("--request-json", default="{}", help="sampling and thinking settings of the model under test")
+    ap.add_argument("--phase", choices=("all", "generate", "grade"), default="all",
+                    help="all: generate and grade; generate: predictions only (no grading; summary.json says "
+                         "graded false); grade: the saved predictions of --out-dir only (no model call)")
+    ap.add_argument("--serial-steps", action="store_true",
+                    help="grade a problem's steps one after another, as the adapter does (default: in parallel)")
     a = ap.parse_args(argv)
+    from scripts.custom.official import scicode_verified_phases as phases
+
+    run_args = a.out_dir / "scv_run.json"   # what the generate phase ran with: the grade phase must match it
+    keys = ("model", "api_base_url", "repeats", "limit", "problem_ids", "request_json", "concurrency")
+    if a.phase == "grade":
+        if not run_args.exists():
+            ap.error(f"--phase grade: {run_args} is missing (run --phase generate into this --out-dir first)")
+        for k, v in json.loads(run_args.read_text()).items():   # EvalScope reuses the cache only with the same settings
+            setattr(a, k, v)
+    else:
+        a.out_dir.mkdir(parents=True, exist_ok=True)
+        run_args.write_text(json.dumps({k: getattr(a, k) for k in keys}, indent=1))
+
+    def stop(signum, frame):   # scancel / kill: leave through `finally` / the pool's own clean-up, deleting its pods
+        raise SystemExit(128 + signum)
+    signal.signal(signal.SIGTERM, stop)
 
     pool = None
-    if a.sandbox == "opensandbox":
+    if a.phase == "generate":   # no grading here: nothing may run model code
+        from evalscope.api.mixin import code_execution_sandbox_mixin as mixin
+        mixin.CodeExecutionSandboxMixin.ensure_sandbox_ready = lambda self: True
+        phases.install_generate_only()
+    elif a.sandbox == "opensandbox":
         from scripts.custom.official.scicode_verified_osb import install_opensandbox_backend
         pool = install_opensandbox_backend(a.pods)
     else:
@@ -221,6 +251,11 @@ def main(argv=None):
             ap.error("--sandbox bwrap needs --env2024 and --env2025")
         sandbox_selftest(a.env2024, a.env2025)
         install_local_backend(a.env2024, a.env2025)
+    if a.phase == "grade":
+        phases.install_grade_only()
+    if a.phase != "generate" and not a.serial_steps:
+        # as many steps at once as there are graders: the pods, or the local sandbox's cap (install_local_backend)
+        phases.install_parallel_steps(a.pods if a.sandbox == "opensandbox" else max(1, (os.cpu_count() or 8) // 2))
     from evalscope import run_task
     from evalscope.config import TaskConfig
 
@@ -243,8 +278,19 @@ def main(argv=None):
     )
     print(f"SciCode-Verified (AMD setup): generation {json.dumps(generation)}, args {json.dumps(extra)}, "
           f"repeats {a.repeats}, dataset revision {DATASET_REVISION[:8]}", flush=True)
+    expected_problems = a.limit or (len(extra["problem_ids"]) if "problem_ids" in extra else 64)
+    if a.phase == "grade" and phases.predictions(work) != expected_problems * a.repeats:
+        raise SystemExit(f"--phase grade: {phases.predictions(work)} of {expected_problems * a.repeats} predictions saved; "
+                         "finish --phase generate first")
     try:
         run_task(cfg)
+    except phases.GenerationDone:
+        n = phases.predictions(work)
+        summary = {"benchmark": "scicode_verified", "phase": "generate", "graded": False, "predictions": n,
+                   "expected": expected_problems * a.repeats, "complete": n == expected_problems * a.repeats}
+        (a.out_dir / "summary.json").write_text(json.dumps(summary, indent=1))
+        print("OFFICIAL_SCICODE_VERIFIED " + json.dumps(summary), flush=True)
+        return 0 if summary["complete"] else 1
     finally:
         if pool is not None:   # explicitly: at interpreter exit the OpenSandbox client can no longer send requests
             pool.close()
@@ -254,9 +300,9 @@ def main(argv=None):
                f"{DATASET_REVISION[:8]}, with background, official prompts, grading_envs=or, {a.repeats} repeats), "
                f"sampling of the model under test ({sampling or 'server defaults'}; AMD: temperature 1.0, top_p 0.95, "
                "reasoning_effort medium)",
-               "grading_sandbox": a.sandbox, "generation": generation, "extra_params": extra, "limit": a.limit,
+               "phase": a.phase, "graded": True, "grading_sandbox": a.sandbox,
+               "steps_in_parallel": not a.serial_steps, "generation": generation, "extra_params": extra, "limit": a.limit,
                **summarize(reviews, a.repeats)}
-    expected_problems = a.limit or (len(extra["problem_ids"]) if "problem_ids" in extra else 64)
     full = not a.limit and "problem_ids" not in extra
     summary["complete"] = (summary["repeats_found"] == a.repeats
                            and all(r["problems"] == expected_problems for r in summary["per_repeat"])

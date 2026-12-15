@@ -36,6 +36,7 @@ NOBODY = "setpriv --reuid=65534 --regid=65534 --clear-groups"
 # the image's Docker ENV (python:3.12-slim + the adapter's ENV PYTHONPATH=/workspace)
 IMAGE_ENV = "PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin PYTHONPATH=/workspace HOME=/tmp LANG=C.UTF-8"
 ATTEMPTS = 3
+CREATE_TIMEOUT_SEC = 1800
 # every process of nobody (the step's and whatever it left running): kill(-1) signals all a user may, except the caller;
 # the slim image has no kill binary
 CLEANUP = "import os, signal; os.kill(-1, signal.SIGKILL)"
@@ -88,7 +89,8 @@ class PodPool:
             metadata={**sandbox_metadata(self.label), "purpose": "scicode-verified-grading"},
             resource={"cpu": self.cpu, "memory": self.memory}, platform=PlatformSpec(os="linux", arch="amd64"),
             network_policy=NetworkPolicy(defaultAction="deny", egress=[]), secure_access=True,
-            connection_config=connection_config(), health_check_polling_interval=timedelta(seconds=2))
+            # the create request lasts until the pod is scheduled: a node pulling the 1+ GB image takes minutes
+            connection_config=connection_config(request_timeout_sec=CREATE_TIMEOUT_SEC), health_check_polling_interval=timedelta(seconds=2))
         self.pods[pod.id] = pod
         return pod
 
@@ -124,7 +126,11 @@ class PodPool:
 
         last = None
         for _ in range(ATTEMPTS):
-            pod = await self._acquire()
+            try:   # a pod that cannot be created is the cluster's fault too: the next attempt asks for another
+                pod = await self._acquire()
+            except Exception as exc:
+                last = exc
+                continue
             mark, path = f"__scv_done_{uuid.uuid4().hex}__", f"/tmp/scv-{uuid.uuid4().hex[:12]}.py"
             try:
                 await pod.files.write_files([WriteEntry(path=path, data=code.encode(), mode=644)])
@@ -228,7 +234,11 @@ def install_opensandbox_backend(pods: int) -> PodPool:
 
     mixin.CodeExecutionSandboxMixin._get_backend = _get_backend
     mixin.CodeExecutionSandboxMixin.ensure_sandbox_ready = lambda self: True
-    got = pool.selftest()
+    try:
+        got = pool.selftest()
+    except BaseException:
+        pool.close()   # a pod may exist even when its create request failed: deleted by the run's label
+        raise
     print(f"OpenSandbox self-test ({pool.image}, run label {pool.label}): env2024 python/numpy/scipy {got['2024']}, "
           f"env2025 {got['2025']}, test data md5 ok, no DNS, no HTTP to a bare IP", flush=True)
     return pool
