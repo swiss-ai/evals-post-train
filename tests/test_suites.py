@@ -69,13 +69,13 @@ class SuiteTests(unittest.TestCase):
     def test_the_chonk_suites_share_their_models(self):
         # one sft_models_serving.json: a model is added or changed once for every suite
         full = suites.load(SUITE)["setups"]
-        for name in ("chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"):
+        for name in ("chonk-lc-131k-v0.3-iter_0017903", "chonk-lc-131k-v0.4-iter_0018548", "r1-2026-11-18"):
             self.assertIn(name, full)
 
     def test_the_swe_and_terminal_suites_serve_the_shared_setups_with_their_own_sampling_defaults(self):
         # a copy (swe_expert_models_serving.json): a change to a setup in sft_models_serving.json belongs in both
         full = suites.load(SUITE)["setups"]
-        expected = ["chonk-lc-16k-v0.1-ep1", "chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"]
+        expected = ["chonk-lc-16k-v0.1-ep1", "chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903", "chonk-lc-131k-v0.4-iter_0018548", "r1-2026-11-18"]
         for suite_name in (SWE_SUITE, TERMINAL_SUITE):
             picked = suites.load(suite_name)["setups"]
             self.assertEqual(list(picked), expected, suite_name)
@@ -231,7 +231,7 @@ class SuiteTests(unittest.TestCase):
         # Qwen3 (native 32k) and Chonk (trained to 16k) get 32768, GLM-4.5-Air its native 128K,
         # the long-context models 262144.
         window = {"qwen3-32b-thinking": 32768, "chonk-lc-16k-v0.2-sft": 32768, "chonk-lc-16k-v0.1-ep1": 32768, "r1-2026-11-18": 32768,
-                  "chonk-lc-131k-v0.3-iter_0017903": 131072, "glm-4.5-air-thinking": 131072}
+                  "chonk-lc-131k-v0.3-iter_0017903": 131072, "chonk-lc-131k-v0.4-iter_0018548": 131072, "glm-4.5-air-thinking": 131072}
         for suite in (suites.load(SWE_SUITE), suites.load(TERMINAL_SUITE)):
             for name, setup in suite["setups"].items():
                 windows = [json.loads(f.split("=", 1)[1])["max_input_tokens"]
@@ -249,7 +249,7 @@ class SuiteTests(unittest.TestCase):
         # At the default of 8 requests a big row (MMLU-Pro: ~48k requests) leaves a Chonk server idle for days, and at
         # 25 tokens/s per request under load a 100k-token thinking request outlasts the default hour.
         suite = suites.load(SUITE)
-        for name in ("chonk-lc-16k-v0.2-sft", "chonk-lc-16k-v0.1-ep1", "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"):
+        for name in ("chonk-lc-16k-v0.2-sft", "chonk-lc-16k-v0.1-ep1", "chonk-lc-131k-v0.3-iter_0017903", "chonk-lc-131k-v0.4-iter_0018548", "r1-2026-11-18"):
             flags = suites.flags_for(suite, name, "mmlu_pro")
             self.assertEqual(flags[flags.index("--api-num-concurrent") + 1], "2560", name)
             self.assertEqual(flags[flags.index("--api-request-timeout") + 1], "21600", name)
@@ -611,7 +611,7 @@ class SuiteTests(unittest.TestCase):
     def test_a_setups_reasoning_effort_reaches_all_its_lm_eval_and_inspect_rows(self):
         suite = with_inspect_row(suites.load(SUITE))
         chonk = "chonk-lc-16k-v0.2-sft"
-        chonks = (chonk, "chonk-lc-16k-v0.1-ep1", "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18")
+        chonks = (chonk, "chonk-lc-16k-v0.1-ep1", "chonk-lc-131k-v0.3-iter_0017903", "chonk-lc-131k-v0.4-iter_0018548", "r1-2026-11-18")
         for name in chonks:
             self.assertEqual(suite["setups"][name]["reasoning_effort"], "high")
             for bench in suite["benchmarks"]:
