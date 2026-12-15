@@ -203,7 +203,7 @@ print(" ".join(out))' "$REQUEST")
         ENV2024=$LOCKED_VENV/bin/python
         locked_venv requirements/scicode-verified-grading-2025.lock 3.12 || die "Installing the 2025 grading environment failed."
         ENV2025=$LOCKED_VENV/bin/python
-        export OFFICIAL_BWRAP_DIR=${OFFICIAL_BWRAP_DIR:-${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}/evals-post-train}/eval-envs}/bwrap-host}
+        export OFFICIAL_BWRAP_DIR=${OFFICIAL_BWRAP_DIR:-${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}}/evals-post-train/eval-envs}/bwrap-host}
         export EVALSCOPE_CACHE=${EVALSCOPE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/evalscope} MODELSCOPE_CACHE=${MODELSCOPE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/modelscope}
         "$PY" -m scripts.custom.official.scicode_verified --model "$MODEL" --api-base-url "$API_BASE_URL" \
             --api-key "$TARGET_API_KEY" --out-dir "$WORKDIR" --env2024 "$ENV2024" --env2025 "$ENV2025" \

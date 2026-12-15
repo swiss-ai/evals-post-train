@@ -10,6 +10,11 @@ from inspect_ai import eval as inspect_eval
 from inspect_ai.dataset import MemoryDataset, Sample
 from inspect_ai.model import ModelOutput, get_model
 
+try:
+    import sympy  # noqa: F401  (requirements/inspect-runtime.txt; not in the CI extras)
+except ImportError:
+    raise unittest.SkipTest("needs sympy (the Inspect runtime's)")
+
 from scripts.aaii import aa_critpt_example as ex
 
 TEMPLATE = "import sympy as sp\n\np = sp.symbols('p')\n\ndef answer(p):\n    F_logical = ...\n    return F_logical\n"

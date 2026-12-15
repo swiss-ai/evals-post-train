@@ -18,6 +18,7 @@ _FAKE_LM_EVAL = {
     "lm_eval/tasks/__init__.py": (
         "from types import SimpleNamespace as N\n"
         "class TaskManager:\n"
+        "    def __init__(self, include_path=None): pass\n"
         "    task_index = {name: N(kind=N(name='TASK'), yaml_path=None, cfg={'output_type': kind}, tags=())\n"
         "                  for name, kind in [('gsm8k', 'generate_until'), ('hellaswag', 'multiple_choice')]}\n"
     ),

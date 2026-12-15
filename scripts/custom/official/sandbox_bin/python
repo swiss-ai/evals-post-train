@@ -12,7 +12,7 @@
 set -euo pipefail
 : "${OFFICIAL_REAL_PYTHON:?OFFICIAL_REAL_PYTHON is not set (the python of the environment)}"
 OFFICIAL_REAL_PYTHON=$(realpath -s "$OFFICIAL_REAL_PYTHON")   # absolute, ".." removed, symlinks kept
-STAGED=${OFFICIAL_BWRAP_DIR:-${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}/evals-post-train}/eval-envs}/bwrap-host}   # the root of locked_venv.sh
+STAGED=${OFFICIAL_BWRAP_DIR:-${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}}/evals-post-train/eval-envs}/bwrap-host}   # the root of locked_venv.sh
 BWRAP=()
 if command -v bwrap >/dev/null 2>&1; then
     BWRAP=(bwrap)

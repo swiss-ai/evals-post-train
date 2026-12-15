@@ -8,7 +8,7 @@ from unittest import mock
 
 try:
     from inspect_ai.dataset import MemoryDataset
-    import inspect_evals.hle.hle  # noqa: F401
+    from inspect_evals.hle.hle import record_to_sample  # noqa: F401  (inspect-evals 0.19.0, requirements/inspect-runtime.lock)
 except ImportError:
     MemoryDataset = None
 
@@ -27,7 +27,7 @@ def _record(i, image="", partition="reasoning"):
             "author_name": "a", "rationale": "r", "raw_subject": "Physics", "category": "Physics", "partition": partition}
 
 
-@unittest.skipIf(MemoryDataset is None, "inspect_ai / inspect_evals are not installed")
+@unittest.skipIf(MemoryDataset is None, "needs inspect_ai and inspect-evals 0.19.0 (requirements/inspect-runtime.lock)")
 class HleDiamondTests(unittest.TestCase):
     def setUp(self):
         self.m = _module()
