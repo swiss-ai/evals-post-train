@@ -100,7 +100,7 @@ scripts/evalscope/run_evalscope_eval.sh --benchmark swe_bench,swe_bench_pro --li
 
 ```bash
 python -m scripts.common.suites run apertus2/chonk/posttrain/sft --api-base-url https://api.swissai.svc.cscs.ch/v1 \
-  --helper-url <gpt-oss server, docs/custom-tau2.md> --judge-url <judge server, docs/suites.md> --model chonk-lc-16k-v0.2-sft=<served name> --limit 5 --no-wandb      # add --submit to launch
+  --helper-url <gpt-oss server, docs/custom-tau2.md> --judge-url <judge server, docs/suites.md> --model chonk-lc-16k-v0.2-sft-high=<served name> --limit 5 --no-wandb      # add --submit to launch
 ```
 
 ### Launching the serving model
@@ -169,14 +169,14 @@ Serve x models of a suite, then run its y benchmarks against all of them from **
 # 1. one serving job per model: checkpoint, nodes and server arguments come from the setup
 #    (sft.json takes its setups from sft_models_serving.json; `suites show <suite>` lists them)
 python3.11 -m scripts.common.suites serve apertus2/chonk/posttrain/sft \
-  --setup chonk-lc-16k-v0.2-sft --setup chonk-lc-131k-v0.3-iter_0017903 \
+  --setup chonk-lc-16k-v0.2-sft-high --setup chonk-lc-131k-v0.3-iter_0017903-high \
   --serve-only --time 12:00:00 --submit      # 20 nodes each; prints the next command with the job ids
 
 # 2. one eval job for all of them (it starts once the servers have, and waits until they are ready).
 #    --cancel-servers is not in the printed command: add it, or the servers run until their time limit or scancel
 export HELPER_URL=<helper URL> JUDGE_URL=<judge URL>
 python3.11 -m scripts.common.suites evaluate apertus2/chonk/posttrain/sft \
-  --server chonk-lc-16k-v0.2-sft=<job id> --server chonk-lc-131k-v0.3-iter_0017903=<job id> \
+  --server chonk-lc-16k-v0.2-sft-high=<job id> --server chonk-lc-131k-v0.3-iter_0017903-high=<job id> \
   --helper-url "$HELPER_URL" --judge-url "$JUDGE_URL" --cancel-servers --submit
 ```
 
@@ -215,12 +215,12 @@ scripts/direct_serving/job.sh \
   --submit
 ```
 
-**A suite setup**: Chonk (`apertus2/chonk/posttrain/sft`, setup `chonk-lc-16k-v0.2-sft`) on 20 one-node replicas; the setup supplies checkpoint, EDF, nodes, 24 h (`--time` overrides) and the Apertus 2 serving arguments. The server's image lacks the `apertus-common` vLLM plugin, so it is installed via `--pre-launch-cmds` (commit pinned in `requirements/apertus2.txt`, [details](docs/thinking.md#apertus-2-on-v1chatcompletions-temporary)).
+**A suite setup**: Chonk (`apertus2/chonk/posttrain/sft`, setup `chonk-lc-16k-v0.2-sft-high`) on 20 one-node replicas; the setup supplies checkpoint, EDF, nodes, 24 h (`--time` overrides) and the Apertus 2 serving arguments. The server's image lacks the `apertus-common` vLLM plugin, so it is installed via `--pre-launch-cmds` (commit pinned in `requirements/apertus2.txt`, [details](docs/thinking.md#apertus-2-on-v1chatcompletions-temporary)).
 
 ```bash
-scripts/direct_serving/job.sh --suite apertus2/chonk/posttrain/sft --setup chonk-lc-16k-v0.2-sft --time 01:00:00 \
+scripts/direct_serving/job.sh --suite apertus2/chonk/posttrain/sft --setup chonk-lc-16k-v0.2-sft-high --time 01:00:00 \
   --pre-launch-cmds "pip install -q --no-deps --force-reinstall --ignore-requires-python 'git+https://github.com/swiss-ai/apertus-common.git@<pin of requirements/apertus2.txt>'" \
-  --eval 'scripts/inspect_ai/run_inspect_eval.sh --task gsm8k --model chonk-lc-16k-v0.2-sft --api-base-url "$EVAL_API_BASE_URL" --limit 5 --no-wandb' \
+  --eval 'scripts/inspect_ai/run_inspect_eval.sh --task gsm8k --model chonk-lc-16k-v0.2-sft-high --api-base-url "$EVAL_API_BASE_URL" --limit 5 --no-wandb' \
   --submit
 ```
 
