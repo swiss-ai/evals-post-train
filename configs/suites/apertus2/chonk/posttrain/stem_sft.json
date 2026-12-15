@@ -301,6 +301,7 @@
  "setups": "sft_models_serving.json",
  "models": [
   "chonk-lc-131k-v0.3-iter_0017903-high",
+  "chonk-lc-131k-v0.4-iter_0018548-high",
   "sftv03-stem-64k-49n-high"
  ]
 }
