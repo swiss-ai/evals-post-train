@@ -124,7 +124,14 @@ complete run submits no second grading job while one is queued (`grade_job` in t
 **A step that cannot be graded is never scored.** The adapter's `_verify_subproblem` turns any `Exception` into a failed
 step (0.0). When a step's pods fail three times, or the pool is closed at the hand-off, the pod pool raises
 `GradingAborted`, a `BaseException`, which passes both the adapter and EvalScope's work pool. That problem-repeat's
-grading stops with no review saved, and the next grade phase grades it again from the start. A step counts only with a complete verdict from the adapter's wrapper (its `SCV_ENV` line for each environment it tried, ending in a PASS with exit 0, or a FAIL for every environment with exit 1; a per-environment timeout is such a FAIL): a wrapper that was itself killed (e.g. exit 137) is a grading failure, retried on a new pod, then `GradingAborted`; never a wrong answer. The reviews completed before
+grading stops with no review saved, and the next grade phase grades it again from the start. A step counts only with a complete verdict from the adapter's wrapper (its `SCV_ENV` line for each environment it tried, ending in a PASS with exit 0, or a FAIL for every environment with exit 1; a per-environment timeout is such a FAIL): a wrapper that was itself killed (e.g. exit 137) is a grading failure, retried on a new pod, then `GradingAborted`; never a wrong answer. The same holds for the local sandbox: a sandbox that cannot start or does not finish within the outer limit (beyond
+the wrapper's own per-environment limits) raises `GradingAborted`.
+
+**Resuming and provenance.** `scv_run.json` holds the settings a run was generated with (EvalScope's cache key); a
+resume or grade with different settings is refused and the file is never rewritten. `scv_grading.json` records what
+graded the run (OpenSandbox and the image digest, or bubblewrap and the hashes of the two environment locks); once a
+review is saved, grading the run with anything else is refused, and the summary reports that record. A run's reviews
+therefore always come from one grading backend. The reviews completed before
 the stop are kept: EvalScope stages a fresh run's reviews in `<cache>.jsonl.rerun-<id>` and publishes them only after
 aggregating, so on `GradingAborted` the runner publishes that file itself (every line in it is a whole graded
 problem-repeat), and the grade phase grades only the rest. Closing the pool cancels the pod create requests in flight,

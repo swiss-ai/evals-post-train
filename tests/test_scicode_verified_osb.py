@@ -175,6 +175,47 @@ class PodPoolTests(unittest.TestCase):
         with self.assertRaises(osb.GradingAborted):
             pool.grade(self.WRAPPER, 10)
 
+    def test_callers_waiting_for_a_free_pod_are_woken_when_the_pool_closes(self):
+        import asyncio
+        import threading
+        import time
+        gate = asyncio.Event()
+        pool, created, killed, commands = self.pool(["pass", "pass"], size=1)
+        original = osb.delete_run_sandboxes
+        self.addCleanup(setattr, osb, "delete_run_sandboxes", original)
+
+        async def delete(label):
+            return 0
+        osb.delete_run_sandboxes = delete
+        holder_run = pool._run
+
+        async def slow_run(pod, command, seconds):   # the one pod is busy until the gate opens
+            if "python3 /tmp/" in command:
+                await gate.wait()
+            return await holder_run(pod, command, seconds)
+        pool._run = slow_run
+        outcome = []
+
+        def step():
+            try:
+                pool.grade("code", 10)
+                outcome.append("graded")
+            except osb.GradingAborted:
+                outcome.append("aborted")
+        threads = [threading.Thread(target=step) for _ in range(2)]
+        for t in threads:
+            t.start()
+        time.sleep(0.3)   # one holds the pod, the other waits for it
+        pool.close()
+        pool.loop.call_soon_threadsafe(gate.set)
+        for t in threads:
+            t.join(5)
+        self.assertFalse(any(t.is_alive() for t in threads))   # nobody left waiting
+        # the waiter is woken and aborted; the step already on the pod ends with its own complete verdict (the stand-in
+        # pod is not interrupted by the kill; a real one would end the stream, which aborts it too)
+        self.assertEqual(len(outcome), 2)
+        self.assertIn("aborted", outcome)
+
     def test_every_close_waits_for_the_one_cleanup(self):
         import asyncio
         import threading

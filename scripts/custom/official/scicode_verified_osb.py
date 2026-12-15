@@ -101,6 +101,7 @@ class PodPool:
         self.created = 0
         self.pods: dict = {}
         self.creating: set = set()   # create requests in flight: cancelled when the pool closes
+        self._closing: asyncio.Event | None = None   # set by _close: wakes every caller waiting for a free pod
         self.closed = False
         self._close_lock, self._close_done, self._close_started = threading.Lock(), threading.Event(), False
         atexit.register(self.close)
@@ -153,10 +154,23 @@ class PodPool:
                 raise
             finally:
                 self.creating.discard(task)
-        pod = await self.idle.get()
-        if self.closed:
-            raise _PoolClosed("the pod pool was closed")
-        return pod
+        # wait for a free pod, or for the pool to close: a waiter must not outlive close() (--serial-steps, or more
+        # callers than pods), else the run hangs with no pod left to free
+        if self._closing is None:
+            self._closing = asyncio.Event()
+        getter, closing = asyncio.ensure_future(self.idle.get()), asyncio.ensure_future(self._closing.wait())
+        try:
+            await asyncio.wait({getter, closing}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            closing.cancel()
+        if getter.done() and not getter.cancelled():
+            pod = getter.result()
+            if not self.closed:
+                return pod
+            await pod.kill()
+        else:
+            getter.cancel()
+        raise _PoolClosed("the pod pool was closed")
 
     async def _drop(self, pod):
         self.pods.pop(pod.id, None)
@@ -249,6 +263,9 @@ class PodPool:
         return got
 
     async def _close(self) -> int:
+        if self._closing is None:
+            self._closing = asyncio.Event()
+        self._closing.set()   # 0. every caller waiting for a free pod gives up (GradingAborted)
         # 1. no new pods: cancel the create requests in flight (a pod the server makes anyway carries the run's label)
         for task in list(self.creating):
             task.cancel()

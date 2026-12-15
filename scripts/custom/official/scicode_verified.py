@@ -112,18 +112,24 @@ def install_local_backend(env2024: str, env2025: str, max_running: int = 0):
             pass
 
         def execute(self, code, timeout, language):
-            if language.lower() != "python" or not isinstance(code, str):
-                return {"status": "error", "error": f"bwrap backend: only python code, got {language}"}
-            workspace = Path(self.adapter.docker_path)
-            with RUNNING, tempfile.TemporaryDirectory(prefix="scv-") as tmp:
-                run_dir = Path(tmp)
-                (run_dir / "_scv_step.py").write_text(code)
-                cmd = bwrap_command(env2024, env2025, workspace, run_dir) + ["/opt/env2025/bin/python", "/workspace/_scv_step.py"]
-                try:
-                    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 10)
-                except subprocess.TimeoutExpired as exc:
-                    return {"status": "timeout", "output": exc.stdout or "", "error": "Code execution timed out."}
             from scripts.custom.official.scicode_verified_osb import GradingAborted, wrapper_verdict_ok
+            if language.lower() != "python" or not isinstance(code, str):
+                raise GradingAborted(f"bwrap backend: only python code, got {language}")
+            workspace = Path(self.adapter.docker_path)
+            # Anything but the wrapper's own verdict is the sandbox's failure, never the step's: the adapter would
+            # score an error result or an exception 0.0. The outer timeout is past the wrapper's own per-environment
+            # limits (it reports those itself), so reaching it means the sandbox, not the model's code, is stuck.
+            try:
+                with RUNNING, tempfile.TemporaryDirectory(prefix="scv-") as tmp:
+                    run_dir = Path(tmp)
+                    (run_dir / "_scv_step.py").write_text(code)
+                    cmd = bwrap_command(env2024, env2025, workspace, run_dir) + ["/opt/env2025/bin/python", "/workspace/_scv_step.py"]
+                    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 10)
+            except subprocess.TimeoutExpired:
+                raise GradingAborted(f"the local sandbox did not finish within {timeout + 10} s (the wrapper's own "
+                                     "limits are shorter): not a verdict") from None
+            except Exception as exc:   # the sandbox could not be started (bwrap missing, no space, ...)
+                raise GradingAborted(f"the local sandbox could not run the step: {exc!r}") from None
             if not wrapper_verdict_ok(code, p.returncode, p.stdout):   # killed, out of memory, ...: not a verdict
                 raise GradingAborted(f"no complete verdict from the grading wrapper (exit {p.returncode}): "
                                      f"{(p.stdout + p.stderr)[-300:]!r}")
@@ -167,6 +173,17 @@ def sandbox_selftest(env2024: str, env2025: str) -> None:
         raise SystemExit(f"SciCode-Verified sandbox self-test failed: {got} (want python numpy scipy {want}, no checkout, no network)")
     print(f"sandbox self-test: env2024 python/numpy/scipy {got['2024']}, env2025 {got['2025']}, no network, checkout invisible",
           flush=True)
+
+
+def grading_identity(a) -> dict:
+    """What grades the steps: OpenSandbox and the image digest, or bubblewrap and the two environments' locks."""
+    if a.sandbox == "opensandbox":
+        from scripts.custom.official.scicode_verified_osb import pinned_image
+        return {"sandbox": "opensandbox", "image": pinned_image()}
+    import hashlib
+    root = Path(__file__).resolve().parents[3] / "requirements"
+    return {"sandbox": "bwrap", **{f"env{y}_lock_sha256": hashlib.sha256((root / f"scicode-verified-grading-{y}.lock")
+                                                                          .read_bytes()).hexdigest() for y in (2024, 2025)}}
 
 
 FULL_SPLIT_STEPS = 287   # graded steps of SciCode-Verified's 64 test problems
@@ -244,16 +261,36 @@ def main(argv=None):
             if a.sandbox != "opensandbox":
                 ap.error("--phase handoff needs --sandbox opensandbox")
             # one EvalScope slot per problem-repeat: a slot holds its problem from generation through grading, so
-            # with fewer slots a slow grading would hold back generation. Concurrency only, no result changes.
+            # with fewer slots a slow grading would hold back generation. Concurrency only, no result changes;
+            # the operator's limit (OFFICIAL_CONCURRENCY) stays the limit on concurrent model calls.
             n_items = (a.limit or (len(a.problem_ids.split(",")) if a.problem_ids else 64)) * a.repeats
-            a.model_calls = a.concurrency   # the operator's limit (OFFICIAL_CONCURRENCY) stays the model-call limit
+            a.model_calls = a.concurrency
             a.concurrency = max(a.concurrency, n_items)
-        a.out_dir.mkdir(parents=True, exist_ok=True)
-        run_args.write_text(json.dumps({k: getattr(a, k) for k in keys}, indent=1))
+        if run_args.exists():   # resuming: the run's settings are EvalScope's cache key, so they must not change
+            saved = json.loads(run_args.read_text())
+            differ = {k: (saved.get(k), getattr(a, k)) for k in keys if saved.get(k) != getattr(a, k)}
+            if differ:   # the file stays as it is: refused before anything ran
+                ap.error(f"{run_args} holds the settings this run was generated with; these differ "
+                         f"(saved, given): {differ}. Resume with the same settings, or start a fresh --out-dir.")
+        else:
+            a.out_dir.mkdir(parents=True, exist_ok=True)
+            tmp_args = run_args.with_suffix(".json.tmp")
+            tmp_args.write_text(json.dumps({k: getattr(a, k) for k in keys}, indent=1))
+            tmp_args.replace(run_args)
 
     def stop(signum, frame):   # scancel / kill: leave through `finally` / the pool's own clean-up, deleting its pods
         raise SystemExit(128 + signum)
     signal.signal(signal.SIGTERM, stop)
+
+    grading = None
+    if a.phase != "generate":   # what grades this run: recorded with its first review, never changed afterwards
+        grading = grading_identity(a)
+        record = a.out_dir / "scv_grading.json"
+        work_dir = a.out_dir / "evalscope"
+        if record.exists() and phases.reviews(work_dir) and json.loads(record.read_text()) != grading:
+            raise SystemExit(f"{record} says this run's saved reviews were graded with {record.read_text()}, not with "
+                             f"{json.dumps(grading)}: grade it with the same backend, or start a fresh --out-dir")
+        record.write_text(json.dumps(grading, indent=1))
 
     pool = None
     if a.phase == "generate":   # no grading here: nothing may run model code
@@ -348,7 +385,7 @@ def main(argv=None):
                f"{DATASET_REVISION[:8]}, with background, official prompts, grading_envs=or, {a.repeats} repeats), "
                f"sampling of the model under test ({sampling or 'server defaults'}; AMD: temperature 1.0, top_p 0.95, "
                "reasoning_effort medium)",
-               "phase": a.phase, "graded": True, "grading_sandbox": a.sandbox,
+               "phase": a.phase, "graded": True, "grading_sandbox": grading["sandbox"], "grading": grading,
                "steps_in_parallel": not a.serial_steps, "generation": generation, "extra_params": extra, "limit": a.limit,
                **summarize(reviews, a.repeats)}
     full = not a.limit and "problem_ids" not in extra
