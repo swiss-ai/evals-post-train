@@ -1,0 +1,70 @@
+# Official harnesses (framework `official`)
+
+Some benchmarks run with their **authors' own code**: the prompt builder, the model calls, the answer parsing and the
+scoring of a pinned upstream checkout, in a locked environment of its own, against a served model. Only what the
+authors' code cannot be told from outside is set by this repository: the client (endpoint, sampling, token cap,
+request timeout), the dataset revision, and the output folder. Everything else is upstream, unmodified.
+
+Rule of the STEM suite (`configs/suites/apertus2/chonk/posttrain/stem_sft.json`): a benchmark runs with its authors'
+harness and prompts when they publish one. Otherwise it runs with lm-evaluation-harness (AIME).
+
+```bash
+# one benchmark, against any OpenAI-compatible endpoint
+bash scripts/custom/run_official.sh --benchmark scicode_verified --model <served name> --api-base-url <url>/v1 \
+    --sampling-profile thinking --reasoning-effort high [--limit N] [--epochs N] [--out-dir DIR]
+# the whole STEM suite (serving + evals; see docs/suites.md)
+python -m scripts.common.suites plan apertus2/chonk/posttrain/stem_sft
+```
+
+`--benchmark` is one of `gpqa_diamond`, `hle_diamond`, `critpt`, `scicode_verified`, `scicode` (original, opt-in) and
+`labbench_<subset>` (`litqa2`, `suppqa`, `dbqa`, `protocolqa`, `seqqa`, `cloningscenarios`). Each run writes
+`<out-dir>/summary.json`, the benchmark's own files, and an `OFFICIAL_<BENCH>` line in the log. A successful run becomes
+the folder's `latest`; a failed one stays `last_attempt`. Interrupted runs resume where the upstream code allows it
+(`OFFICIAL_RESUME_DIR`; HLE answers, LAB-Bench answers, CritPt submissions, EvalScope's SciCode-Verified cache).
+
+## Setup per benchmark
+
+| Benchmark | Upstream code (pin) | Data | Prompt and harness | Scoring and metric |
+|---|---|---|---|---|
+| **GPQA Diamond** | [idavidrein/gpqa](https://github.com/idavidrein/gpqa) `56686c0`: `baselines/utils.py`, `run_baseline.py` | their `dataset.zip` (`gpqa_diamond.csv`, 198 questions) | `zero_shot_chain_of_thought`: their system message, `base_prompt` + "Let's think step by step: ", a reasoning call, then their "Based on the above, …" answer call; choices shuffled with their seed 0 | their `parse_sampled_answer`; question 69 counted wrong as in their `main()`; accuracy, **4 repeats, mean@4** |
+| **HLE-Diamond** | [centerforaisafety/hle](https://github.com/centerforaisafety/hle) `22ed307`: `run_model_predictions.py`, `run_judge_results.py` | `cais/hle-diamond` @ `04eeb7e`, **text-only rows (728 of 1,000)** | their system prompt and `format_message`; one response per question; unanswered questions re-asked up to 3 rounds, as their README suggests | their judge prompt and structured output, judged by **`google/gemma-4-31B-it`** (their default: o3-mini) with a 16,384-token judge budget (theirs: 4,096); their `dump_metrics`: accuracy over all 728 (no answer = wrong), Wald 95 % CI, calibration error |
+| **CritPt** | [CritPt-Benchmark/CritPt](https://github.com/CritPt-Benchmark/CritPt) `c998cd7`: `critpt_generate` | the 70 public test challenges (`data/public_test_challenges`) | their `multiturn_without_answer_without_tool` config: their system prompt, solve turn, then their code-template formatting turn | their `evaluate_all_results.py` on Artificial Analysis's grading server (needs `CRITPT_API_KEY`; there is no local grader for the test set), one batch of 70 per epoch; accuracy, **5 epochs, mean@5** |
+| **SciCode-Verified** (default SciCode) | EvalScope `scicode_verified` adapter, PR #1978 [fxmarty-amd/evalscope](https://github.com/fxmarty-amd/evalscope) `701e8ea`: the setup AMD used for Mistral-Large-4 ([EVALUATION.md](https://huggingface.co/amd/Mistral-Large-4-1T-A52B-Quark-MXFP4)) | `shhu2001/SciCode-Verified` @ `eea11a86` (64 problems, 287 graded steps) | `provide_background=true`, `prompt_mode=official` (official single-turn prompts with the earlier steps' code), 65,536 tokens per step | `grading_envs=or`: a step passes if its tests pass in either pinned environment (Python 3.11 / numpy 1.26.4 / scipy 1.13.1, or Python 3.12 / numpy 2.4.2 / scipy 1.17.1; 1,800 s each); **4 repeats**, pass@1 averaged over the repeats: main problem (every graded step passes, headline) and subproblem |
+| SciCode original (opt-in) | [scicode-bench/SciCode](https://github.com/scicode-bench/SciCode) `e3158ea`: `eval/inspect_ai/scicode.py` | test split, **no background** | their Inspect task | their scorer; one sample. Runs only through the suite `apertus2/chonk/posttrain/stem_sft_scicode_original` or `--benchmark scicode` |
+| **LAB-Bench** | [Future-House/LAB-Bench](https://github.com/Future-House/LAB-Bench) `998a8e0`: `labbench.Evaluator` + `OpenAIZeroShotAgent` (as their `scripts/score_baseline.py`) | the public split in their repository; the **six text-only categories** (FigQA and TableQA need images) | their zero-shot chain-of-thought multiple-choice prompt, choices shuffled by their Evaluator, with their "Insufficient information to answer the question" option | their `[ANSWER]X[/ANSWER]` parsing (chembench); per category: accuracy (correct / all), precision (correct / answered), coverage (answered / all); one run. LAB-Bench has **no official overall score** |
+| AIME 2024 / 2025 / 2026 | lm-evaluation-harness, [swiss-ai fork](https://github.com/swiss-ai/lm-evaluation-harness) `3bbbb134` (no authors' harness exists) | `aime24_think`, `aime25_think` of the fork; `aime26_think` in `configs/lm_eval_tasks/aime26/` | the fork's DAPO prompt; `aime26` is the fork's `aime25` task, unchanged except for its dataset (`math-ai/aime26` @ `79037ae`) | the fork's exact-match scoring (`lm_eval/tasks/aime/utils.py`); **4 repeats, mean@4** |
+
+GPQA Diamond also keeps an lm-eval row (`gpqa_diamond_think`), labelled as the historical comparison with earlier runs.
+
+## What is set from outside (and why)
+
+These are the only differences from the authors' own runs. None of them changes a prompt, a parser or a scorer.
+
+| Setting | All benchmarks above |
+|---|---|
+| Sampling | **the model under test's own**: the setup's sampling profile and reasoning effort (`configs/sampling_defaults.json`, thinking profile: temperature 0.6, top_p 0.95; effort high). Upstream defaults differ (GPQA: temperature 0; HLE sends none; AMD ran SciCode-Verified at Mistral's 1.0 / 0.95 / effort medium). Compare scores across models only at the same sampling. |
+| Reply cap | 131,072 tokens (GPQA's upstream 1,000 is too short for a reasoning model); CritPt 122,880 (its formatting turn re-sends the solve turn); SciCode-Verified 65,536 per step (AMD's) |
+| Request timeout | 21,600 s for GPQA, HLE predictions, LAB-Bench and CritPt (the OpenAI client default of 600 s, and HLE's own 600 s, cut off long reasoning replies on a loaded server, and their retries then end the run); SciCode-Verified 5,400 s (AMD's) |
+| HLE judge | `google/gemma-4-31B-it` (served by the suite's judge helper, structured outputs) instead of o3-mini; judge budget 16,384 instead of 4,096. Label results "text-only, Gemma-judged". |
+| SciCode-Verified sandbox | EvalScope grades in a Docker image; Clariden has no Docker. The adapter's own grading script runs unchanged in **bubblewrap** (no network, environment cleared, the checkout invisible), with the two locked grading environments mounted where the image has them (`/opt/env2024`, `/opt/env2025`) and the adapter's build context at `/workspace`. Each run self-tests the versions, the missing network and the hidden checkout first. A run counts as complete only with every problem and the same 287 graded steps in each repeat. |
+| LAB-Bench, reply without a final answer | When the whole budget goes to reasoning (no final content), the upstream parser raises `TypeError` and ends the run. Such a reply is scored as upstream scores an unanswerable question: unsure (not correct, not covered). |
+
+## Checking prompt parity
+
+`scripts/custom/official/prompt_parity/run.sh` runs each official runner on one question against a local stub server
+that records the exact requests. It then rebuilds the same prompts with the pinned upstream code alone and compares
+the strings (GPQA: system message, reasoning call and answer call; HLE: prediction messages and judge prompt;
+LAB-Bench: prompt and choice set). SciCode-Verified and CritPt build their prompts inside the pinned upstream code
+(EvalScope's adapter, `critpt_generate`), so their captured requests are kept for inspection. No GPU or model is needed;
+it exits 1 if any prompt differs. Run it after bumping any `requirements/*_official.commit`.
+
+## Pins and environments
+
+| File | What it pins |
+|---|---|
+| `requirements/<name>_official.commit` | the upstream repository and commit (`gpqa`, `hle`, `critpt`, `labbench`, `scicode`, `scicode-verified`) |
+| `requirements/<name>-official.txt` / `.lock` | the runner's environment (`.txt` edited, `.lock` generated; see CONTRIBUTING.md) |
+| `requirements/scicode-verified-grading-2024.lock`, `-2025.lock` | SciCode-Verified's two grading environments |
+
+Credentials (`scripts/secrets.env`): `HF_TOKEN` with access to the gated datasets (`cais/hle-diamond`), and
+`CRITPT_API_KEY` for CritPt grading (without it the submissions are written but not graded).
