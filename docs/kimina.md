@@ -16,7 +16,7 @@ Then, in the shell that launches the eval:
 
 ```bash
 export KIMINA_URL=$(cat logs/kimina-<job id>.url)  # and the same KIMINA_API_KEY
-python -m scripts.common.suites serve apertus2/chonk/posttrain/sft --setup chonk-lc-16k-v0.2-sft \
+python -m scripts.common.suites serve apertus2/chonk/posttrain/sft --setup chonk-lc-16k-v0.2-sft-high \
     --task minif2f_lean4_test --task minif2f_lean4_valid --submit
 ```
 

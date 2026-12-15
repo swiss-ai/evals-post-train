@@ -40,8 +40,8 @@ inspect has no such flag, the server's --max-model-len is the window. The code o
     python -m scripts.common.suites plan apertus2/chonk/posttrain/sft --setup apertus-1.5-70b-thinking
     python -m scripts.common.suites flags apertus2/chonk/posttrain/sft --setup apertus-1.5-70b-thinking --task ifbench
     python -m scripts.common.suites run apertus2/chonk/posttrain/sft --api-base-url <url> --helper-url <url> --judge-url <url> \\
-        --model chonk-lc-16k-v0.2-sft=<served name> --model qwen3-32b-thinking=<served name> [--submit]
-    python -m scripts.common.suites serve apertus2/chonk/posttrain/sft --setup chonk-lc-16k-v0.2-sft --parallel 4 [--submit]
+        --model chonk-lc-16k-v0.2-sft-high=<served name> --model qwen3-32b-thinking=<served name> [--submit]
+    python -m scripts.common.suites serve apertus2/chonk/posttrain/sft --setup chonk-lc-16k-v0.2-sft-high --parallel 4 [--submit]
     # one direct-serving job: serve the setup's model; lm_eval and inspect rows up to 4 at once, then the rest one at a time
     python -m scripts.common.suites serve apertus2/chonk/posttrain/sft --setup A --setup B --serve-only [--submit]
     python -m scripts.common.suites evaluate apertus2/chonk/posttrain/sft --server A=<job id> --server B=<job id> [--submit]
