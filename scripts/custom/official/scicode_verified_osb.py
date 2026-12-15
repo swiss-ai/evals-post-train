@@ -18,10 +18,12 @@ on ghcr.io also needs GHCR_USERNAME and GHCR_TOKEN (a classic token with only re
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import atexit
 import json
 import os
+import re
 import threading
 import uuid
 from datetime import timedelta
@@ -47,6 +49,28 @@ class GradingAborted(BaseException):
 
 class _PoolClosed(RuntimeError):
     pass
+
+
+_ENV_LINE = re.compile(r"^SCV_ENV (\S+) (PASS|FAIL) ([0-9.]+)s$", re.M)
+_WRAPPER_ENVS = re.compile(r"for _label, _py in (\[.*?\]):")
+
+
+def wrapper_verdict_ok(code: str, rc: int, output: str) -> bool:
+    """Whether the adapter's OR wrapper really reached a verdict. It tries its environments in order, prints
+    `SCV_ENV <label> PASS|FAIL <s>s` for each, and exits 0 at the first PASS, else 1 after every environment FAILed
+    (a per-environment timeout is such a FAIL). Anything else (no lines, a missing environment, another exit status
+    such as 137 when the wrapper itself was killed) means the step was not graded, whatever the shell printed after
+    it: the caller must not score it. Code that is not the wrapper (the self-test probe) is not checked."""
+    m = _WRAPPER_ENVS.search(code)
+    if not m:
+        return True
+    expected = [label for label, _ in ast.literal_eval(m.group(1))]
+    got = _ENV_LINE.findall(output)
+    labels, verdicts = [g[0] for g in got], [g[1] for g in got]
+    if rc == 0:
+        return bool(got) and verdicts[-1] == "PASS" and all(v == "FAIL" for v in verdicts[:-1]) \
+            and labels == expected[:len(got)]
+    return rc == 1 and labels == expected and all(v == "FAIL" for v in verdicts)
 CREATE_TIMEOUT_SEC = 1800
 # every process of nobody (the step's and whatever it left running): kill(-1) signals all a user may, except the caller;
 # the slim image has no kill binary
@@ -78,6 +102,7 @@ class PodPool:
         self.pods: dict = {}
         self.creating: set = set()   # create requests in flight: cancelled when the pool closes
         self.closed = False
+        self._close_lock, self._close_done, self._close_started = threading.Lock(), threading.Event(), False
         atexit.register(self.close)
 
     def call(self, coro, timeout=None):
@@ -170,6 +195,8 @@ class PodPool:
                     raise RuntimeError("no done marker: the stream ended before the command")
                 body, tail = out.rsplit("__scv_rc=", 1)
                 rc = int(tail.split()[0])
+                if not wrapper_verdict_ok(code, rc, body):   # e.g. the wrapper killed (137): not a verdict
+                    raise RuntimeError(f"no complete verdict from the grading wrapper (exit {rc}): {body[-300:]!r}")
                 # leave nothing behind for the next step: every process of nobody, every file it wrote in /tmp
                 await self._run(pod, f"{NOBODY} python3 -c {CLEANUP!r}; rm -f {path}; "
                                      "find /tmp -mindepth 1 -user 65534 -delete; echo ok", 60)
@@ -235,7 +262,10 @@ class PodPool:
         """Deletes every pod of this run. Call it when grading ends: at interpreter exit (atexit, a last resort) the
         client can no longer send requests. A failure is reported, never silent: the pods would otherwise hold the
         shared cluster until their 24 h timeout."""
-        if self.closed:
+        with self._close_lock:   # one clean-up; every other caller (hand-off thread, main, atexit) waits for it
+            first, self._close_started = not self._close_started, True
+        if not first:
+            self._close_done.wait(660)
             return
         self.closed = True
         try:
@@ -244,6 +274,8 @@ class PodPool:
         except Exception as exc:
             print(f"WARNING: OpenSandbox pods of run label {self.label} may be left (delete them with "
                   f"scripts.common.opensandbox_sandbox.delete_run_sandboxes): {exc!r}", flush=True)
+        finally:
+            self._close_done.set()
 
 
 def install_opensandbox_backend(pods: int) -> PodPool:

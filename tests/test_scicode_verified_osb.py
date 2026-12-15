@@ -36,7 +36,9 @@ def fake_sdk(plan, failing_creates=0, create_gate=None):
                 mark = command.rsplit("echo ", 1)[1]
                 text = {"pass": f"SCV_ENV 2024 PASS 1.0s\n__scv_rc=0\n{mark}\n",
                         "fail": f"SCV_ENV 2024 FAIL 1.0s\nSCV_ENV 2025 FAIL 1.0s\n__scv_rc=1\n{mark}\n",
-                        "lost": "SCV_ENV 2024 PASS 1.0s\n"}[kind]
+                        "lost": "SCV_ENV 2024 PASS 1.0s\n",
+                        # the wrapper killed (137) and the shell printing its marker after it: no verdict at all
+                        "killed": f"__scv_rc=137\n{mark}\n"}[kind]
             else:
                 text = "ok\n"
             msg = types.SimpleNamespace(text=text)
@@ -158,6 +160,41 @@ class PodPoolTests(unittest.TestCase):
             pool.closed_label_cleanup = getattr(pool, "closed_label_cleanup", []) + [label]
             return 0
         return delete
+
+    WRAPPER = "for _label, _py in [('2024', '/opt/env2024/bin/python'), ('2025', '/opt/env2025/bin/python')]:\n"
+
+    def test_a_killed_wrapper_is_not_a_verdict_the_step_reruns_on_a_new_pod(self):
+        pool, created, killed, _ = self.pool(["killed", "fail"])
+        result = pool.grade(self.WRAPPER, 10)
+        self.assertEqual(result["status"], "error")   # the genuine verdict of the second pod: both environments FAIL
+        self.assertIn("SCV_ENV 2025 FAIL", result["output"])
+        self.assertEqual(killed, ["pod0"])
+
+    def test_three_killed_wrappers_abort_instead_of_scoring_the_step_wrong(self):
+        pool, created, killed, _ = self.pool(["killed", "killed", "killed"])
+        with self.assertRaises(osb.GradingAborted):
+            pool.grade(self.WRAPPER, 10)
+
+    def test_every_close_waits_for_the_one_cleanup(self):
+        import asyncio
+        import threading
+        import time
+        pool, created, killed, _ = self.pool(["pass"])
+        original = osb.delete_run_sandboxes
+        self.addCleanup(setattr, osb, "delete_run_sandboxes", original)
+        state = {"done": False}
+
+        async def slow_delete(label):
+            await asyncio.sleep(0.5)
+            state["done"] = True
+            return 0
+        osb.delete_run_sandboxes = slow_delete
+        first = threading.Thread(target=pool.close)   # the hand-off thread
+        first.start()
+        time.sleep(0.1)
+        pool.close()   # the main thread's own close: must not return before the clean-up has finished
+        self.assertTrue(state["done"])
+        first.join(5)
 
     def test_three_lost_pods_stop_the_run_instead_of_scoring_the_step(self):
         pool, created, killed, _ = self.pool(["lost", "lost", "lost"])

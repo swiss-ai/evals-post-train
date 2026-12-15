@@ -123,6 +123,10 @@ def install_local_backend(env2024: str, env2025: str, max_running: int = 0):
                     p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 10)
                 except subprocess.TimeoutExpired as exc:
                     return {"status": "timeout", "output": exc.stdout or "", "error": "Code execution timed out."}
+            from scripts.custom.official.scicode_verified_osb import GradingAborted, wrapper_verdict_ok
+            if not wrapper_verdict_ok(code, p.returncode, p.stdout):   # killed, out of memory, ...: not a verdict
+                raise GradingAborted(f"no complete verdict from the grading wrapper (exit {p.returncode}): "
+                                     f"{(p.stdout + p.stderr)[-300:]!r}")
             return {"status": "success" if p.returncode == 0 else "error", "output": p.stdout, "error": p.stderr}
 
     def _get_backend(self):
