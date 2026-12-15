@@ -106,7 +106,8 @@ code of steps 1..k and step k's tests, run in a fresh process). So the runner (`
 
 - `handoff`, **the default with OpenSandbox**: the job that serves the model generates, and each problem-repeat is
   graded on the pods as soon as its generation is done, while the others are still generating (one EvalScope slot per
-  problem-repeat, so a slow grading never holds back generation). When the last prediction is saved and a grace period
+  problem-repeat, so a slow grading never holds back generation; the model still gets at most `OFFICIAL_CONCURRENCY`
+  requests at once). When the last prediction is saved and a grace period
   (`OFFICIAL_SCV_HANDOFF_GRACE`, 120 s) has passed, the pod pool is closed and the job ends: the problem-repeats still
   being graded are abandoned, with nothing saved for them (`GradingAborted`, below), and
   `scripts/custom/official/scicode_verified_grade.sbatch` grades them. If grading finishes within the grace period, the
@@ -123,7 +124,12 @@ complete run submits no second grading job while one is queued (`grade_job` in t
 **A step that cannot be graded is never scored.** The adapter's `_verify_subproblem` turns any `Exception` into a failed
 step (0.0). When a step's pods fail three times, or the pool is closed at the hand-off, the pod pool raises
 `GradingAborted`, a `BaseException`, which passes both the adapter and EvalScope's work pool. That problem-repeat's
-grading stops with no review saved, and the next grade phase grades it again from the start.
+grading stops with no review saved, and the next grade phase grades it again from the start. The reviews completed before
+the stop are kept: EvalScope stages a fresh run's reviews in `<cache>.jsonl.rerun-<id>` and publishes them only after
+aggregating, so on `GradingAborted` the runner publishes that file itself (every line in it is a whole graded
+problem-repeat), and the grade phase grades only the rest. Closing the pool cancels the pod create requests in flight,
+deletes a pod whose create returns afterwards before it can run anything, and then deletes everything left with the
+run's label, pending pods included.
 
 ## Checking prompt parity
 

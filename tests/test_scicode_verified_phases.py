@@ -78,6 +78,45 @@ class PhaseTests(unittest.TestCase):
         with self.assertRaises(phases.GenerationDone):
             ev.DefaultEvaluator._aggregate_scores(self_, {}, None, {})
 
+    def test_handoff_keeps_the_operators_model_call_limit(self):
+        import concurrent.futures as cf
+        saved = ev.DefaultEvaluator._predict_sample
+        self.addCleanup(setattr, ev.DefaultEvaluator, "_predict_sample", saved)
+        seen, lock = {"now": 0, "peak": 0}, threading.Lock()
+
+        def predict(self_, sample, d):
+            with lock:
+                seen["now"] += 1
+                seen["peak"] = max(seen["peak"], seen["now"])
+            time.sleep(0.05)
+            with lock:
+                seen["now"] -= 1
+            return sample
+        ev.DefaultEvaluator._predict_sample = predict
+        phases.install_model_call_limit(3)
+        with cf.ThreadPoolExecutor(16) as ex:   # 16 slots, as handoff gives every problem-repeat one
+            list(ex.map(lambda i: ev.DefaultEvaluator._predict_sample(None, i, "/d"), range(16)))
+        self.assertEqual(seen["peak"], 3)
+
+    def test_completed_reviews_are_published_when_grading_is_aborted(self):
+        from scripts.custom.official.scicode_verified_osb import GradingAborted
+        saved = ev.DefaultEvaluator.eval
+        self.addCleanup(setattr, ev.DefaultEvaluator, "eval", saved)
+        committed = []
+
+        def aborting_eval(self_):
+            raise GradingAborted("hand-off")
+        ev.DefaultEvaluator.eval = aborting_eval
+        phases.install_keep_completed_reviews()
+        for rerun_review, expected in ((False, ["commit"]), (True, [])):
+            committed.clear()
+            evaluator = types.SimpleNamespace(
+                task_config=types.SimpleNamespace(rerun_review=rerun_review),
+                cache_manager=types.SimpleNamespace(commit_review_reruns=lambda: committed.append("commit")))
+            with self.assertRaises(GradingAborted):
+                ev.DefaultEvaluator.eval(evaluator)
+            self.assertEqual(committed, expected)
+
     def test_grade_never_calls_the_model(self):
         saved = ev.DefaultEvaluator._predict_sample
         self.addCleanup(setattr, ev.DefaultEvaluator, "_predict_sample", saved)

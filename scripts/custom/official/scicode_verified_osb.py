@@ -76,6 +76,7 @@ class PodPool:
         self.idle: asyncio.Queue | None = None
         self.created = 0
         self.pods: dict = {}
+        self.creating: set = set()   # create requests in flight: cancelled when the pool closes
         self.closed = False
         atexit.register(self.close)
 
@@ -102,6 +103,11 @@ class PodPool:
             network_policy=NetworkPolicy(defaultAction="deny", egress=[]), secure_access=True,
             # the create request lasts until the pod is scheduled: a node pulling the 1+ GB image takes minutes
             connection_config=connection_config(request_timeout_sec=CREATE_TIMEOUT_SEC), health_check_polling_interval=timedelta(seconds=2))
+        if self.closed:   # created after close(): it must never run a step, nor outlive the run
+            try:
+                await pod.kill()
+            finally:
+                raise _PoolClosed("the pod pool was closed while this pod was being created")
         self.pods[pod.id] = pod
         return pod
 
@@ -110,12 +116,22 @@ class PodPool:
             self.idle = asyncio.Queue()
         if self.idle.empty() and self.created < self.size:
             self.created += 1
+            task = asyncio.ensure_future(self._new_pod())
+            self.creating.add(task)
             try:
-                return await self._new_pod()
+                return await task
+            except asyncio.CancelledError:
+                self.created -= 1
+                raise _PoolClosed("the pod pool was closed while a pod was being created") from None
             except BaseException:
                 self.created -= 1
                 raise
-        return await self.idle.get()
+            finally:
+                self.creating.discard(task)
+        pod = await self.idle.get()
+        if self.closed:
+            raise _PoolClosed("the pod pool was closed")
+        return pod
 
     async def _drop(self, pod):
         self.pods.pop(pod.id, None)
@@ -206,9 +222,14 @@ class PodPool:
         return got
 
     async def _close(self) -> int:
+        # 1. no new pods: cancel the create requests in flight (a pod the server makes anyway carries the run's label)
+        for task in list(self.creating):
+            task.cancel()
+        await asyncio.gather(*list(self.creating), return_exceptions=True)
+        # 2. the pods of the pool, then 3. everything still alive with the run's label, pending ones included
         await asyncio.gather(*(p.kill() for p in list(self.pods.values())), return_exceptions=True)
         self.pods.clear()
-        return await delete_run_sandboxes(self.label)   # whatever is left with this run's label
+        return await delete_run_sandboxes(self.label)
 
     def close(self):
         """Deletes every pod of this run. Call it when grading ends: at interpreter exit (atexit, a last resort) the

@@ -52,6 +52,45 @@ def install_grade_only() -> None:
     ev.DefaultEvaluator._predict_sample = predict_sample
 
 
+def install_keep_completed_reviews() -> None:
+    """When grading stops with GradingAborted (the hand-off, or pods that keep failing), publish the reviews already
+    written. EvalScope writes a fresh run's reviews to <cache>.jsonl.rerun-<id> and publishes it only after its
+    aggregation, which an abort skips: the completed grades would be lost and graded again. Every line in that file is
+    a complete problem-repeat (EvalScope writes them one at a time in its main thread, after the whole problem), so
+    publishing it is what aggregation would have done for those problem-repeats; the others get no review and are
+    graded by the next grade phase. Not with rerun_review (a deliberate regrade replacing an existing file)."""
+    from evalscope.evaluator import evaluator as ev
+    from scripts.custom.official.scicode_verified_osb import GradingAborted
+
+    original = ev.DefaultEvaluator.eval
+
+    def eval_(self):
+        try:
+            return original(self)
+        except GradingAborted:
+            if not self.task_config.rerun_review:
+                self.cache_manager.commit_review_reruns()
+            raise
+
+    ev.DefaultEvaluator.eval = eval_
+
+
+def install_model_call_limit(limit: int) -> None:
+    """At most `limit` model calls at once, whatever the number of EvalScope slots (--phase handoff gives every
+    problem-repeat a slot so that grading never holds back generation; the endpoint still sees the run's concurrency)."""
+    import threading
+    from evalscope.evaluator import evaluator as ev
+
+    gate = threading.BoundedSemaphore(max(1, limit))
+    original = ev.DefaultEvaluator._predict_sample
+
+    def predict_sample(self, sample, model_prediction_dir):
+        with gate:
+            return original(self, sample, model_prediction_dir)
+
+    ev.DefaultEvaluator._predict_sample = predict_sample
+
+
 def install_parallel_steps(max_workers: int) -> None:
     """Steps go to ONE pool of max_workers threads shared by all problems (EvalScope grades up to eval_batch_size
     problems at once; a pool per problem would multiply threads: "can't start new thread" on a login node)."""

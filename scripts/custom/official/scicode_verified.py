@@ -242,6 +242,7 @@ def main(argv=None):
             # one EvalScope slot per problem-repeat: a slot holds its problem from generation through grading, so
             # with fewer slots a slow grading would hold back generation. Concurrency only, no result changes.
             n_items = (a.limit or (len(a.problem_ids.split(",")) if a.problem_ids else 64)) * a.repeats
+            a.model_calls = a.concurrency   # the operator's limit (OFFICIAL_CONCURRENCY) stays the model-call limit
             a.concurrency = max(a.concurrency, n_items)
         a.out_dir.mkdir(parents=True, exist_ok=True)
         run_args.write_text(json.dumps({k: getattr(a, k) for k in keys}, indent=1))
@@ -310,14 +311,17 @@ def main(argv=None):
                 pool.close()
                 return
     if a.phase == "handoff":
+        phases.install_model_call_limit(a.model_calls)
         threading.Thread(target=hand_off, daemon=True, name="scv-handoff").start()
+    if a.phase != "generate":
+        phases.install_keep_completed_reviews()
     try:
         run_task(cfg)
     except GradingAborted as exc:
         if not handed_off.is_set():
             print(f"SciCode-Verified grading stopped: {exc} (resume with --phase grade on this --out-dir)", flush=True)
             return 1
-        n, graded = phases.predictions(work), phases.reviews(work)
+        n, graded = phases.predictions(work), phases.reviews(work)   # reviews: published by install_keep_completed_reviews
         summary = {"benchmark": "scicode_verified", "phase": "handoff", "graded": False, "predictions": n,
                    "reviews_saved": graded, "expected": target, "complete": n == target}
         (a.out_dir / "summary.json").write_text(json.dumps(summary, indent=1))

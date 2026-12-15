@@ -16,7 +16,7 @@ except ImportError:
     osb = None
 
 
-def fake_sdk(plan, failing_creates=0):
+def fake_sdk(plan, failing_creates=0, create_gate=None):
     """Sandbox.create returns pods whose `python3` command answers from `plan` (one entry per step run, in order)."""
     created, killed, commands = [], [], []
 
@@ -48,6 +48,8 @@ def fake_sdk(plan, failing_creates=0):
     failures = [failing_creates]
 
     async def create(image, **kwargs):
+        if create_gate is not None:   # a slow create: returns only when the test opens the gate
+            await create_gate.wait()
         if failures[0]:
             failures[0] -= 1
             raise TimeoutError("create request timed out")
@@ -65,8 +67,8 @@ def fake_sdk(plan, failing_creates=0):
 
 @unittest.skipIf(osb is None, "needs the opensandbox client (requirements/scicode-verified-official.lock)")
 class PodPoolTests(unittest.TestCase):
-    def pool(self, plan, size=2, failing_creates=0):
-        modules, created, killed, commands = fake_sdk(plan, failing_creates)
+    def pool(self, plan, size=2, failing_creates=0, create_gate=None):
+        modules, created, killed, commands = fake_sdk(plan, failing_creates, create_gate)
         patch = mock.patch.dict(sys.modules, modules)
         patch.start()
         self.addCleanup(patch.stop)
@@ -109,6 +111,53 @@ class PodPoolTests(unittest.TestCase):
         with self.assertRaises(osb.GradingAborted):
             pool.grade("code", 10)
         self.assertFalse(issubclass(osb.GradingAborted, Exception))   # the adapter would score an Exception 0.0
+
+    def test_a_pod_created_after_close_never_runs_a_step_and_is_deleted(self):
+        import asyncio
+        import threading
+        gate = asyncio.Event()
+        pool, created, killed, commands = self.pool(["pass"], create_gate=gate)
+        pool.closed_label_cleanup = []
+        osb.delete_run_sandboxes = self._fake_delete(pool)
+        outcome = {}
+
+        def step():
+            try:
+                outcome["result"] = pool.grade("code", 10)
+            except osb.GradingAborted as exc:
+                outcome["aborted"] = str(exc)
+        worker = threading.Thread(target=step)
+        worker.start()
+        while not pool.creating:   # the create request is in flight
+            pass
+        pool.close()   # cancels it
+        pool.loop.call_soon_threadsafe(gate.set)
+        worker.join(10)
+        self.assertIn("aborted", outcome)
+        self.assertFalse([c for _, c in commands if "python3 /tmp/" in c])   # no step ran
+        self.assertEqual(pool.pods, {})
+        self.assertEqual(pool.closed_label_cleanup, [pool.label])   # leftovers deleted by the run's label
+
+    def test_a_pod_whose_create_returns_after_close_is_killed_at_once(self):
+        pool, created, killed, commands = self.pool(["pass"])
+        osb.delete_run_sandboxes = self._fake_delete(pool)
+        pool.closed = True   # closed between the request and its answer
+
+        async def late():
+            return await pool._new_pod()
+        with self.assertRaises(osb._PoolClosed):
+            pool.call(late())
+        self.assertEqual(killed, ["pod0"])
+        self.assertEqual(pool.pods, {})
+
+    def _fake_delete(self, pool):
+        original = osb.delete_run_sandboxes
+        self.addCleanup(setattr, osb, "delete_run_sandboxes", original)
+
+        async def delete(label):
+            pool.closed_label_cleanup = getattr(pool, "closed_label_cleanup", []) + [label]
+            return 0
+        return delete
 
     def test_three_lost_pods_stop_the_run_instead_of_scoring_the_step(self):
         pool, created, killed, _ = self.pool(["lost", "lost", "lost"])
