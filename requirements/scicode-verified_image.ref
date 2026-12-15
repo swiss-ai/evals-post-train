@@ -1,0 +1,4 @@
+# The SciCode-Verified grading image (.github/workflows/scicode-verified-image.yml: the adapter's Dockerfile and build
+# context for evalscope 701e8ea2 and SciCode-Verified eea11a86, linux/amd64), pinned by digest for
+# scripts/custom/official/scicode_verified.py --sandbox opensandbox.
+ghcr.io/swiss-ai/evals-post-train-scicode-verified@sha256:95adfbeca400a7a872c31fe6a01ce9e9ac5292a683ddc8330db5d598eeccffa5

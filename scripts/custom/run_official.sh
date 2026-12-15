@@ -213,6 +213,7 @@ print(" ".join(out))' "$REQUEST")
         else
             [[ -n "${OPENSANDBOX_API_KEY:-}" ]] || die "OFFICIAL_SCV_SANDBOX=opensandbox needs OPENSANDBOX_API_KEY"
             export OPENSANDBOX_API_KEY   # to the pool's client only: it never goes into a pod (scicode_verified_osb.py)
+            [[ -z "${GHCR_TOKEN:-}" ]] || export GHCR_USERNAME GHCR_TOKEN   # a private ghcr.io image: pull credentials
             SCV_ARGS+=(--pods "${OFFICIAL_SCV_PODS:-64}")
         fi
         export EVALSCOPE_CACHE=${EVALSCOPE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/evalscope} MODELSCOPE_CACHE=${MODELSCOPE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/modelscope}

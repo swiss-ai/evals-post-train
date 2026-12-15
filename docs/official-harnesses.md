@@ -83,7 +83,9 @@ Both differences from AMD's run listed above (no Docker, aarch64) then disappear
   filter). A pod failure (lost stream, API error) reruns the step on a new pod; after three the run stops instead of
   scoring the step. Before grading, one pod checks each environment's Python, numpy and scipy, the test data's md5 and
   the missing network. Pods carry the run's label and `created-by`, and are deleted at the end (else after 24 h).
-- **Needs** `OPENSANDBOX_API_KEY` (in `scripts/secrets.env`). It stays with the runner: pods never see it.
+- **Needs** `OPENSANDBOX_API_KEY`, and for the private GHCR package `GHCR_USERNAME` and `GHCR_TOKEN` (a classic token with
+  only `read:packages`), all in `scripts/secrets.env`. They stay with the runner (the token goes to the OpenSandbox server
+  with the create request): pods never see them.
 
 ## Checking prompt parity
 

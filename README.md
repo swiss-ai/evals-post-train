@@ -250,7 +250,8 @@ The CSCS key is chosen by URL: `https://api.inference.cscs.ch` takes `CSCS_SERVI
 | `OPENAI_API_KEY` | lm-eval jobs, `run_inspect_eval.sbatch` | The optional `gpt` suite (falls back to `CSCS_SERVING_API` in lm-eval jobs), and Inspect `openai/...` model roles. |
 | `WANDB_API_KEY` | all four frameworks | Uploading results to Weights & Biases. |
 | `CRITPT_API_KEY` | `run_inspect_eval.sh`, `run_official.sh --benchmark critpt` | Optional: grading for CritPt (`scripts/aaii/aa_critpt.py`, the official runner); ask critpt@artificialanalysis.ai for access. Without it, the submissions are written to a local file. |
-| `OPENSANDBOX_API_KEY` | `run_harbor_eval.sh`, `run_evalscope_eval.sh`, `run_inspect_eval.sh`, `run_gdpval.sh` | Optional: `--sandbox opensandbox` (`--sandbox-backend opensandbox` for `run_gdpval.sh`). |
+| `OPENSANDBOX_API_KEY` | `run_harbor_eval.sh`, `run_evalscope_eval.sh`, `run_inspect_eval.sh`, `run_gdpval.sh`, `run_official.sh` | Optional: `--sandbox opensandbox` (`--sandbox-backend opensandbox` for `run_gdpval.sh`; `OFFICIAL_SCV_SANDBOX=opensandbox` for SciCode-Verified). |
+| `GHCR_USERNAME`, `GHCR_TOKEN` | `run_official.sh` | Optional: pull credentials for the private SciCode-Verified grading image on ghcr.io (a classic token with only `read:packages`), sent to the OpenSandbox server, never into a pod. |
 | `ANTHROPIC_API_KEY` or `PORTKEY_API_KEY` | `run_harbor_eval.sh` | Senior SWE-bench model runs: its LLM graders, part of the reward. Without either, the runner refuses such a run (`--gold` needs neither). |
 
 ---

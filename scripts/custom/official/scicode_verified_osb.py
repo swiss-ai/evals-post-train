@@ -12,7 +12,8 @@ of the two locked venvs in bubblewrap. Each graded step is the adapter's own OR-
   step runs again on a new one (3 attempts); after that the run stops rather than score the step wrong.
 - Every pod carries this run's label (and created-by); all are deleted at exit, leftovers by label
   (scripts/common/opensandbox_sandbox.delete_run_sandboxes) and in any case after their 24 h timeout.
-Needs OPENSANDBOX_API_KEY (scripts/secrets.env); OPENSANDBOX_DOMAIN defaults to the Kata endpoint.
+Needs OPENSANDBOX_API_KEY (scripts/secrets.env); OPENSANDBOX_DOMAIN defaults to the Kata endpoint. A private image
+on ghcr.io also needs GHCR_USERNAME and GHCR_TOKEN (a classic token with only read:packages).
 """
 
 from __future__ import annotations
@@ -68,12 +69,21 @@ class PodPool:
     def call(self, coro, timeout=None):
         return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout)
 
+    def _image(self):
+        """The image, with registry credentials when GHCR_USERNAME / GHCR_TOKEN are set (a private ghcr.io package;
+        a read:packages token). They go to the OpenSandbox server with the create request, never into the pod."""
+        user, token = os.environ.get("GHCR_USERNAME"), os.environ.get("GHCR_TOKEN")
+        if not (user and token and self.image.startswith("ghcr.io/")):
+            return self.image
+        from opensandbox.models.sandboxes import SandboxImageAuth, SandboxImageSpec
+        return SandboxImageSpec(self.image, auth=SandboxImageAuth(username=user, password=token))
+
     async def _new_pod(self):
         from opensandbox import Sandbox
         from opensandbox.models.sandboxes import NetworkPolicy, PlatformSpec
 
         pod = await Sandbox.create(
-            self.image, timeout=timedelta(seconds=SANDBOX_TIMEOUT_SEC), ready_timeout=timedelta(minutes=30),
+            self._image(), timeout=timedelta(seconds=SANDBOX_TIMEOUT_SEC), ready_timeout=timedelta(minutes=30),
             metadata={**sandbox_metadata(self.label), "purpose": "scicode-verified-grading"},
             resource={"cpu": self.cpu, "memory": self.memory}, platform=PlatformSpec(os="linux", arch="amd64"),
             network_policy=NetworkPolicy(defaultAction="deny", egress=[]), secure_access=True,
