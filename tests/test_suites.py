@@ -15,15 +15,14 @@ from scripts.common import suites
 from scripts.common.suites import REPO_ROOT
 
 SUITE = "apertus2/chonk/posttrain/sft"
-SWE_SUITE = "apertus2/chonk/posttrain/swe_expert"
-TERMINAL_SUITE = "apertus2/chonk/posttrain/terminal_expert"
+AGENTIC_SUITE = "apertus2/chonk/posttrain/agentic_expert"
 THINK = "apertus-1.5-70b-thinking"
 PRETRAIN_SUITE = "apertus2/chonk/pretrain/base_sft"
 
 
 def harbor_rows():
-    """The Harbor rows of the SWE and Terminal suites by task."""
-    return {b["task"]: b for name in (SWE_SUITE, TERMINAL_SUITE) for b in suites.load(name)["benchmarks"] if b["framework"] == "harbor"}
+    """The Harbor rows of the agentic suite by task."""
+    return {b["task"]: b for b in suites.load(AGENTIC_SUITE)["benchmarks"] if b["framework"] == "harbor"}
 
 
 USER_LLM_ARGS = '{"reasoning_effort": "low", "max_tokens": 4096, "temperature": 0.6, "top_p": 0.95}'  # the tau2 user and judge, pinned on the suite's rows
@@ -72,18 +71,17 @@ class SuiteTests(unittest.TestCase):
         for name in ("chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"):
             self.assertIn(name, full)
 
-    def test_the_swe_and_terminal_suites_serve_the_shared_setups_with_their_own_sampling_defaults(self):
-        # a copy (swe_expert_models_serving.json): a change to a setup in sft_models_serving.json belongs in both
+    def test_the_agentic_suite_serves_the_shared_setups_with_its_own_sampling_defaults(self):
+        # a copy (agentic_expert_models_serving.json): a change to a setup in sft_models_serving.json belongs in both
         full = suites.load(SUITE)["setups"]
         expected = ["chonk-lc-16k-v0.1-ep1", "chonk-lc-16k-v0.2-sft", "chonk-lc-131k-v0.3-iter_0017903", "r1-2026-11-18"]
-        for suite_name in (SWE_SUITE, TERMINAL_SUITE):
-            picked = suites.load(suite_name)["setups"]
-            self.assertEqual(list(picked), expected, suite_name)
-            for model, setup in picked.items():
-                *serving, flag, defaults = setup["serving"]
-                self.assertEqual(flag, "--override-generation-config", (suite_name, model))
-                self.assertEqual(json.loads(defaults), {"temperature": 1.0, "top_p": 0.95, "top_k": 20}, (suite_name, model))
-                self.assertEqual({**setup, "serving": serving}, full[model], (suite_name, model))
+        picked = suites.load(AGENTIC_SUITE)["setups"]
+        self.assertEqual(list(picked), expected, AGENTIC_SUITE)
+        for model, setup in picked.items():
+            *serving, flag, defaults = setup["serving"]
+            self.assertEqual(flag, "--override-generation-config", (AGENTIC_SUITE, model))
+            self.assertEqual(json.loads(defaults), {"temperature": 1.0, "top_p": 0.95, "top_k": 20}, (AGENTIC_SUITE, model))
+            self.assertEqual({**setup, "serving": serving}, full[model], (AGENTIC_SUITE, model))
 
     def test_every_launched_model_is_served_on_20_one_node_replicas(self):
         for suite_name in (SUITE, PRETRAIN_SUITE):
@@ -127,7 +125,7 @@ class SuiteTests(unittest.TestCase):
         # The default of the runner, written down: the agent reaches package indexes only, not the
         # code hosts that have the fix. The flag exists for SWE-bench Verified and Pro only.
         rows = harbor_rows()
-        swe_verified = {"swe_bench_openhands", "swe_bench_opencode", "swe_bench_pi"}
+        swe_verified = {"swe_bench_openhands", "swe_bench_opencode", "swe_bench_pi", "swe_bench_codex", "swe_bench_hermes"}
         for task in swe_verified:
             flags = rows[task]["flags"]
             self.assertEqual(flags[flags.index("--agent-network") + 1], "allowlist", task)
@@ -166,17 +164,16 @@ class SuiteTests(unittest.TestCase):
         self.assertNotIn("swe_bench", rows)
         self.assertNotIn("terminal_bench_2", rows)
         # the setup's own window and effort reach the agent through the same flags (run.py drops the window for OpenHands, OpenCode and Pi)
-        for suite_name, tasks in (
-            (SWE_SUITE, ("swe_bench_openhands", "swe_bench_opencode", "swe_bench_pi",
-                         "multi_swe_bench_openhands", "multi_swe_bench_opencode", "multi_swe_bench_pi",
-                         "deep_swe_openhands", "deep_swe_opencode", "deep_swe_pi")),
-            (TERMINAL_SUITE, ("terminal_bench_2_openhands", "terminal_bench_2_opencode", "terminal_bench_2_pi")),
+        suite = suites.load(AGENTIC_SUITE)
+        for task in (
+            "swe_bench_openhands", "swe_bench_opencode", "swe_bench_pi", "swe_bench_codex", "swe_bench_hermes",
+            "multi_swe_bench_openhands", "multi_swe_bench_opencode", "multi_swe_bench_pi", "multi_swe_bench_codex", "multi_swe_bench_hermes",
+            "deep_swe_openhands", "deep_swe_opencode", "deep_swe_pi", "deep_swe_codex", "deep_swe_hermes",
+            "terminal_bench_2_openhands", "terminal_bench_2_opencode", "terminal_bench_2_pi", "terminal_bench_2_codex", "terminal_bench_2_hermes",
         ):
-            suite = suites.load(suite_name)
-            for task in tasks:
-                composed = suites.flags_for(suite, "chonk-lc-16k-v0.2-sft", task)
-                self.assertIn("--reasoning-effort", composed, task)
-                self.assertIn('model_info={"max_input_tokens": 32768}', composed, task)
+            composed = suites.flags_for(suite, "chonk-lc-16k-v0.2-sft", task)
+            self.assertIn("--reasoning-effort", composed, task)
+            self.assertIn('model_info={"max_input_tokens": 32768}', composed, task)
 
     def test_opencode_and_pi_rows_match_their_openhands_rows_and_run_without_compaction(self):
         rows = harbor_rows()
@@ -224,6 +221,28 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual(pi_flags[pi_flags.index("--max-concurrency") + 1], "500", pi_task)
             self.assertEqual(pi_flags[pi_flags.index("--sandbox-storage-request") + 1], "500M", pi_task)
             self.assertEqual(pi_flags[pi_flags.index("--sandbox-cpu-request") + 1], "500m", pi_task)
+        for agent_name, ver_re in (("codex", r"^version=\d+\.\d+\.\d+$"), ("hermes", r"^version=v\d+\.\d+\.\d+$")):
+            for base, prefix, attempts, pass_at_k in (("swe_bench_openhands", "swe_bench", "3", "2,3"),
+                                                      ("multi_swe_bench_openhands", "multi_swe_bench", "3", "2,3"),
+                                                      ("deep_swe_openhands", "deep_swe", "3", "2,3"),
+                                                      ("terminal_bench_2_openhands", "terminal_bench_2", "3", "2,3")):
+                task = f"{prefix}_{agent_name}"
+                row = rows[task]
+                self.assertEqual((row["repeats"], row["metric"]), (rows[base]["repeats"], rows[base]["metric"]), task)
+                flags = row["flags"]
+                self.assertEqual(flags[flags.index("--agent") + 1], agent_name, task)
+                self.assertIn("--model-tunnel", flags, task)
+                self.assertRegex(flags[flags.index("--agent-kwarg") + 1], ver_re, task)
+                self.assertEqual(flags[flags.index("--attempts") + 1], attempts, task)
+                if pass_at_k is not None:
+                    self.assertEqual(flags[flags.index("--pass-at-k") + 1], pass_at_k, task)
+                else:
+                    self.assertNotIn("--pass-at-k", flags, task)
+                self.assertEqual(flags[flags.index("--max-concurrency") + 1], "500", task)
+                self.assertEqual(flags[flags.index("--sandbox-storage-request") + 1], "500M", task)
+                self.assertEqual(flags[flags.index("--sandbox-cpu-request") + 1], "500m", task)
+                if agent_name == "codex":
+                    self.assertIn("web_search=disabled", flags, task)
 
     def test_harbor_agent_is_told_the_window_of_its_setup(self):
         # max_input_tokens is the window terminus-2 is told (it summarises before it fills). It is
@@ -232,11 +251,10 @@ class SuiteTests(unittest.TestCase):
         # the long-context models 262144.
         window = {"qwen3-32b-thinking": 32768, "chonk-lc-16k-v0.2-sft": 32768, "chonk-lc-16k-v0.1-ep1": 32768, "r1-2026-11-18": 32768,
                   "chonk-lc-131k-v0.3-iter_0017903": 131072, "glm-4.5-air-thinking": 131072}
-        for suite in (suites.load(SWE_SUITE), suites.load(TERMINAL_SUITE)):
-            for name, setup in suite["setups"].items():
-                windows = [json.loads(f.split("=", 1)[1])["max_input_tokens"]
-                           for f in setup["flags"].get("harbor", []) if "max_input_tokens" in f]
-                self.assertEqual(windows, [window.get(name, 262144)], name)
+        for name, setup in suites.load(AGENTIC_SUITE)["setups"].items():
+            windows = [json.loads(f.split("=", 1)[1])["max_input_tokens"]
+                       for f in setup["flags"].get("harbor", []) if "max_input_tokens" in f]
+            self.assertEqual(windows, [window.get(name, 262144)], name)
 
     def test_apertus_15_70b_runs_with_high_client_concurrency_on_every_lm_eval_row(self):
         # Its replicas sit idle at the launcher's default of 8; 128 per engine overflowed the KV cache on GPQA.
@@ -767,10 +785,10 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual({argv[i + 1] for i, word in enumerate(argv) if word == "--eval"}, {"41", "42"})
 
     def test_evaluate_can_run_the_harbor_rows_for_one_server_at_a_time(self):
-        rows = sum(b["framework"] == "harbor" for b in suites.load(SWE_SUITE)["benchmarks"])
-        setup = next(iter(suites.load(SWE_SUITE)["setups"]))
+        rows = sum(b["framework"] == "harbor" for b in suites.load(AGENTIC_SUITE)["benchmarks"])
+        setup = next(iter(suites.load(AGENTIC_SUITE)["setups"]))
         for extra, flag in (((), "--serial-eval"), (("--one-harbor-model-at-a-time",), "--exclusive-eval")):
-            code, out, err = self._main("evaluate", SWE_SUITE, "--server", f"{setup}=11", "--framework", "harbor", *extra)
+            code, out, err = self._main("evaluate", AGENTIC_SUITE, "--server", f"{setup}=11", "--framework", "harbor", *extra)
             self.assertEqual(code, 0, err)
             argv = shlex.split(out)
             self.assertEqual([word for word in argv if word in ("--eval", "--serial-eval", "--exclusive-eval")], [flag] * rows)
