@@ -36,6 +36,17 @@ NOBODY = "setpriv --reuid=65534 --regid=65534 --clear-groups"
 # the image's Docker ENV (python:3.12-slim + the adapter's ENV PYTHONPATH=/workspace)
 IMAGE_ENV = "PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin PYTHONPATH=/workspace HOME=/tmp LANG=C.UTF-8"
 ATTEMPTS = 3
+
+
+class GradingAborted(BaseException):
+    """A step could not be graded (its pods failed ATTEMPTS times, or the pool was closed: --phase handoff). A
+    BaseException on purpose: the adapter's _verify_subproblem turns any Exception into a failed step (0.0), and
+    EvalScope's work pool tolerates Exceptions. This one passes both, so the problem's grading stops with nothing
+    saved for it, and a later grade phase grades it again from the start."""
+
+
+class _PoolClosed(RuntimeError):
+    pass
 CREATE_TIMEOUT_SEC = 1800
 # every process of nobody (the step's and whatever it left running): kill(-1) signals all a user may, except the caller;
 # the slim image has no kill binary
@@ -126,6 +137,8 @@ class PodPool:
 
         last = None
         for _ in range(ATTEMPTS):
+            if self.closed:
+                raise _PoolClosed("the pod pool was closed")
             try:   # a pod that cannot be created is the cluster's fault too: the next attempt asks for another
                 pod = await self._acquire()
             except Exception as exc:
@@ -147,13 +160,22 @@ class PodPool:
                 self.idle.put_nowait(pod)
                 return {"status": "success" if rc == 0 else "error", "output": body, "error": err}
             except Exception as exc:   # the pod's fault, not the step's: a new pod, the same step
+                if self.closed:
+                    raise _PoolClosed("the pod pool was closed during the step") from exc
                 last = exc
                 await self._drop(pod)
         raise RuntimeError(f"SciCode-Verified grading: a step failed on {ATTEMPTS} pods in a row ({last!r}); "
                            "stopping instead of scoring it wrong")
 
     def grade(self, code: str, timeout: float) -> dict:
-        return self.call(self._grade(code, timeout))
+        try:
+            return self.call(self._grade(code, timeout))
+        except _PoolClosed as exc:
+            raise GradingAborted(str(exc)) from None
+        except RuntimeError as exc:
+            if "stopping instead of scoring it wrong" in str(exc):
+                raise GradingAborted(str(exc)) from None
+            raise
 
     def selftest(self) -> dict:
         """In one pod of the pool: each environment's Python/numpy/scipy, the test data's md5, setpriv, no network."""

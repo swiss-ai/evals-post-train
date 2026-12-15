@@ -30,6 +30,7 @@ import os
 import shutil
 import signal
 import subprocess
+import threading
 import sys
 import tempfile
 from pathlib import Path
@@ -215,9 +216,13 @@ def main(argv=None):
     ap.add_argument("--problem-ids", default="", help="comma-separated problem ids (the adapter's problem_ids)")
     ap.add_argument("--concurrency", type=int, default=128, help="AMD's --eval-batch-size")
     ap.add_argument("--request-json", default="{}", help="sampling and thinking settings of the model under test")
-    ap.add_argument("--phase", choices=("all", "generate", "grade"), default="all",
-                    help="all: generate and grade; generate: predictions only (no grading; summary.json says "
-                         "graded false); grade: the saved predictions of --out-dir only (no model call)")
+    ap.add_argument("--phase", choices=("all", "handoff", "generate", "grade"), default="all",
+                    help="all: generate and grade; handoff (OpenSandbox): generate and grade on the fly, and when "
+                         "every prediction is saved stop, leaving the problems still being graded to --phase grade "
+                         "(summary.json says graded false); generate: predictions only (graded false); grade: the "
+                         "saved predictions of --out-dir only (no model call)")
+    ap.add_argument("--handoff-grace", type=float, default=float(os.environ.get("OFFICIAL_SCV_HANDOFF_GRACE", 120)),
+                    help="--phase handoff: seconds the grading may still finish in after the last prediction")
     ap.add_argument("--serial-steps", action="store_true",
                     help="grade a problem's steps one after another, as the adapter does (default: in parallel)")
     a = ap.parse_args(argv)
@@ -231,6 +236,13 @@ def main(argv=None):
         for k, v in json.loads(run_args.read_text()).items():   # EvalScope reuses the cache only with the same settings
             setattr(a, k, v)
     else:
+        if a.phase == "handoff":
+            if a.sandbox != "opensandbox":
+                ap.error("--phase handoff needs --sandbox opensandbox")
+            # one EvalScope slot per problem-repeat: a slot holds its problem from generation through grading, so
+            # with fewer slots a slow grading would hold back generation. Concurrency only, no result changes.
+            n_items = (a.limit or (len(a.problem_ids.split(",")) if a.problem_ids else 64)) * a.repeats
+            a.concurrency = max(a.concurrency, n_items)
         a.out_dir.mkdir(parents=True, exist_ok=True)
         run_args.write_text(json.dumps({k: getattr(a, k) for k in keys}, indent=1))
 
@@ -282,8 +294,35 @@ def main(argv=None):
     if a.phase == "grade" and phases.predictions(work) != expected_problems * a.repeats:
         raise SystemExit(f"--phase grade: {phases.predictions(work)} of {expected_problems * a.repeats} predictions saved; "
                          "finish --phase generate first")
+    from scripts.custom.official.scicode_verified_osb import GradingAborted
+    target, ended, handed_off = expected_problems * a.repeats, threading.Event(), threading.Event()
+
+    def hand_off():
+        """--phase handoff: once every prediction is saved (and a grace period has passed), close the pod pool: the
+        gradings still running end with GradingAborted, which saves nothing for their problems."""
+        while not ended.wait(15):
+            if phases.predictions(work) >= target:
+                if ended.wait(a.handoff_grace):
+                    return
+                handed_off.set()
+                print(f"handoff: all {target} predictions saved; the problems still being graded go to the grade "
+                      "phase", flush=True)
+                pool.close()
+                return
+    if a.phase == "handoff":
+        threading.Thread(target=hand_off, daemon=True, name="scv-handoff").start()
     try:
         run_task(cfg)
+    except GradingAborted as exc:
+        if not handed_off.is_set():
+            print(f"SciCode-Verified grading stopped: {exc} (resume with --phase grade on this --out-dir)", flush=True)
+            return 1
+        n, graded = phases.predictions(work), phases.reviews(work)
+        summary = {"benchmark": "scicode_verified", "phase": "handoff", "graded": False, "predictions": n,
+                   "reviews_saved": graded, "expected": target, "complete": n == target}
+        (a.out_dir / "summary.json").write_text(json.dumps(summary, indent=1))
+        print("OFFICIAL_SCICODE_VERIFIED " + json.dumps(summary), flush=True)
+        return 0 if summary["complete"] else 1
     except phases.GenerationDone:
         n = phases.predictions(work)
         summary = {"benchmark": "scicode_verified", "phase": "generate", "graded": False, "predictions": n,
@@ -292,6 +331,7 @@ def main(argv=None):
         print("OFFICIAL_SCICODE_VERIFIED " + json.dumps(summary), flush=True)
         return 0 if summary["complete"] else 1
     finally:
+        ended.set()
         if pool is not None:   # explicitly: at interpreter exit the OpenSandbox client can no longer send requests
             pool.close()
     reviews = sorted(glob.glob(str(work / "reviews" / "*" / "*.jsonl")))

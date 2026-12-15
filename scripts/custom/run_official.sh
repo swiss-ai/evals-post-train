@@ -219,15 +219,18 @@ print(" ".join(out))' "$REQUEST")
             SCV_ARGS+=(--pods "${OFFICIAL_SCV_PODS:-64}")
         fi
         export EVALSCOPE_CACHE=${EVALSCOPE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/evalscope} MODELSCOPE_CACHE=${MODELSCOPE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/modelscope}
-        # Phases: OFFICIAL_SCV_PHASE=all (generate and grade here), generate, grade (the saved predictions of
-        # OFFICIAL_RESUME_DIR only), or split (the default with OpenSandbox: generate here, then submit
-        # scicode_verified_grade.sbatch for the grading, so this job holds no GPU node during it; the run becomes
-        # `latest` when that job has graded it). A problem's steps are graded in parallel (scicode_verified_phases.py).
-        SCV_PHASE=${OFFICIAL_SCV_PHASE:-$([[ "$SCV_SANDBOX" == opensandbox ]] && echo split || echo all)}
+        # Phases (OFFICIAL_SCV_PHASE):
+        #   handoff  the default with OpenSandbox: generate here and grade on the fly on the pods; when the last
+        #            prediction is saved, this job ends and scicode_verified_grade.sbatch grades what is left
+        #   split    generate here, then all the grading in scicode_verified_grade.sbatch
+        #   all      generate and grade here, to the end (the default with bubblewrap)
+        #   generate / grade   one phase (grade: the saved predictions of OFFICIAL_RESUME_DIR only)
+        # The run becomes `latest` once graded. A problem's steps are graded in parallel (scicode_verified_phases.py).
+        SCV_PHASE=${OFFICIAL_SCV_PHASE:-$([[ "$SCV_SANDBOX" == opensandbox ]] && echo handoff || echo all)}
         "$PY" -m scripts.custom.official.scicode_verified --model "$MODEL" --api-base-url "$API_BASE_URL" \
             --api-key "$TARGET_API_KEY" --out-dir "$WORKDIR" "${SCV_ARGS[@]}" --phase "${SCV_PHASE/split/generate}" \
             --repeats "${EPOCHS:-4}" ${LIMIT:+--limit "$LIMIT"} --concurrency "$CONC" --request-json "$REQUEST"
-        if [[ "$SCV_PHASE" == split ]]; then
+        if [[ "$SCV_PHASE" == split || "$SCV_PHASE" == handoff ]] && grep -q '"graded": false' "$WORKDIR/summary.json"; then
             # the real sbatch: inside a direct-serving job, PATH's sbatch runs a script in place (inline_slurm)
             SCV_SBATCH=${OFFICIAL_SCV_SBATCH:-/usr/bin/sbatch}
             GRADE_JOB=$(cat "$WORKDIR/grade_job" 2>/dev/null || true)
@@ -239,7 +242,7 @@ print(" ".join(out))' "$REQUEST")
                     --output "$WORKDIR/grade-%j.log" scripts/custom/official/scicode_verified_grade.sbatch \
                     "$PWD" "$WORKDIR" "$BASE_DIR") || die "Submitting the grading job failed."
                 echo "$GRADE_JOB" > "$WORKDIR/grade_job"
-                echo "official scicode_verified: predictions complete; grading job $GRADE_JOB submitted (log $WORKDIR/grade-$GRADE_JOB.log)"
+                echo "official scicode_verified: predictions complete; grading job $GRADE_JOB submitted for what is not graded yet (log $WORKDIR/grade-$GRADE_JOB.log)"
             fi
         fi ;;
     critpt)

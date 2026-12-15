@@ -102,13 +102,28 @@ code of steps 1..k and step k's tests, run in a fresh process). So the runner (`
   says `"graded": false`, and the run does not become `latest`); `--phase grade` grades the saved predictions of the
   same run folder and never calls the model (a missing prediction stops it).
 
-`run_official.sh` picks the phase with `OFFICIAL_SCV_PHASE`: `all`, `generate`, `grade` (with `OFFICIAL_RESUME_DIR`),
-or `split`, the default with OpenSandbox. `split` generates in the current job, which can end when generation is
-done, and submits `scripts/custom/official/scicode_verified_grade.sbatch` for the grading (with `/usr/bin/sbatch`, also
-from a direct-serving job, whose `sbatch` runs scripts in place; options in `OFFICIAL_SCV_GRADE_SBATCH_ARGS`, default
-`-A infra01 -p highprio --qos highprio2`). That job only runs the client: the grading runs on OpenSandbox. It
-becomes `latest` once graded. Rerunning the generation of a complete run submits no second grading job while one is
-queued (`grade_job` in the run folder).
+`run_official.sh` picks the phase with `OFFICIAL_SCV_PHASE`:
+
+- `handoff`, **the default with OpenSandbox**: the job that serves the model generates, and each problem-repeat is
+  graded on the pods as soon as its generation is done, while the others are still generating (one EvalScope slot per
+  problem-repeat, so a slow grading never holds back generation). When the last prediction is saved and a grace period
+  (`OFFICIAL_SCV_HANDOFF_GRACE`, 120 s) has passed, the pod pool is closed and the job ends: the problem-repeats still
+  being graded are abandoned, with nothing saved for them (`GradingAborted`, below), and
+  `scripts/custom/official/scicode_verified_grade.sbatch` grades them. If grading finishes within the grace period, the
+  job completes the run itself.
+- `split`: generate in this job, then all the grading in the grading job.
+- `all`, the default with bubblewrap: generate and grade in this job, to the end.
+- `generate` / `grade`: one phase (`grade` with `OFFICIAL_RESUME_DIR`).
+
+The grading job is submitted with `/usr/bin/sbatch` (also from a direct-serving job, whose `sbatch` runs scripts in
+place; options in `OFFICIAL_SCV_GRADE_SBATCH_ARGS`, default `-A infra01 -p highprio --qos highprio2`). It only runs
+the client: the grading runs on OpenSandbox. The run becomes `latest` once graded. Rerunning the generation of a
+complete run submits no second grading job while one is queued (`grade_job` in the run folder).
+
+**A step that cannot be graded is never scored.** The adapter's `_verify_subproblem` turns any `Exception` into a failed
+step (0.0). When a step's pods fail three times, or the pool is closed at the hand-off, the pod pool raises
+`GradingAborted`, a `BaseException`, which passes both the adapter and EvalScope's work pool. That problem-repeat's
+grading stops with no review saved, and the next grade phase grades it again from the start.
 
 ## Checking prompt parity
 

@@ -2,6 +2,7 @@
 output is returned with its exit status; a pod whose stream loses the done marker is replaced and the step rerun;
 after three such pods the run stops instead of scoring the step; each step is cleaned up after; the pin is required."""
 
+import atexit
 import os
 import sys
 import types
@@ -73,7 +74,7 @@ class PodPoolTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         pool = osb.PodPool("img@sha256:x", size)
-        pool.closed = True   # nothing to delete: no real pods (and no exit-time request)
+        atexit.unregister(pool.close)   # no real pods: nothing to delete at exit
         return pool, created, killed, commands
 
     def test_pass_and_fail_keep_the_wrappers_output_and_status(self):
@@ -102,9 +103,16 @@ class PodPoolTests(unittest.TestCase):
         self.assertEqual(len(created), 1)
         self.assertEqual(pool.created, 1)   # the failed creates are not counted as pool members
 
+    def test_a_closed_pool_aborts_the_step_past_the_adapters_except_exception(self):
+        pool, created, killed, _ = self.pool(["pass"])
+        pool.closed = True   # --phase handoff closed it
+        with self.assertRaises(osb.GradingAborted):
+            pool.grade("code", 10)
+        self.assertFalse(issubclass(osb.GradingAborted, Exception))   # the adapter would score an Exception 0.0
+
     def test_three_lost_pods_stop_the_run_instead_of_scoring_the_step(self):
         pool, created, killed, _ = self.pool(["lost", "lost", "lost"])
-        with self.assertRaisesRegex(RuntimeError, "stopping instead of scoring it wrong"):
+        with self.assertRaisesRegex(osb.GradingAborted, "stopping instead of scoring it wrong"):
             pool.grade("code", 10)
         self.assertEqual(len(killed), 3)
 

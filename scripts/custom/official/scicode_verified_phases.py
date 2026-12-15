@@ -77,10 +77,22 @@ def install_parallel_steps(max_workers: int) -> None:
     m.SciCodeVerifiedAdapter.match_score = match_score
 
 
+def _indices(files) -> set:
+    seen = set()
+    for f in files:
+        for line in open(f):
+            try:
+                seen.add(json.loads(line)["index"])
+            except (ValueError, KeyError):   # a line being written right now
+                pass
+    return seen
+
+
 def predictions(work: Path) -> int:
     """Distinct problem-repeats with a saved prediction."""
-    seen = set()
-    for f in glob.glob(str(work / "predictions" / "*" / "*.jsonl")):
-        for line in open(f):
-            seen.add(json.loads(line)["index"])
-    return len(seen)
+    return len(_indices(glob.glob(str(work / "predictions" / "*" / "*.jsonl"))))
+
+
+def reviews(work: Path) -> int:
+    """Distinct problem-repeats with a saved review (graded)."""
+    return len(_indices(glob.glob(str(work / "reviews" / "*" / "*.jsonl"))))
