@@ -1,8 +1,14 @@
-"""Harbor's Codex agent, with a setup timeout that fits Kata microVMs and no redundant apt Node install.
+"""Harbor's Codex agent, adapted for Kata microVMs and Apertus 2 serving.
 
 Harbor 0.25.0's built-in Codex installer uses the 360 s default setup timeout and installs Debian/Ubuntu's
 `nodejs` and `npm` packages before immediately replacing them with nvm + Node 22. Under OpenSandbox load,
 that regularly trips AgentSetupTimeoutError at 360 s.
+
+At runtime, Harbor passes `--enable unified_exec`, and Codex 0.174+ injects mid-conversation `role: "developer"`
+`<command_sessions>` updates whenever a shell command runs past the initial yield window. Apertus 2's
+conversation validator rejects non-leading system/developer messages with HTTP 400, so we pass
+`--disable command_sessions_world_state` (keeping `unified_exec` PTY sessions and `write_stdin` intact while
+suppressing `<command_sessions>` developer updates).
 """
 
 from harbor.agents.installed.codex import Codex
@@ -49,3 +55,21 @@ class CodexAgent(Codex):
                 " done"
             ),
         )
+
+    async def exec_as_agent(self, environment: BaseEnvironment, *args, **kwargs):
+        if "command" in kwargs and isinstance(kwargs["command"], str):
+            kwargs["command"] = kwargs["command"].replace(
+                "--enable unified_exec ",
+                "--enable unified_exec --disable command_sessions_world_state ",
+                1,
+            )
+        elif args and isinstance(args[0], str):
+            args = (
+                args[0].replace(
+                    "--enable unified_exec ",
+                    "--enable unified_exec --disable command_sessions_world_state ",
+                    1,
+                ),
+                *args[1:],
+            )
+        return await super().exec_as_agent(environment, *args, **kwargs)

@@ -454,6 +454,12 @@ class HarborCommandTest(unittest.TestCase):
                 cfg = agent._build_effective_config(agent._resolved_base_url())
                 self.assertEqual(cfg["openai_base_url"], "http://127.0.0.1:8000/v1")
                 self.assertEqual(cfg["web_search"], "disabled")
+                with mock.patch("harbor.agents.installed.codex.Codex.exec_as_agent", mock.AsyncMock()) as parent_exec:
+                    asyncio.run(agent.exec_as_agent(mock.Mock(), command="codex exec --json --enable unified_exec -- 'hi'"))
+                self.assertIn(
+                    "--enable unified_exec --disable command_sessions_world_state ",
+                    parent_exec.await_args.kwargs["command"],
+                )
 
     def test_hermes_kwargs_wires_custom_endpoint_and_chat_completions_format(self):
         base = ["--benchmark", "swe_bench_hermes", "--model", "org/m", "--api-base-url", "http://10.0.0.5:8080/v1",
