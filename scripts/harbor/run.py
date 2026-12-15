@@ -67,6 +67,11 @@ OPENSANDBOX_ENVIRONMENT = "scripts.harbor.opensandbox_environment:KataSandboxEnv
 ENVIRONMENTS = {"docker": DOCKER_ENVIRONMENT, "k8s": K8S_ENVIRONMENT, "opensandbox": OPENSANDBOX_ENVIRONMENT}
 # On OpenSandbox, `--agent opencode` runs the binary the server mounts instead of installing one in every trial.
 MOUNTED_OPENCODE_AGENT = "scripts.harbor.mounted_opencode:MountedOpenCode"
+# Codex with a 1200 s setup timeout and no redundant apt nodejs/npm install before nvm.
+CODEX_AGENT = "scripts.harbor.codex_agent:CodexAgent"
+# Hermes v1.x uses `hermes --version` (Harbor 0.25.0's built-in installer calls removed `hermes version`)
+# and skips unused browser/cua-driver installs.
+HERMES_AGENT = "scripts.harbor.hermes_agent:HermesAgent"
 # OpenHands is Harbor's agent for the OpenHands SDK (openhands-ai 1.7.0 and later no longer have the agent
 # Harbor's `openhands` starts).
 OPENHANDS = "openhands-sdk"
@@ -146,10 +151,10 @@ BENCHMARKS: Dict[str, Dict[str, Any]] = {
         "missing_reward_is_zero": True,
     },
 }
-# The datasets an agent that runs inside the sandbox (OpenHands, OpenCode, Pi) is compared on, under a second name: its
+# The datasets an agent that runs inside the sandbox (OpenHands, OpenCode, Pi, Codex, Hermes) is compared on, under a second name: its
 # summary entry, W&B metrics and work directory then sit next to terminus-2's instead of replacing them.
 for _name in ("swe_bench", "terminal_bench_2", "multi_swe_bench", "deep_swe"):
-    for _agent in ("openhands", "opencode", "pi"):
+    for _agent in ("openhands", "opencode", "pi", "codex", "hermes"):
         BENCHMARKS[f"{_name}_{_agent}"] = dict(BENCHMARKS[_name])
 
 
@@ -360,7 +365,7 @@ def tunnel_base_url() -> str:
 
 # In-sandbox agents that take the endpoint from OPENAI_BASE_URL (harbor_env sets it) and reject an
 # api_base kwarg ("Unknown option 'api_base'").
-AGENTS_WITHOUT_API_BASE_KWARG = ("opencode", OPENHANDS, "pi")
+AGENTS_WITHOUT_API_BASE_KWARG = ("opencode", OPENHANDS, "pi", "codex", "hermes")
 
 
 def tunnel_agent_kwargs(args: argparse.Namespace, kwargs: List[str]) -> List[str]:
@@ -500,14 +505,45 @@ def pi_kwargs(kwargs: Dict[str, str], thinking_values: dict, chosen: bool) -> Li
     return [f"{key}={value}" for key, value in kwargs.items()]
 
 
+def codex_kwargs(kwargs: Dict[str, str], thinking_values: dict, chosen: bool) -> List[str]:
+    """Codex's --ak entries: the user's own, plus `web_search=disabled` (unless overridden) and
+    --reasoning-effort. Codex takes its endpoint from OPENAI_BASE_URL (which Harbor writes into
+    $CODEX_HOME/config.toml). It has no sampling kwargs or chat_template_kwargs in Harbor: explicit
+    sampling flags and --enable-thinking are refused, and an unconfigured run relies on the server's
+    sampling defaults. The setup's `model_info` kwarg (terminus-2's window) is dropped."""
+    if chosen:
+        raise ValueError("the codex agent takes no sampling flags (it uses the server's sampling defaults)")
+    if "enable_thinking" in thinking_values:
+        raise ValueError("the codex agent takes --reasoning-effort, not --enable-thinking / --no-enable-thinking")
+    kwargs.pop("model_info", None)
+    kwargs.setdefault("web_search", "disabled")
+    if "reasoning_effort" in thinking_values:
+        kwargs["reasoning_effort"] = thinking_values["reasoning_effort"]
+    return [f"{key}={value}" for key, value in kwargs.items()]
+
+
+def hermes_kwargs(kwargs: Dict[str, str], thinking_values: dict, chosen: bool) -> List[str]:
+    """Hermes's --ak entries: the user's own, with terminus-2's `model_info` dropped. Hermes has no
+    sampling kwargs, chat_template_kwargs, or reasoning_effort option in Harbor: explicit sampling flags
+    and --enable-thinking are refused; --reasoning-effort (which suite setups pass to every Harbor row)
+    is ignored so Hermes uses the server's defaults. harbor_command passes --base-url and
+    --api-format openai_chat_completions so Hermes writes a custom chat_completions provider."""
+    if chosen:
+        raise ValueError("the hermes agent takes no sampling flags (it uses the server's sampling defaults)")
+    if "enable_thinking" in thinking_values:
+        raise ValueError("the hermes agent takes no --enable-thinking / --no-enable-thinking")
+    kwargs.pop("model_info", None)
+    return [f"{key}={value}" for key, value in kwargs.items()]
+
+
 def agent_kwargs(args: argparse.Namespace) -> List[str]:
     """The --ak entries: the user's own, plus the model's sampling and thinking settings.
 
     terminus-2 reads `temperature` and `llm_kwargs` (extra LLM call kwargs); everything but the
     temperature goes in llm_kwargs' extra_body, which the OpenAI-compatible server reads. Over the
     sampling defaults the user's own --agent-kwarg wins; the sampling flags win over both. OpenHands gets the
-    same profile through openhands_kwargs, OpenCode through opencode_kwargs, and Pi takes --reasoning-effort
-    (plus model_api=openai-completions) through pi_kwargs; other agents are not wired: they get no defaults,
+    same profile through openhands_kwargs, OpenCode through opencode_kwargs, Pi through pi_kwargs, Codex
+    through codex_kwargs, and Hermes through hermes_kwargs; other agents are not wired: they get no defaults,
     and refuse the flags.
 
     The thinking flags (scripts/common/thinking.py) add terminus-2's `reasoning_effort` kwarg and the
@@ -527,15 +563,19 @@ def agent_kwargs(args: argparse.Namespace) -> List[str]:
         }
         chosen = bool(explicit or args.sampling_profile or args.sampling_config)
         thinking_values = thinking.resolve(args.enable_thinking, args.reasoning_effort)
-        if args.gold or args.agent not in ("terminus-2", OPENHANDS, "opencode", "pi"):
+        if args.gold or args.agent not in ("terminus-2", OPENHANDS, "opencode", "pi", "codex", "hermes"):
             if chosen or thinking_values:
                 raise ValueError(
-                    f"the sampling and thinking flags apply to a model run with the terminus-2, {OPENHANDS}, opencode or pi agent; "
+                    f"the sampling and thinking flags apply to a model run with the terminus-2, {OPENHANDS}, opencode, pi, codex or hermes agent; "
                     "for another agent pass --agent-kwarg yourself"
                 )
             return tunnel_agent_kwargs(args, list(args.agent_kwarg))
         if args.agent == "pi":
             return pi_kwargs(kwargs, thinking_values, chosen)
+        if args.agent == "codex":
+            return codex_kwargs(kwargs, thinking_values, chosen)
+        if args.agent == "hermes":
+            return hermes_kwargs(kwargs, thinking_values, chosen)
         values = sampling.resolve(
             "harbor",
             config=sampling.read_config(args.sampling_config),
@@ -601,8 +641,19 @@ def harbor_command(args: argparse.Namespace, name: str, jobs_dir: Path) -> List[
         cmd += ["-a", "oracle"]
     else:
         provider = OPENCODE_PROVIDER if args.agent == "opencode" else "openai"
-        agent = MOUNTED_OPENCODE_AGENT if (args.agent, args.sandbox) == ("opencode", "opensandbox") else args.agent
+        if (args.agent, args.sandbox) == ("opencode", "opensandbox"):
+            agent = MOUNTED_OPENCODE_AGENT
+        elif args.agent == "codex":
+            agent = CODEX_AGENT
+        elif args.agent == "hermes":
+            agent = HERMES_AGENT
+        else:
+            agent = args.agent
         cmd += ["-a", agent, "-m", f"{provider}/{args.model}"]
+        if args.agent == "hermes":
+            # Force Hermes's custom chat_completions provider against the endpoint rather than URL/provider guessing.
+            endpoint_url = tunnel_base_url() if args.model_tunnel else args.api_base_url
+            cmd += ["--base-url", endpoint_url, "--api-format", "openai_chat_completions"]
     cmd += ["-n", str(args.max_concurrency), "-k", str(args.attempts), "--timeout-multiplier", str(args.timeout_multiplier)]
     for kv in agent_kwargs(args):
         cmd += ["--ak", kv]
@@ -706,6 +757,9 @@ CONTEXT_OVERFLOW = re.compile(
     "maximum context length|ContextWindowExceeded|ContextLengthExceeded|context_length_exceeded|reduce the length of the input"
     "|LLMContextWindowExceedError"
 )
+# Hermes stops a run with exit code 1 when its own stream guard catches the model in a repetition loop:
+# that is a model failure, not an infrastructure error.
+HERMES_MODEL_STOP = re.compile(r"Response Stopped.{0,10}Repetition Detected")
 # Harbor's exceptions for an agent that exited with an error (NonZeroAgentExitCodeError and its subclasses).
 AGENT_EXIT_ERRORS = (
     "NonZeroAgentExitCodeError", "ApiError", "ApiRateLimitError", "ApiUsageLimitError", "ApiInternalServerError",
@@ -783,6 +837,50 @@ def pi_last_error(trial_dir: Path) -> Optional[str]:
     return None
 
 
+def codex_last_error(trial_dir: Path) -> Optional[str]:
+    """The error message of Codex's last terminal JSONL event in agent/codex.txt if it failed, else None.
+    Harbor pipes `codex exec --json ... | tee` without pipefail, so a failing model call can exit 0."""
+    log_file = trial_dir / "agent" / "codex.txt"
+    if not log_file.is_file():
+        return None
+    last_error: Optional[str] = None
+    for line in log_file.read_text(errors="replace").splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("type")
+        if kind == "turn.completed":
+            last_error = None
+        elif kind == "turn.failed":
+            err = event.get("error")
+            last_error = str(err.get("message") if isinstance(err, dict) else err or "turn.failed")
+        elif kind == "error":
+            last_error = str(event.get("message") or event.get("error") or "error")
+    return last_error
+
+
+def hermes_last_error(trial: Dict[str, Any], trial_dir: Path) -> Optional[str]:
+    """Error tail from agent/hermes.txt when Hermes exited 0 without producing any assistant output or
+    session (Harbor pipes `hermes ... | tee` without pipefail, which masks non-zero exits)."""
+    if (trial.get("agent_result") or {}).get("n_output_tokens"):
+        return None
+    session_file = trial_dir / "agent" / "hermes-session.jsonl"
+    if session_file.is_file() and session_file.stat().st_size > 0:
+        return None
+    log_file = trial_dir / "agent" / "hermes.txt"
+    if not log_file.is_file():
+        return None
+    text = log_file.read_text(errors="replace").strip()
+    if not text:
+        return "empty hermes output"
+    return text[-500:]
+
+
 def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[str]:
     """Why the reward of a trial is not the model's, or None. Harbor grades whatever a failed agent left
     behind. A pass always counts, and so do a timeout and a context overflow."""
@@ -807,12 +905,25 @@ def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[s
         pi_err = pi_last_error(trial_dir)
         if pi_err and not CONTEXT_OVERFLOW.search(pi_err):
             return "ApiError"
+    if agent == "codex" and kind is None:
+        codex_err = codex_last_error(trial_dir)
+        if codex_err and not CONTEXT_OVERFLOW.search(codex_err):
+            return "ApiError"
+    if agent == "hermes" and kind is None:
+        hermes_err = hermes_last_error(trial, trial_dir)
+        if hermes_err and not CONTEXT_OVERFLOW.search(hermes_err) and not HERMES_MODEL_STOP.search(hermes_err):
+            return "ApiError"
     if kind not in AGENT_EXIT_ERRORS:  # none, or raised after the agent was done (e.g. closing the sandbox)
         return None
     # After the command, which quotes the task.
     output = (error.get("exception_message") or "").rsplit("\nstdout: ", 1)[-1]
     if CONTEXT_OVERFLOW.search(f"{kind} {output}") or CONTEXT_OVERFLOW.search(after_reply):
         return None
+    if agent == "hermes":
+        hermes_log = trial_dir / "agent" / "hermes.txt"
+        hermes_tail = hermes_log.read_text(errors="replace")[-2048:] if hermes_log.is_file() else ""
+        if HERMES_MODEL_STOP.search(output) or HERMES_MODEL_STOP.search(hermes_tail) or CONTEXT_OVERFLOW.search(hermes_tail):
+            return None
     # OpenHands gave up on a request that timed out once more than it retries: a reply that never ended.
     never_ended = failed[-1:] == [(OPENHANDS_TIMEOUT, "False")] and not server_failing
     return None if never_ended else kind
@@ -873,9 +984,14 @@ def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False, ks: Optio
                 no_reward_file.append({"task": trial.get("task_name"), "trial": trial.get("trial_name")})
             continue
         exc = trial.get("exception_info") or {}
-        message = exc.get("exception_message") or (
-            pi_last_error(Path(path).parent) if (trial.get("agent_info") or {}).get("name") == "pi" else ""
-        ) or ""
+        agent_name = (trial.get("agent_info") or {}).get("name")
+        fallback_msg = (
+            pi_last_error(Path(path).parent) if agent_name == "pi"
+            else codex_last_error(Path(path).parent) if agent_name == "codex"
+            else hermes_last_error(trial, Path(path).parent) if agent_name == "hermes"
+            else ""
+        )
+        message = exc.get("exception_message") or fallback_msg or ""
         errors_by_type[error_type] = errors_by_type.get(error_type, 0) + 1
         errors.append(
             {
