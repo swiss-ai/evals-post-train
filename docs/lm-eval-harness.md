@@ -34,8 +34,8 @@ bash scripts/lm_eval_harness/launch_evaluations.sh <mode> --api-base-url <url> -
 |---|---|---|
 | generative (`generate_until`, multi-turn) | `/v1/chat/completions` | the server: its template, reasoning parser and tool parser |
 | log-likelihood (`multiple_choice`, `loglikelihood`, `loglikelihood_rolling`) | `/v1/completions` | the harness (template applied unless `--chat-template-by-type`) |
-| generative with an answer prefill (`gen_prefix`: BBH CoT, DROP, HumanEval, ...), if the close token is known (`--think-end-token`, or auto-detected) and the model's chat template takes the reasoning back: in the message's `reasoning` field (Qwen3, GLM), or written into its text, which also needs the open token (Apertus 1.5) | `/v1/chat/completions`, in two requests: the second continues the prefill after the reasoning | the server |
-| any other task with an answer prefill: no reasoning, a template that takes it back neither way (DeepSeek-R1 distills; Apertus 1.5 without the open token), `--chat-format apertus2` | `/v1/completions` | the harness, which writes the prompt itself and can put the prefill after the reasoning |
+| generative with an answer prefill (`gen_prefix`: BBH CoT, DROP, HumanEval, ...) under `--chat-format apertus2`, or if the close token is known (`--think-end-token`, or auto-detected) and the model's chat template takes the reasoning back: in the message's `reasoning` field (Qwen3, GLM), or written into its text, which also needs the open token (Apertus 1.5) | `/v1/chat/completions`, in two requests: the second continues the prefill after the reasoning | the server |
+| any other task with an answer prefill: no reasoning, a template that takes it back neither way (DeepSeek-R1 distills; Apertus 1.5 without the open token) | `/v1/completions` | the harness, which writes the prompt itself and can put the prefill after the reasoning |
 | a Python task whose yaml says `requires_completions: true` (`squadv2`: its class makes log-likelihood requests) | `/v1/completions` | the harness |
 | a group or tag with members of different kinds (generative and prefill members count as one kind when prefills go to chat), or a name the task index doesn't know | `/v1/completions` | the harness |
 
@@ -511,8 +511,9 @@ Post-trained Apertus 2 checkpoints use a native chat format instead of a Jinja t
 its generative tasks go to `/v1/chat/completions`, where the server's `apertus-common` plugin renders
 and parses: the effort goes with each request, the server's reasoning field is wrapped in
 `<think>`/`</think>` so the task's stops apply to the reply only, a reasoning that never closed answers
-nothing, and multi-turn tasks send earlier reasoning back. Tasks with an answer prefill (the plugin
-takes no trailing assistant message), `--answer-frame claim` and `--api-endpoint completions` use the
+nothing, and multi-turn tasks send earlier reasoning back. An answer prefill takes two requests: the
+second hands the reasoning back and continues the prefix (a server with a plugin that supports
+assistant prefill). `--answer-frame claim` and `--api-endpoint completions` use the
 harness model `apertus2-completions`, which renders prompts and parses outputs with
 [`apertus-common`](https://github.com/swiss-ai/apertus-common) itself and sends text to
 `/v1/completions` (details: the harness's `docs/apertus2.md`; its per-sample parse and truncation
@@ -648,7 +649,7 @@ The pipeline runs inside containers managed by enroot/pyxis on SLURM:
 
 Hugging Face caches are on scratch for every runner (lm-eval, Inspect, the aggregation job, EvalScope, Harbor), set in one place, `scripts/common/cache_dirs.sh`: datasets in `$SCRATCH/.cache/huggingface/datasets` (`HF_DATASETS_CACHE`), hub and models in `$SCRATCH/huggingface` (`HF_HOME`, which a caller may set). A dataset is therefore downloaded once for all of them, and a job in the prebuilt image needs only the scratch mount. The same file puts `XDG_CACHE_HOME` (`$SCRATCH/.cache`) and `XDG_DATA_HOME` (`$SCRATCH/.local/share`) on scratch: Inspect writes its trace log and dataset downloads there, and in the prebuilt image `$HOME` is on the container's `fuse-overlayfs` root, where Inspect jobs hung forever ([#158](https://github.com/swiss-ai/evals-post-train/issues/158)). The pinned artifacts (environments, tokenizers) are separate, under `$EVAL_ENV_CACHE_ROOT` below.
 
-Evaluation dependencies use a shared two-tier cache under `${EVAL_ENV_CACHE_ROOT:-$SCRATCH/eval-envs}`:
+Evaluation dependencies use a shared two-tier cache under `${EVAL_ENV_CACHE_ROOT:-$SCRATCH/evals-post-train/eval-envs}`:
 
 1. A base virtual environment is keyed by Python/container configuration and its requirements (`requirements/lm-eval-runtime.lock`).
 2. A lightweight harness overlay is keyed by the base environment, harness repository, and resolved commit SHA.
@@ -664,7 +665,8 @@ The cache is disposable. If `$SCRATCH` retention removes either tier, the next l
 `containers/Dockerfile.eval` bakes the packages an OpenAI-compatible-backend run
 needs into one image: one environment per framework, each installed from its
 `requirements/*.lock`. lm-evaluation-harness and `apertus-common` are not in the image: each lm-eval job
-fetches the commits pinned in `requirements/lm-eval-harness.txt` (or `--harness-branch`) and `requirements/apertus2.txt`, installed
+fetches the commit pinned in `requirements/lm-eval-harness.txt` (or `--harness-branch`), and a `--chat-format apertus2` job also
+the one in `requirements/apertus2.txt`, installed
 `--no-deps`, through `scripts/common/pinned_repo.sh`. The first job on a commit fetches it into
 `$EVAL_ENV_CACHE_ROOT/pinned/<owner>/<repo>/<commit>/` (default
 `$SCRATCH/evals-post-train/eval-envs`), kept there as one tar; every job unpacks that tar on its

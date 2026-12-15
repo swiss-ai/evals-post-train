@@ -293,6 +293,11 @@ class AutoEndpointTests(unittest.TestCase):
             built = build(API_CHAT_ENDPOINT="auto", **settings)
             self.assertEqual((built["API_CHAT_ENDPOINT"], built["CHAT_MODEL_ARGS"]), ("false", ""))
 
+    def test_empty_think_sends_the_apertus2_prefill_up_front_on_chat(self):
+        for mode, up_front in (("after_think", False), ("empty_think", True)):
+            built = build(API_CHAT_ENDPOINT="auto", CHAT_FORMAT="apertus2", PREFILL_MODE=mode, MAX_LENGTH="65536")
+            self.assertEqual("after_think_prefix=False" in built["CHAT_MODEL_ARGS"], up_front)
+
     def test_the_apertus2_chat_command_leaves_the_format_to_the_server(self):
         built = build(API_CHAT_ENDPOINT="auto", CHAT_FORMAT="apertus2", REASONING_EFFORT="high",
                       MAX_LENGTH="65536", MAX_NEW_TOKENS="65536", PREFILL_MODE="after_think")

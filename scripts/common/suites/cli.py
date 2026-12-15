@@ -6,7 +6,7 @@ import shlex
 import subprocess
 import sys
 
-from scripts.common import artifacts
+from scripts.common import artifacts, checkpoint_metadata as ckpt_meta
 from scripts.common.suites.flags import flags_for, sampling_for
 from scripts.common.suites.runners import HELPER_URL, JUDGE_URL, commands
 from scripts.common.suites.serve import check_frameworks, eval_commands, evaluate_argv, job_argv
@@ -35,6 +35,7 @@ def _job_options(parser, time):
     parser.add_argument("--judge-url", help="endpoint of the judge model of the rows whose env says {judge_url}")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--no-wandb", action="store_true")
+    ckpt_meta.add_cli_args(parser, include_file=True)
     parser.add_argument("--partition")
     parser.add_argument("--qos")
     parser.add_argument("--time", help=time)
@@ -51,9 +52,10 @@ def _check_rows(args):
 
 def _rows(suite, args, setup_name, served, exclusive=()):
     """The setup's eval commands that `args` select: (parallel-safe, one at a time, of the `exclusive` frameworks)."""
+    metadata = ckpt_meta.from_cli_args(args)
     return eval_commands(suite, setup_name, served, args.framework, args.task, args.limit, args.no_wandb,
                          args.helper_url, fetch=args.submit, exclusive=exclusive, artifacts_dir=args.artifacts_dir,
-                         judge_url=args.judge_url)
+                         judge_url=args.judge_url, checkpoint_metadata=metadata)
 
 
 def _run(what, argv, **kwargs):
@@ -97,7 +99,10 @@ def _serve(args):
         raise ValueError("--setup: each setup once")
     if args.served_name and (len(args.setup) > 1 or args.serve_only):
         raise ValueError("--served-name goes with one setup and its own rows; `evaluate` calls a model by its setup's name")
-    if args.serve_only and (args.framework or args.task or args.parallel or args.helper_url or args.judge_url or args.limit or args.no_wandb):
+    if args.serve_only and (
+        args.framework or args.task or args.parallel or args.helper_url or args.judge_url or args.limit or args.no_wandb
+        or args.meta or args.checkpoint_metadata is not None
+    ):
         raise ValueError("--serve-only runs no rows: give the row options to `evaluate`")
     _check_rows(args)
     jobs = {name: _serving_job(suite, args, name) for name in args.setup}  # all of them before the first submission
@@ -187,6 +192,7 @@ def main(argv=None):
     run_p.add_argument("--judge-url", help="endpoint of the judge model of the rows whose env says {judge_url}, served by a job of its own")
     run_p.add_argument("--limit", type=int)
     run_p.add_argument("--no-wandb", action="store_true")
+    ckpt_meta.add_cli_args(run_p, include_file=True)
     run_p.add_argument("--qos")
     run_p.add_argument("--partition")
     run_p.add_argument("--artifacts-dir", help="where the run folders go (default: the suite's artifacts_dir, else a folder named after the suite under ARTIFACTS_DIR or the default one)")
@@ -241,9 +247,10 @@ def main(argv=None):
                     raise ValueError(f"--model must be SETUP=SERVED_NAME, once per setup (got {item!r})")
                 setup(suite, setup_name)
                 models[setup_name] = served
+            metadata = ckpt_meta.from_cli_args(args)
             rows = commands(suite, models, args.api_base_url, args.api_model_name, args.limit, args.no_wandb,
                             args.qos, args.partition, fetch=args.submit, helper_url=args.helper_url, judge_url=args.judge_url,
-                            artifacts_dir=args.artifacts_dir)
+                            artifacts_dir=args.artifacts_dir, checkpoint_metadata=metadata)
             print(f"{len(rows)} launches: {len(models)} model{'s' * (len(models) != 1)} x "
                   f"{len(suite['benchmarks'])} benchmarks", file=sys.stderr)
             _launch(args, rows)

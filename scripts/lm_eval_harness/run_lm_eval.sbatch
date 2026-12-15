@@ -323,6 +323,12 @@ mkdir -p "$HARNESS_EVAL_DIR"
 # for Slurm). Nothing in the results pipeline reads it: the readers glob results_*.json and samples_*.jsonl.
 exec > >(tee -a "$HARNESS_EVAL_DIR/run.log") 2> >(tee -a "$HARNESS_EVAL_DIR/run.log" >&2)
 cp "$EVAL_RUN_CONFIG" "$HARNESS_EVAL_DIR/.eval-run-config.json"
+if [[ -n "${CHECKPOINT_METADATA_FILE:-}" && -f "$CHECKPOINT_METADATA_FILE" ]]; then
+    cp "$CHECKPOINT_METADATA_FILE" "$HARNESS_EVAL_DIR/checkpoint_metadata.json"
+elif [[ -n "${CHECKPOINT_METADATA_JSON:-}" ]]; then
+    python3 -m scripts.common.checkpoint_metadata --from-json "$CHECKPOINT_METADATA_JSON" \
+        --out-dir "$HARNESS_EVAL_DIR" --format path >/dev/null
+fi
 
 # What job_settings.py has to say about the run (the raised budget, the tokenizer, the sampling): printed here so
 # it is kept with the results. GEN_KWARGS (its --gen_kwargs) updates every task's YAML.
@@ -372,8 +378,20 @@ echo "Using lm-evaluation-harness: $EVAL_RESOLVED_HARNESS_REPO@$EVAL_RESOLVED_HA
 
 if [[ "${EVAL_ENV_KIND:-}" == "prebuilt" ]]; then
 # EVAL_PREBUILT_ENV=1: the container (containers/Dockerfile.eval) already has every package; the
-# harness (at the manifest's commit) and apertus-common (at requirements/apertus2.txt's) are fetched
-# once per commit (scripts/common/pinned_repo.sh) and unpacked on the node. Nothing else is installed.
+# harness (at the manifest's commit) and, for --chat-format apertus2 only, apertus-common (at
+# requirements/apertus2.txt's) are fetched once per commit (scripts/common/pinned_repo.sh) and unpacked
+# on the node. Nothing else is installed.
+FETCH_APERTUS_COMMON=""
+IMPORT_APERTUS_COMMON=""
+if [[ "${CHAT_FORMAT:-}" == "apertus2" ]]; then
+    FETCH_APERTUS_COMMON="
+pinned_requirement '$PWD/requirements/apertus2.txt' apertus_common || exit 1
+apertus_common_dir=\$PINNED_REPO_DIR
+trap 'rm -rf \"\$harness_dir\" \"\$apertus_common_dir\"' EXIT
+export PYTHONPATH=\$apertus_common_dir:\$PYTHONPATH
+echo apertus_common_path=\$apertus_common_dir"
+    IMPORT_APERTUS_COMMON=", apertus_common"
+fi
 LOAD_ENV_CMD="
 echo Container entered: \$(date -Is)
 # lm-eval's packages are in the image's venv, first on PATH by the image's ENV. Not every runtime
@@ -383,15 +401,13 @@ source '$PWD/scripts/common/pinned_repo.sh'
 pinned_repo '$EVAL_RESOLVED_HARNESS_REPO' '$EVAL_RESOLVED_HARNESS_COMMIT' lm_eval || exit 1
 harness_dir=\$PINNED_REPO_DIR
 trap 'rm -rf \"\$harness_dir\"' EXIT
-pinned_requirement '$PWD/requirements/apertus2.txt' apertus_common || exit 1
-apertus_common_dir=\$PINNED_REPO_DIR
-trap 'rm -rf \"\$harness_dir\" \"\$apertus_common_dir\"' EXIT
-export PYTHONPATH=\$harness_dir:\$apertus_common_dir\${PYTHONPATH:+:\$PYTHONPATH}
-if ! python -c 'import accelerate, datasets, transformers, wandb, lm_eval, apertus_common'; then
+export PYTHONPATH=\$harness_dir\${PYTHONPATH:+:\$PYTHONPATH}
+$FETCH_APERTUS_COMMON
+if ! python -c 'import accelerate, datasets, transformers, wandb, lm_eval$IMPORT_APERTUS_COMMON'; then
     echo 'EVAL_PREBUILT_ENV=1, but this container is missing evaluation packages (import check above).' >&2
     exit 1
 fi
-echo Evaluation environment activated: \$(date -Is) prebuilt=true harness_path=\$harness_dir apertus_common_path=\$apertus_common_dir
+echo Evaluation environment activated: \$(date -Is) prebuilt=true harness_path=\$harness_dir
 "
 else
 LOAD_ENV_CMD="
@@ -531,10 +547,12 @@ else
     # $HARNESS_EVAL_DIR, so everything downstream sees one result as usual.
     SORT_ENDPOINT=false
     [[ "$API_CHAT_ENDPOINT" == auto ]] && SORT_ENDPOINT=auto
-    # An auto run's answer-prefill tasks may go to chat if its close token is known; the sorter then looks whether
-    # the model's template takes the reasoning back there.
+    # An auto run's answer-prefill tasks go to chat if the server can take the reasoning back: the apertus2 plugin
+    # does. Otherwise the close token has to be known, and the sorter looks whether the model's template does.
     SORT_PREFILLS=""
-    if [[ "$SORT_ENDPOINT" == auto && ( -n "${THINK_END_TOKEN:-}" || "${AUTODETECT_THINK_TOKENS:-}" == True ) ]]; then
+    if [[ "$SORT_ENDPOINT" == auto && "${CHAT_FORMAT:-}" == apertus2 ]]; then
+        SORT_PREFILLS="--prefills-on-chat"
+    elif [[ "$SORT_ENDPOINT" == auto && ( -n "${THINK_END_TOKEN:-}" || "${AUTODETECT_THINK_TOKENS:-}" == True ) ]]; then
         SORT_PREFILLS="--prefill-tokenizer '$TOKENIZER' --open-token '${THINK_START_TOKEN:-}'"
         SORT_PREFILLS+=" --close-token '${THINK_END_TOKEN:-}' --autodetect '${AUTODETECT_THINK_TOKENS:-}'"
     fi
@@ -633,6 +651,9 @@ elif [[ "${WANDB_MODE:-}" == disabled || -z "${WANDB_API_KEY:-}" ]]; then
 else
     echo "Uploading results to wandb"
     WANDB_CMD="cd $PWD && python -m scripts.results.update_wandb_alignment --entity $WANDB_ENTITY --project $WANDB_PROJECT --logs_root $HARNESS_EVAL_DIR --name $NAME --main_metrics $TABLE_METRICS --eval_duration $DURATION"
+    if [[ -f "$HARNESS_EVAL_DIR/checkpoint_metadata.json" ]]; then
+        WANDB_CMD="$WANDB_CMD --checkpoint-metadata '$HARNESS_EVAL_DIR/checkpoint_metadata.json'"
+    fi
     echo "Running command to upload results to wandb:"
     echo "$WANDB_CMD"
     # Run in the evaluation environment, like the evaluation itself: the container's own python has no wandb.

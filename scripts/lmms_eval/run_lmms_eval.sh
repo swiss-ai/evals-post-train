@@ -28,6 +28,10 @@
 #                                                  (docs/results.md); without it, a notice and no records.
 #   --out-dir <path>           Where this benchmark's runs go (default: <run folder>/results/lmms_eval/<task>).
 #                               Every run gets a folder of its own below it.
+#   --meta <key=value>, --checkpoint-metadata <file>
+#                              Optional arbitrary checkpoint metadata (repeatable --meta; numeric/bool/JSON
+#                              values keep their types): persisted to checkpoint_metadata.json in --out-dir
+#                              and in the run's folder (scripts/common/checkpoint_metadata.py).
 #   --cache-dir <path>         Where lmms-eval is fetched to (default: ${EVAL_ENV_CACHE_ROOT:-$SCRATCH/eval-envs}).
 #
 # Environment: HF_TOKEN (the tasks ask for one; environment or scripts/secrets.env) and LMMS_EVAL_PYTHON,
@@ -56,6 +60,8 @@ MAX_NEW_TOKENS=16384
 SEED=1234
 SAMPLING_ARGS=(--framework lmms_eval --format json)
 EEE_MODEL_ID=""
+CHECKPOINT_META_ARGS=()
+CHECKPOINT_METADATA_JSON=""
 LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
@@ -75,6 +81,7 @@ while (( $# > 0 )); do
         --sampling-profile) SAMPLING_ARGS+=(--profile "$2"); shift 2 ;;
         --sampling-config) SAMPLING_ARGS+=(--config "$2"); shift 2 ;;
         --cache-dir) export EVAL_ENV_CACHE_ROOT=$2; shift 2 ;;
+        --meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) die "Unknown argument: $1 (see --help)" ;;
     esac
@@ -108,6 +115,9 @@ if unsent:
 values.setdefault("temperature", 0)
 print(",".join([f"max_new_tokens={int(sys.argv[2])}", *(f"{k}={v}" for k, v in sorted(values.items()))]))
 ' "$SAMPLING" "$MAX_NEW_TOKENS") || exit 1
+if (( ${#CHECKPOINT_META_ARGS[@]} > 0 )); then
+    CHECKPOINT_METADATA_JSON=$(python3 -m scripts.common.checkpoint_metadata --format json "${CHECKPOINT_META_ARGS[@]}") || exit 1
+fi
 
 # shellcheck source=scripts/common/secrets.sh
 source scripts/common/secrets.sh
@@ -122,6 +132,10 @@ source scripts/common/preflight.sh
 preflight_done
 LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$WORKDIR" --framework lmms_eval --tasks "$TASK" \
     --launcher scripts/lmms_eval/run_lmms_eval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || exit 1
+if [[ -n "$CHECKPOINT_METADATA_JSON" ]]; then
+    python3 -m scripts.common.checkpoint_metadata --from-json "$CHECKPOINT_METADATA_JSON" \
+        --out-dir "$WORKDIR" --format path >/dev/null || exit 1
+fi
 
 # shellcheck source=scripts/lmms_eval/fetch_lmms_eval.sh
 source scripts/lmms_eval/fetch_lmms_eval.sh
@@ -129,6 +143,10 @@ fetch_lmms_eval || die "Fetching lmms-eval (requirements/lmms-eval.txt) failed."
 
 RUN_OUT="$WORKDIR/$(date +%Y%m%d-%H%M%S)-${SLURM_JOB_ID:-$$}"
 mkdir -p "$RUN_OUT"
+if [[ -n "$CHECKPOINT_METADATA_JSON" ]]; then
+    python3 -m scripts.common.checkpoint_metadata --from-json "$CHECKPOINT_METADATA_JSON" \
+        --out-dir "$RUN_OUT" --format path >/dev/null || exit 1
+fi
 
 # The key goes in the environment: lmms-eval writes --model_args into its results file.
 export OPENAI_API_KEY="${KEY:-EMPTY}"

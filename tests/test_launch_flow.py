@@ -232,12 +232,16 @@ class LaunchFlowTests(unittest.TestCase):
         self.assertIn("Failure policy: resume", completed.stdout)
 
     def test_prebuilt_job_fetches_the_pinned_apertus_common(self) -> None:
-        # Not in the image: the job fetches requirements/apertus2.txt's commit (scripts/common/pinned_repo.sh) and
-        # checks the import; the launcher builds and names no wheel.
+        # Not in the image: a --chat-format apertus2 job fetches requirements/apertus2.txt's commit
+        # (scripts/common/pinned_repo.sh) and checks the import; other jobs neither fetch nor import it. The
+        # launcher builds and names no wheel.
         dockerfile = (REPO_ROOT / "containers/Dockerfile.eval").read_text()
         self.assertNotIn("COPY requirements/apertus2.txt", dockerfile)
-        self.assertIn("pinned_requirement '$PWD/requirements/apertus2.txt' apertus_common || exit 1", SBATCH)
-        self.assertIn("lm_eval, apertus_common'", SBATCH)
+        block = SBATCH[SBATCH.index('if [[ "${CHAT_FORMAT:-}" == "apertus2" ]]; then'):SBATCH.index('LOAD_ENV_CMD="')]
+        self.assertIn("pinned_requirement '$PWD/requirements/apertus2.txt' apertus_common || exit 1", block)
+        self.assertIn('IMPORT_APERTUS_COMMON=", apertus_common"', block)
+        self.assertEqual(SBATCH.count("pinned_requirement"), 1)
+        self.assertIn("lm_eval$IMPORT_APERTUS_COMMON'", SBATCH)
         self.assertNotIn("EVAL_APERTUS_COMMON_WHEELS", SBATCH)
         self.assertNotIn("EVAL_APERTUS_COMMON_WHEELS", (REPO_ROOT / "scripts/lm_eval_harness/evaluation_orchestrator.sh").read_text())
 
@@ -600,10 +604,10 @@ class LaunchFlowTests(unittest.TestCase):
         for env, flag in (({"THINK_END_TOKEN": "<|x|>"}, flags("", "<|x|>", "False")), ({}, ""),
                           ({"THINK_START_TOKEN": "<|w|>", "THINK_END_TOKEN": "<|x|>"}, flags("<|w|>", "<|x|>", "False")),
                           ({"AUTODETECT_THINK_TOKENS": "true"}, flags("", "", "True")),
-                          ({"CHAT_FORMAT": "apertus2"}, "")):  # apertus2 runs can set neither
+                          ({"CHAT_FORMAT": "apertus2"}, "--prefills-on-chat")):
             with self.subTest(env=env):
                 built = job_settings.build({**api, **env})[0]
-                names = ("THINK_START_TOKEN", "THINK_END_TOKEN", "AUTODETECT_THINK_TOKENS", "TOKENIZER")
+                names = ("THINK_START_TOKEN", "THINK_END_TOKEN", "AUTODETECT_THINK_TOKENS", "TOKENIZER", "CHAT_FORMAT")
                 done = subprocess.run(["bash", "-euc", script + 'echo "$SORT_PREFILLS"'], capture_output=True,
                                       text=True, check=True,
                                       env={"PATH": "/usr/bin:/bin", "SORT_ENDPOINT": "auto",

@@ -11,6 +11,7 @@ Results are uploaded to W&B after evaluation completes (or after aggregation for
 - **`main_results`** table: summary metrics specified in the `*_main_table.txt` config
 - **Flat metrics**: all task metrics logged as `task_name/metric_name`
 - **`eval_duration`**: evaluation-only runtime for a direct/fail-fast evaluation; chunk aggregation sums the runtimes recorded by completed chunks (an explicit `EVAL_DURATION` overrides this for legacy recovery)
+- **Checkpoint metadata** (optional, [checkpoint-metadata.md](checkpoint-metadata.md)): when `--meta key=value` or `--checkpoint-metadata <file>` is passed (or persisted in `checkpoint_metadata.json`), all provided fields are recorded in `wandb.config`, and all numeric fields are also logged to `wandb.log` and `wandb.summary`
 
 Because *every* flat metric is uploaded, not just the `*_main_table.txt` subset, the
 [thinking metrics](lm-eval-harness.md#thinking--reasoning-metrics) reach W&B as `task_name/thinking_format_correct`
@@ -75,7 +76,7 @@ python -m scripts.results.update_wandb_all_models \
   --logs_root /path/to/eval-logs
 ```
 
-To upload a finished Inspect AI, Harbor or EvalScope run afterwards (e.g. one run with `--no-wandb`), run the framework's module from that framework's environment: `scripts.results.update_wandb_inspect`, `update_wandb_harbor` or `update_wandb_evalscope` (see [inspect-ai.md](inspect-ai.md), [harbor.md](harbor.md), [evalscope.md](evalscope.md)).
+To upload a finished Inspect AI, Harbor or EvalScope run afterwards (e.g. one run with `--no-wandb`), run the framework's module from that framework's environment: `scripts.results.update_wandb_inspect`, `update_wandb_harbor` or `update_wandb_evalscope` (see [inspect-ai.md](inspect-ai.md), [harbor.md](harbor.md), [evalscope.md](evalscope.md)). Every uploader auto-discovers `checkpoint_metadata.json` in the run output directory and also accepts `--meta key=value` and `--checkpoint-metadata <path>` ([checkpoint-metadata.md](checkpoint-metadata.md)).
 
 ---
 
@@ -226,8 +227,12 @@ the source links will not resolve yet.
 ### Validate and review
 
 ```bash
-# Check generated records, instance checksums, and expected files.
+# Check generated records, instance checksums, expected files, and (when installed) the official every_eval_ever validator.
 python scripts/results/export_eval_results.py validate \
+  eval-results/Apertus-release-2026-07
+
+# Require the official every_eval_ever validator (fails if not installed; set EEE_VALIDATOR or install requirements/eee-runtime.lock).
+python scripts/results/export_eval_results.py validate --official \
   eval-results/Apertus-release-2026-07
 
 # Verify EEE collection names and Hugging Face benchmark task IDs remotely.
@@ -244,8 +249,13 @@ The export manifest (`manifest.yaml`, containing JSON-compatible YAML) lists:
 
 The manifest is YAML because the official EEE validator treats every `.json`
 file recursively as an aggregate `EvaluationLog`; this way the complete output
-directory holds no other `.json`. `every_eval_ever validate` (0.3.0) takes files, not directories, and checks that
-each path is `data/<benchmark>/<developer>/<model>/<uuid>.json`, as in the EEE datastore: run it from the `eee/`
+directory holds no other `.json`. Every export (`export`, `launch`, `launches`) and `validate` automatically runs
+the official `every_eval_ever validate` (0.3.0) over every generated `.json` and `_samples.jsonl` file whenever the
+validator is available: baked into the prebuilt eval image (`EEE_VALIDATOR=/opt/eee-venv/bin/every_eval_ever`),
+on `PATH`, or cached once from `requirements/eee-runtime.lock` by `scripts/common/eee_export.sh` outside the prebuilt
+image. Any error or warning fails the export/validation step (leaving a launcher run's own status unaffected). By hand,
+`every_eval_ever validate` takes files, not directories, and checks that each path is
+`data/<benchmark>/<developer>/<model>/<uuid>.json`, as in the EEE datastore: run it from the `eee/`
 folder that holds `data/` (one per task of an export), as in
 `cd <task export>/eee && find data \( -name '*.json' -o -name '*.jsonl' \) -print0 | xargs -0 every_eval_ever validate`
 (the `.jsonl` files are lm-eval's sample rows). The local

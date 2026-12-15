@@ -426,6 +426,11 @@ submit_evaluation() {
             --task-file "$state_dir/expected_tasks.txt" --launcher scripts/lm_eval_harness/launch_evaluations.sh \
             -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || return 1
         export LAUNCH_SETTINGS
+        if [[ -n "${CHECKPOINT_METADATA_JSON:-}" ]]; then
+            CHECKPOINT_METADATA_FILE=$(python3 -m scripts.common.checkpoint_metadata \
+                --from-json "$CHECKPOINT_METADATA_JSON" --out-dir "$run_root" --format path) || return 1
+            export CHECKPOINT_METADATA_FILE
+        fi
     fi
 
     # --harness-repo: a fork of the harness (with --harness-branch, or pinned

@@ -10,7 +10,13 @@ from pathlib import Path
 
 from scripts.common import launch_settings
 from scripts.custom.bfcl import CATEGORIES
-from scripts.results.eval_export.exporter import _publishable, validate_export
+from scripts.results.eval_export.exporter import (
+    ExportError,
+    _publishable,
+    find_official_validator,
+    official_validate,
+    validate_export,
+)
 from scripts.results.eval_export.launch_export import export_launch, export_launches
 
 LONG_AGO = time.time() - 3600
@@ -408,15 +414,82 @@ class EeeExportShellTest(unittest.TestCase):
         self.assertIn("status=0", failed.stdout)
         self.assertIn("WARNING: the Every Eval Ever export failed", failed.stderr)
 
+    def _stub_validator(self, directory: Path, code: int, report: list[dict], log: Path | None = None) -> Path:
+        script = directory / "every_eval_ever"
+        log_line = f'printf "%s\\n%s\\n%s\\n" "$PWD" "$*" "${{PYTHONPATH:-}}" > {str(log)!r}\n' if log else ""
+        script.write_text(
+            "#!/bin/sh\n"
+            f"{log_line}"
+            f"cat <<'EOF'\n{json.dumps(report)}\nEOF\n"
+            f"exit {code}\n"
+        )
+        script.chmod(0o755)
+        return script
+
     def test_exports_the_launch_with_the_model_id(self):
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "out"
             settings = launch(out_dir, "lm_eval", "ifbench_think")
             write(out_dir / "results_2026-12-01T00-00-00.json",
                   {"results": {"ifbench_think": {"acc,none": 0.5}}, "config": {"limit": None}})
-            done = self.run_helper(sys.executable, LAUNCH_SETTINGS=str(settings), EEE_MODEL_ID="swiss-ai/Chonk")
+            done = self.run_helper(sys.executable, LAUNCH_SETTINGS=str(settings), EEE_MODEL_ID="swiss-ai/Chonk",
+                                   SKIP_INSTALL="1")
             self.assertIn("Exported 1 task(s)", done.stdout, done.stderr)
             self.assertEqual(len(list(out_dir.glob("eee_export/*/lm_eval/ifbench_think/eee/data/**/*.json"))), 1)
+
+    def test_runs_official_validator_and_warns_without_failing_the_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            out_dir = tmp_path / "out"
+            settings = launch(out_dir, "lm_eval", "ifbench_think")
+            write(out_dir / "results_2026-12-01T00-00-00.json",
+                  {"results": {"ifbench_think": {"acc,none": 0.5}}, "config": {"limit": None}})
+            called = tmp_path / "called.txt"
+            ok_bin = self._stub_validator(tmp_path, 0, [{"file": "data/a.json", "valid": True, "errors": [], "warnings": []}],
+                                          log=called)
+            done = self.run_helper(sys.executable, LAUNCH_SETTINGS=str(settings), EEE_MODEL_ID="swiss-ai/Chonk",
+                                   EEE_VALIDATOR=str(ok_bin), PYTHONPATH="/some/launcher/patches")
+            self.assertIn("status=0", done.stdout, done.stderr)
+            self.assertIn("Validated 1 file(s) with every_eval_ever.", done.stdout, done.stderr)
+            self.assertNotIn("WARNING", done.stderr)
+            cwd_line, args_line, pythonpath_line = called.read_text().splitlines()
+            self.assertEqual(Path(cwd_line).name, "eee")
+            self.assertIn("validate --format json data/", args_line)
+            self.assertEqual(pythonpath_line, "")
+
+            bad_bin = self._stub_validator(
+                tmp_path, 1,
+                [{"file": "data/a.json", "valid": False, "errors": [{"loc": "schema_version", "msg": "bad"}], "warnings": []}],
+            )
+            bad = self.run_helper(sys.executable, LAUNCH_SETTINGS=str(settings), EEE_MODEL_ID="swiss-ai/Chonk",
+                                  EEE_VALIDATOR=str(bad_bin))
+            self.assertIn("status=0", bad.stdout, bad.stderr)
+            self.assertIn("schema_version: bad", bad.stderr)
+            self.assertIn("WARNING: the Every Eval Ever export failed", bad.stderr)
+
+            warn_bin = self._stub_validator(
+                tmp_path, 2,
+                [{"file": "data/a.json", "valid": True, "errors": [], "warnings": [{"code": "w", "message": "not ready"}]}],
+            )
+            warned = self.run_helper(sys.executable, LAUNCH_SETTINGS=str(settings), EEE_MODEL_ID="swiss-ai/Chonk",
+                                     EEE_VALIDATOR=str(warn_bin))
+            self.assertIn("status=0", warned.stdout, warned.stderr)
+            self.assertIn("warning: w: not ready", warned.stderr)
+            self.assertIn("WARNING: the Every Eval Ever export failed", warned.stderr)
+
+    def test_validate_export_handles_multi_task_folder_and_bad_validator_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            settings = launch(out_dir, "lm_eval", "ifbench_think")
+            write(out_dir / "results_2026-12-01T00-00-00.json",
+                  {"results": {"ifbench_think": {"acc,none": 0.5}}, "config": {"limit": None}})
+            export_dir, exported, _ = export_launch(settings, "swiss-ai/Chonk")
+            self.assertEqual(exported, ["lm_eval/ifbench_think"])
+            self.assertEqual(validate_export(export_dir), [])
+            with self.assertRaises(ExportError):
+                find_official_validator(str(Path(tmp) / "does-not-exist"))
+            with self.assertRaises(ExportError):
+                official_validate(export_dir, validator=str(Path(tmp) / "does-not-exist"))
 
     def test_a_launch_with_nothing_to_export_is_no_failed_export(self):
         with tempfile.TemporaryDirectory() as tmp:

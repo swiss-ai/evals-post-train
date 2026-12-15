@@ -7,6 +7,7 @@ containers/Dockerfile.eval
 containers/eval-image-inputs.txt
 requirements/bfcl-eval.txt
 requirements/bfcl-runtime.lock
+requirements/eee-runtime.lock
 requirements/evalscope-runtime.lock
 requirements/gdpval-runtime.lock
 requirements/harbor-adapters.lock
@@ -14,6 +15,5 @@ requirements/harbor-runtime.lock
 requirements/inspect-ifeval.txt
 requirements/inspect-runtime.lock
 requirements/lm-eval-runtime.lock
-requirements/tau2-runtime.lock
 requirements/tau2-upstream.commit
 scripts/harbor/fetch_chisel.sh

@@ -11,8 +11,9 @@ Harbor's OpenSandboxEnvironment does the sandbox lifecycle, exec and file transf
   patch rules, not defaultAction) and read back. Connections opened before a change outlive it.
 - vm.overcommit_memory is 1 in the microVM, whose RAM is only the task's memory limit: memory
   allocations then behave as in a container on a large node (see _allow_overcommit).
-- With --sandbox-storage-request (run.py) a sandbox asks for that much ephemeral storage: a
-  request, not a limit. Harbor sends no disk setting, and the task's storage_mb stays unused.
+- With --sandbox-storage-request and --sandbox-cpu-request (run.py) a sandbox asks for that much
+  ephemeral storage or CPU: requests, not limits (the task's CPU limit stays intact; Harbor sends no
+  disk setting, and the task's storage_mb stays unused).
 - A command's output is rebuilt from its lines (the server streams one message per line, without
   the newline).
 - A command whose stream ended without a result raises: Harbor's exec would report exit code 0, so
@@ -79,6 +80,7 @@ READY_TIMEOUT_SEC = 1800
 # and with hundreds of sandboxes waiting, Harbor's 2 s adds up to tens of requests a second.
 HEALTH_POLL_SEC = 10
 STORAGE_REQUEST_ENV = "OPENSANDBOX_STORAGE_REQUEST"
+CPU_REQUEST_ENV = "OPENSANDBOX_CPU_REQUEST"
 DOCKER_HUB_MIRROR_ENV = "OPENSANDBOX_DOCKER_HUB_MIRROR"
 IMAGE_COPIES_ENV = "OPENSANDBOX_IMAGE_COPIES"
 # Docker Hub repository -> the digest of our copy of its :latest.
@@ -132,14 +134,21 @@ def copied_image(image: str, project: str) -> str | None:
 
 class SecureSandbox(Sandbox):
     """Sandbox.create with secure_access, which Harbor's environment doesn't pass, and without
-    leaving a sandbox behind when it fails; also the storage request of $OPENSANDBOX_STORAGE_REQUEST."""
+    leaving a sandbox behind when it fails; also the resource requests of
+    $OPENSANDBOX_STORAGE_REQUEST and $OPENSANDBOX_CPU_REQUEST."""
 
     @classmethod
     async def create(cls, *args: Any, **kwargs: Any) -> Sandbox:
         storage = os.environ.get(STORAGE_REQUEST_ENV)
-        if storage:
-            # Requests replace the server's defaults as a whole: cpu and memory stay at their limits.
-            kwargs["resource_requests"] = {**kwargs["resource"], "ephemeral-storage": storage}
+        cpu = os.environ.get(CPU_REQUEST_ENV)
+        if storage or cpu:
+            # Requests replace the server's defaults as a whole: unspecified fields stay at their limits.
+            requests = dict(kwargs["resource"])
+            if storage:
+                requests["ephemeral-storage"] = storage
+            if cpu:
+                requests["cpu"] = cpu
+            kwargs["resource_requests"] = requests
         try:
             return await super().create(*args, secure_access=True, **kwargs)
         except BaseException:

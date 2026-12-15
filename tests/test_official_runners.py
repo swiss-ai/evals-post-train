@@ -25,7 +25,7 @@ class SuiteCommandTests(unittest.TestCase):
 
     def test_each_official_row_is_one_sbatch_of_run_official_with_its_benchmark(self):
         suite = suites.load(STEM)
-        rows = [r for r in commands(suite, {"sftv03-stem-64k-49n": "m"}, api_base_url="http://h:8000/v1",
+        rows = [r for r in commands(suite, {"sftv03-stem-64k-49n-high": "m"}, api_base_url="http://h:8000/v1",
                                     judge_url="http://judge:8080/v1", artifacts_dir="/art") if r["framework"] == "official"]
         benchmarks = [r["argv"][r["argv"].index("--benchmark") + 1] for r in rows]
         self.assertEqual(benchmarks, ["gpqa_diamond", "hle_diamond", "critpt", "scicode_verified", "labbench_litqa2", "labbench_suppqa",

@@ -13,7 +13,7 @@ Benchmarks whose authors publish their own harness (GPQA Diamond, HLE-Diamond, C
 
 Multimodal benchmarks (MMStar, MMMU, ChartQA) run through lmms-eval against a served endpoint: [docs/lmms-eval.md](docs/lmms-eval.md) (no W&B upload yet).
 
-`scripts/aaii/` has Artificial Analysis's versions of some benchmarks ([docs/inspect-ai.md](docs/inspect-ai.md)). Results: [docs/results.md](docs/results.md) (W&B, tables, Every Eval Ever / Hugging Face exports). Every launcher takes the same sampling flags (`--temperature`, `--top-p`, `--top-k`, `--min-p`, `--repetition-penalty`) over one default policy: [docs/sampling.md](docs/sampling.md). The same goes for thinking and reasoning effort (`--enable-thinking`, `--no-enable-thinking`, `--reasoning-effort`): [docs/thinking.md](docs/thinking.md). A comparison's benchmarks, repeats and per-setup flags are written down in a suite file: [docs/suites.md](docs/suites.md). Its miniF2F (Lean) rows need a Lean server job of their own: [docs/kimina.md](docs/kimina.md).
+`scripts/aaii/` has Artificial Analysis's versions of some benchmarks ([docs/inspect-ai.md](docs/inspect-ai.md)). Results: [docs/results.md](docs/results.md) (W&B, tables, Every Eval Ever / Hugging Face exports). Every launcher takes the same sampling flags (`--temperature`, `--top-p`, `--top-k`, `--min-p`, `--repetition-penalty`) over one default policy: [docs/sampling.md](docs/sampling.md). The same goes for thinking and reasoning effort (`--enable-thinking`, `--no-enable-thinking`, `--reasoning-effort`): [docs/thinking.md](docs/thinking.md), and optional checkpoint metadata (`--meta key=value`, `--checkpoint-metadata <file>`): [docs/checkpoint-metadata.md](docs/checkpoint-metadata.md). A comparison's benchmarks, repeats and per-setup flags are written down in a suite file: [docs/suites.md](docs/suites.md). Its miniF2F (Lean) rows need a Lean server job of their own: [docs/kimina.md](docs/kimina.md).
 
 ### How a run can be set up
 
@@ -102,7 +102,7 @@ scripts/evalscope/run_evalscope_eval.sh --benchmark swe_bench,swe_bench_pro --li
 
 ```bash
 python -m scripts.common.suites run apertus2/chonk/posttrain/sft --api-base-url https://api.swissai.svc.cscs.ch/v1 \
-  --helper-url <gpt-oss server, docs/custom-tau2.md> --judge-url <judge server, docs/suites.md> --model chonk-lc-16k-v0.2-sft=<served name> --limit 5 --no-wandb      # add --submit to launch
+  --helper-url <gpt-oss server, docs/custom-tau2.md> --judge-url <judge server, docs/suites.md> --model chonk-lc-16k-v0.2-sft-high=<served name> --limit 5 --no-wandb      # add --submit to launch
 ```
 
 ### Launching the serving model
@@ -171,14 +171,14 @@ Serve x models of a suite, then run its y benchmarks against all of them from **
 # 1. one serving job per model: checkpoint, nodes and server arguments come from the setup
 #    (sft.json takes its setups from sft_models_serving.json; `suites show <suite>` lists them)
 python3.11 -m scripts.common.suites serve apertus2/chonk/posttrain/sft \
-  --setup chonk-lc-16k-v0.2-sft --setup chonk-lc-131k-v0.3-iter_0017903 \
+  --setup chonk-lc-16k-v0.2-sft-high --setup chonk-lc-131k-v0.3-iter_0017903-high \
   --serve-only --time 12:00:00 --submit      # 20 nodes each; prints the next command with the job ids
 
 # 2. one eval job for all of them (it starts once the servers have, and waits until they are ready).
 #    --cancel-servers is not in the printed command: add it, or the servers run until their time limit or scancel
 export HELPER_URL=<helper URL> JUDGE_URL=<judge URL>
 python3.11 -m scripts.common.suites evaluate apertus2/chonk/posttrain/sft \
-  --server chonk-lc-16k-v0.2-sft=<job id> --server chonk-lc-131k-v0.3-iter_0017903=<job id> \
+  --server chonk-lc-16k-v0.2-sft-high=<job id> --server chonk-lc-131k-v0.3-iter_0017903-high=<job id> \
   --helper-url "$HELPER_URL" --judge-url "$JUDGE_URL" --cancel-servers --submit
 ```
 
@@ -217,12 +217,12 @@ scripts/direct_serving/job.sh \
   --submit
 ```
 
-**A suite setup**: Chonk (`apertus2/chonk/posttrain/sft`, setup `chonk-lc-16k-v0.2-sft`) on 20 one-node replicas; the setup supplies checkpoint, EDF, nodes, 24 h (`--time` overrides) and the Apertus 2 serving arguments. The server's image lacks the `apertus-common` vLLM plugin, so it is installed via `--pre-launch-cmds` (commit pinned in `requirements/apertus2.txt`, [details](docs/thinking.md#apertus-2-on-v1chatcompletions-temporary)).
+**A suite setup**: Chonk (`apertus2/chonk/posttrain/sft`, setup `chonk-lc-16k-v0.2-sft-high`) on 20 one-node replicas; the setup supplies checkpoint, EDF, nodes, 24 h (`--time` overrides) and the Apertus 2 serving arguments. The server's image lacks the `apertus-common` vLLM plugin, so it is installed via `--pre-launch-cmds` (commit pinned in `requirements/apertus2.txt`, [details](docs/thinking.md#apertus-2-on-v1chatcompletions-temporary)).
 
 ```bash
-scripts/direct_serving/job.sh --suite apertus2/chonk/posttrain/sft --setup chonk-lc-16k-v0.2-sft --time 01:00:00 \
+scripts/direct_serving/job.sh --suite apertus2/chonk/posttrain/sft --setup chonk-lc-16k-v0.2-sft-high --time 01:00:00 \
   --pre-launch-cmds "pip install -q --no-deps --force-reinstall --ignore-requires-python 'git+https://github.com/swiss-ai/apertus-common.git@<pin of requirements/apertus2.txt>'" \
-  --eval 'scripts/inspect_ai/run_inspect_eval.sh --task gsm8k --model chonk-lc-16k-v0.2-sft --api-base-url "$EVAL_API_BASE_URL" --limit 5 --no-wandb' \
+  --eval 'scripts/inspect_ai/run_inspect_eval.sh --task gsm8k --model chonk-lc-16k-v0.2-sft-high --api-base-url "$EVAL_API_BASE_URL" --limit 5 --no-wandb' \
   --submit
 ```
 
@@ -275,11 +275,11 @@ evals-post-train/
 │   ├── custom/            # run_bfcl.sh and run_tau2_bench.sh (+ .sbatch): BFCL v3/v4 and tau2-bench as upstream ships them, docs/custom-bfcl.md and docs/custom-tau2.md; run_official.sh (+ .sbatch) and official/: benchmarks with their authors' harnesses, docs/official-harnesses.md
 │   ├── megatron_convert/  # convert_megatron_checkpoint.sbatch: a Megatron checkpoint to an HF one
 │   ├── aaii/              # Artificial Analysis protocol: Inspect tasks (*.py) and standalone runners (run_*.sh)
-│   ├── common/            # suites/ (suite files: `plan`, `flags`, `run`; schema, flags, runners and cli modules), sampling.py and thinking.py (the shared sampling and thinking policy), k8s_sandbox.py (task containers as pods: Harbor, EvalScope), opensandbox_sandbox.py (as Kata microVMs: EvalScope; Harbor's cleanup), dockerfile_replay.py (Dockerfiles replayed where images can't be built: Harbor, Inspect), wandb.sh (the W&B upload rule), lock_requirements.sh and locked_venv.sh (dependency locks)
+│   ├── common/            # suites/ (suite files: `plan`, `flags`, `run`; schema, flags, runners and cli modules), sampling.py, thinking.py and checkpoint_metadata.py (shared sampling, thinking and checkpoint metadata), k8s_sandbox.py (task containers as pods: Harbor, EvalScope), opensandbox_sandbox.py (as Kata microVMs: EvalScope; Harbor's cleanup), dockerfile_replay.py (Dockerfiles replayed where images can't be built: Harbor, Inspect), wandb.sh (the W&B upload rule), lock_requirements.sh and locked_venv.sh (dependency locks)
 │   └── results/           # W&B upload, tables, exports
 ├── configs/               # sampling_defaults.json, agent_allowlists.json, suites/ (comparison definitions), export mappings
 ├── containers/            # Enroot/Pyxis configs (serving images, env_vllm_apertus2.toml for Apertus 2) and the prebuilt evaluation image (Dockerfile.eval)
 ├── requirements/          # Dependencies per framework environment: .txt (edited) and .lock (generated; see CONTRIBUTING.md for what installs which)
-├── docs/                  # One doc per framework, plus direct-serving.md, results.md, sampling.md, thinking.md, suites.md, kimina.md, artifacts.md and repeated_sampling.md
+├── docs/                  # One doc per framework, plus direct-serving.md, results.md, sampling.md, thinking.md, checkpoint-metadata.md, suites.md, kimina.md, artifacts.md and repeated_sampling.md
 └── tests/
 ```
