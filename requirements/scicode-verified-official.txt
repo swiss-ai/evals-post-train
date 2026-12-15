@@ -3,5 +3,7 @@
 # Mistral-Large-4 SciCode-Verified results name), scicode-verified_official.commit, which scripts/custom/run_official.sh
 # runs (benchmark scicode_verified). The [sandbox] extra is installed only because EvalScope validates sandbox configs
 # with ms_enclave: the model's code runs in the local bubblewrap sandbox (scripts/custom/official/scicode_verified.py),
-# not in Docker.
+# not in Docker. opensandbox: the client of --sandbox opensandbox (scripts/custom/official/scicode_verified_osb.py),
+# the same version as the other runtimes'.
 evalscope[sandbox] @ git+https://github.com/fxmarty-amd/evalscope@701e8ea25e42f9e3e02cb1663a7985ba6808f823
+opensandbox==1.2.0

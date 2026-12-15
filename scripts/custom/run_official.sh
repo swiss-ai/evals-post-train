@@ -198,16 +198,26 @@ print(" ".join(out))' "$REQUEST")
         "$PY" -m scripts.custom.official.scicode_summary "$WORKDIR" --expected "${LIMIT:-65}" --epochs 1 ${SAMPLE_IDS:+--ids "$SAMPLE_IDS"}
         ;;
     scicode_verified)
-        # the two grading environments of the adapter's image (/opt/env2024, /opt/env2025), each in its own locked venv
-        locked_venv requirements/scicode-verified-grading-2024.lock "3.11.*" ||   # exactly the image's Python, not >= 3.11
-        die "Installing the 2024 grading environment failed."
-        ENV2024=$LOCKED_VENV/bin/python
-        locked_venv requirements/scicode-verified-grading-2025.lock "3.12.*" || die "Installing the 2025 grading environment failed."
-        ENV2025=$LOCKED_VENV/bin/python
-        export OFFICIAL_BWRAP_DIR=${OFFICIAL_BWRAP_DIR:-${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}}/evals-post-train/eval-envs}/bwrap-host}
+        # Grading: OFFICIAL_SCV_SANDBOX=bwrap (default: the adapter image's two environments as locked venvs, in
+        # bubblewrap here) or opensandbox (the adapter's own image on OpenSandbox; OPENSANDBOX_API_KEY,
+        # requirements/scicode-verified_image.ref; scripts/custom/official/scicode_verified_osb.py)
+        SCV_SANDBOX=${OFFICIAL_SCV_SANDBOX:-bwrap}
+        SCV_ARGS=(--sandbox "$SCV_SANDBOX")
+        if [[ "$SCV_SANDBOX" == bwrap ]]; then
+            locked_venv requirements/scicode-verified-grading-2024.lock "3.11.*" ||   # exactly the image's Python
+                die "Installing the 2024 grading environment failed."
+            SCV_ARGS+=(--env2024 "$LOCKED_VENV/bin/python")
+            locked_venv requirements/scicode-verified-grading-2025.lock "3.12.*" || die "Installing the 2025 grading environment failed."
+            SCV_ARGS+=(--env2025 "$LOCKED_VENV/bin/python")
+            export OFFICIAL_BWRAP_DIR=${OFFICIAL_BWRAP_DIR:-${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-${XDG_CACHE_HOME:-$HOME/.cache}}/evals-post-train/eval-envs}/bwrap-host}
+        else
+            [[ -n "${OPENSANDBOX_API_KEY:-}" ]] || die "OFFICIAL_SCV_SANDBOX=opensandbox needs OPENSANDBOX_API_KEY"
+            export OPENSANDBOX_API_KEY   # to the pool's client only: it never goes into a pod (scicode_verified_osb.py)
+            SCV_ARGS+=(--pods "${OFFICIAL_SCV_PODS:-64}")
+        fi
         export EVALSCOPE_CACHE=${EVALSCOPE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/evalscope} MODELSCOPE_CACHE=${MODELSCOPE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/modelscope}
         "$PY" -m scripts.custom.official.scicode_verified --model "$MODEL" --api-base-url "$API_BASE_URL" \
-            --api-key "$TARGET_API_KEY" --out-dir "$WORKDIR" --env2024 "$ENV2024" --env2025 "$ENV2025" \
+            --api-key "$TARGET_API_KEY" --out-dir "$WORKDIR" "${SCV_ARGS[@]}" \
             --repeats "${EPOCHS:-4}" ${LIMIT:+--limit "$LIMIT"} --concurrency "$CONC" --request-json "$REQUEST" ;;
     critpt)
         export OFFICIAL_BASE_URL=$API_BASE_URL OFFICIAL_API_KEY=$TARGET_API_KEY

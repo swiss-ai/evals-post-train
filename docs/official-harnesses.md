@@ -60,9 +60,30 @@ GPQA, HLE-Diamond and LAB-Bench only parse text, and CritPt is graded on Artific
 | **SciCode-Verified** | The adapter's own grading script, unchanged, in **bubblewrap** (no network, environment cleared, the checkout invisible). It mounts two locked environments where the adapter's Docker image has them, plus the adapter's build context at `/workspace` (`process_data.py`, `test_util.py`, the cleaned `test_data.h5`). The wrapper runs `/opt/env2024` first and `/opt/env2025` only if that fails, with 1,800 s each and BLAS/OpenMP threads set to 1. | As the image's Dockerfile: `/opt/env2024` **Python 3.11**, numpy 1.26.4, scipy 1.13.1, h5py, sympy, matplotlib<3.10; `/opt/env2025` **Python 3.12**, numpy 2.4.2, scipy 1.17.1, h5py, sympy, matplotlib (`requirements/scicode-verified-grading-2024.txt`, `-2025.txt`; the unpinned packages are locked). Each run first checks the Python, numpy and scipy versions inside the sandbox, the missing network and the hidden checkout. |
 | SciCode original (opt-in) | The upstream Inspect task runs the tests with the runner environment's Python, against `test_data.h5` | Upstream pins none (`numpy`, `scipy` unversioned in its `pyproject.toml`); `requirements/scicode-official.lock` fixes them |
 
-Differences from AMD's image that remain:
+Differences from AMD's image that remain with bubblewrap (none with `OFFICIAL_SCV_SANDBOX=opensandbox`, below):
 - **CPU architecture.** Clariden is aarch64 (GH200); the image is normally built on x86-64. numpy and scipy use OpenBLAS on both, so floating-point results can differ in the last bits. The tests compare with tolerances.
 - **Patch versions.** `python:3.11-slim` gives whatever 3.11.x is current at build time; the lock and the uv-managed Python fix one. The same goes for the unpinned h5py, sympy and matplotlib.
+
+## SciCode-Verified on OpenSandbox (`OFFICIAL_SCV_SANDBOX=opensandbox`)
+
+Instead of the two locked venvs in bubblewrap, the steps can be graded in **the adapter's own Docker image** on
+Breithorn's OpenSandbox server (Kata microVMs, linux/amd64): `OFFICIAL_SCV_SANDBOX=opensandbox bash
+scripts/custom/run_official.sh --benchmark scicode_verified ...`, or `scicode_verified.py --sandbox opensandbox`.
+Both differences from AMD's run listed above (no Docker, aarch64) then disappear.
+
+- **The image** is the adapter's Dockerfile and build context, assembled from public sources
+  (`scripts/custom/official/scicode_verified_image/prepare_context.py`: the Dockerfile and helpers of the pinned EvalScope
+  commit, the cleaned `test_data.h5` of the pinned dataset revision with its md5 checked), built for amd64 and pushed to
+  GHCR by `.github/workflows/scicode-verified-image.yml`, and pinned by digest in
+  `requirements/scicode-verified_image.ref` (or `OFFICIAL_SCV_IMAGE=<image>@sha256:...`). OpenSandbox cannot build images.
+- **Grading** (`scripts/custom/official/scicode_verified_osb.py`): a pool of pods (`OFFICIAL_SCV_PODS`, default 64)
+  from that image, each grading one step at a time with the adapter's own wrapper script, as user `nobody` with the
+  image's environment; afterwards every process and `/tmp` file of that user is removed. Every pod has a deny-all egress
+  policy: host names do not resolve and connections to addresses time out (port 53 is answered by the policy's own DNS
+  filter). A pod failure (lost stream, API error) reruns the step on a new pod; after three the run stops instead of
+  scoring the step. Before grading, one pod checks each environment's Python, numpy and scipy, the test data's md5 and
+  the missing network. Pods carry the run's label and `created-by`, and are deleted at the end (else after 24 h).
+- **Needs** `OPENSANDBOX_API_KEY` (in `scripts/secrets.env`). It stays with the runner: pods never see it.
 
 ## Checking prompt parity
 

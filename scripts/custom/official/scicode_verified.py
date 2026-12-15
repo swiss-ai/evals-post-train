@@ -199,8 +199,12 @@ def main(argv=None):
     ap.add_argument("--api-base-url", required=True)
     ap.add_argument("--api-key", default=os.environ.get("TARGET_API_KEY", "local"))
     ap.add_argument("--out-dir", required=True, type=Path)
-    ap.add_argument("--env2024", required=True, help="python of requirements/scicode-verified-grading-2024.lock")
-    ap.add_argument("--env2025", required=True, help="python of requirements/scicode-verified-grading-2025.lock")
+    ap.add_argument("--sandbox", choices=("bwrap", "opensandbox"), default="bwrap",
+                    help="bwrap: the two locked venvs in bubblewrap here; opensandbox: the adapter's own image on "
+                         "OpenSandbox (scripts/custom/official/scicode_verified_osb.py)")
+    ap.add_argument("--pods", type=int, default=64, help="--sandbox opensandbox: pods grading at once")
+    ap.add_argument("--env2024", help="--sandbox bwrap: python of requirements/scicode-verified-grading-2024.lock")
+    ap.add_argument("--env2025", help="--sandbox bwrap: python of requirements/scicode-verified-grading-2025.lock")
     ap.add_argument("--repeats", type=int, default=4)
     ap.add_argument("--limit", type=int)
     ap.add_argument("--problem-ids", default="", help="comma-separated problem ids (the adapter's problem_ids)")
@@ -208,8 +212,14 @@ def main(argv=None):
     ap.add_argument("--request-json", default="{}", help="sampling and thinking settings of the model under test")
     a = ap.parse_args(argv)
 
-    sandbox_selftest(a.env2024, a.env2025)
-    install_local_backend(a.env2024, a.env2025)
+    if a.sandbox == "opensandbox":
+        from scripts.custom.official.scicode_verified_osb import install_opensandbox_backend
+        install_opensandbox_backend(a.pods)
+    else:
+        if not (a.env2024 and a.env2025):
+            ap.error("--sandbox bwrap needs --env2024 and --env2025")
+        sandbox_selftest(a.env2024, a.env2025)
+        install_local_backend(a.env2024, a.env2025)
     from evalscope import run_task
     from evalscope.config import TaskConfig
 
@@ -239,7 +249,8 @@ def main(argv=None):
                f"{DATASET_REVISION[:8]}, with background, official prompts, grading_envs=or, {a.repeats} repeats), "
                f"sampling of the model under test ({sampling or 'server defaults'}; AMD: temperature 1.0, top_p 0.95, "
                "reasoning_effort medium)",
-               "generation": generation, "extra_params": extra, "limit": a.limit, **summarize(reviews, a.repeats)}
+               "grading_sandbox": a.sandbox, "generation": generation, "extra_params": extra, "limit": a.limit,
+               **summarize(reviews, a.repeats)}
     expected_problems = a.limit or (len(extra["problem_ids"]) if "problem_ids" in extra else 64)
     full = not a.limit and "problem_ids" not in extra
     summary["complete"] = (summary["repeats_found"] == a.repeats
