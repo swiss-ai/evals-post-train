@@ -135,7 +135,7 @@ scripts/inspect_ai/run_inspect_eval.sh --task scripts/aaii/aa_omniscience.py \
 INSPECT_HTTP_POOL_KEEPALIVE_CONNECTIONS=0 JUDGE_BASE_URL=http://<node>:8002/v1 JUDGE_API_KEY=local \
   scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/browsecomp_search.py \
   --model <model> --api-base-url <url> --model-role grader=openai-api/judge/qwen3-32b \
-  --task-arg tavily_cache=<absolute directory> --limit 5 -- -M strict_tools=false -M client_timeout=86400 -M max_retries=0
+  --task-arg tavily_cache=<absolute directory> --limit 5 -- -M stream=false -M client_timeout=86400 -M max_retries=0
 
 # AA-LCR (scripts/aaii/aa_lcr.py, formerly custom_tasks/aa_lcr.py; same full-path / "grader"
 # role convention as AA-Omniscience). Each sample is a ~100k-token prompt (the full Document
@@ -203,13 +203,23 @@ python -m scripts.results.update_wandb_inspect --entity <entity> --project <proj
 - `search`: the top 5 results for a query, each with up to 600 characters of its text.
 - `fetch`: the parts of a page that match a goal, up to 4,000 characters.
 
-The tools do not show Tavily's own generated answer. They block the hosts that keep copies of the benchmark with its answers: Hugging Face, GitHub, Gitee, GitCode, Kaggle, ModelScope and jsDelivr. A blocked host can be anywhere in a URL, also in the URL of an archive or a redirect. The tools also refuse a result or a page whose returned text contains the canary string of OpenAI's file. A copy without this string, for example a decrypted one, is not blocked. They also refuse a result or a page that contains a sentence of the question of 60 characters or more: such a text copies the question, for example a case study in a paper, because the sources of its facts do not have the sentences of a question written for the benchmark.
+The tools do not show Tavily's own generated answer, and they hide copies of the benchmark:
 
-An episode follows the rules of BrowseComp-Plus below, with up to 200 model calls. The judge is the `grader` role: serve Qwen3-32B, and the task gives it the prompt and sampling of BrowseComp-Plus. The metrics are `accuracy`, `calibration_error`, `search_calls`, `fetch_calls` (a refused call does not count) and `tavily_credits`.
+- a URL with a host that keeps copies: Hugging Face (also hf-mirror.com), GitHub, Gitee, GitCode, Kaggle, ModelScope and jsDelivr. The host can be anywhere in the URL, for example inside the URL of an archive.
+- a result, or the returned parts of a page, with the canary string of OpenAI's file.
+- a result, or the returned parts of a page, with a sentence of the question of 60 characters or more, without regard to case and whitespace.
 
-The run needs `TAVILY_API_KEY` and the four settings of BrowseComp-Plus. All runs on one key share its rate limit, so set their episodes at once (`-- --max-connections`) together. After a network fault, a rate limit (429) or a fault of Tavily (500, 502, 503, 504), the task tries again for about 3 minutes. Then the run stops. A request that Tavily refuses (400) goes to the model as a tool error. Any other answer stops the run. Do not pass `--no-fail-on-error`: a question that fails is then left out of the score.
+A copy that shortens or changes the question can still get through, and so can the part of a page that holds only the answer.
 
-`--task-arg tavily_cache=<absolute directory>` keeps each answer of Tavily under a key of its exact request, and the same request later reads it. A page that failed to load is not kept. Use one directory for all your runs, and keep it. Each question's score holds the credits that Tavily reports for its requests, 0 from the cache. Tavily counts page reads in groups of 5 for each key, so the credits of one question are approximate.
+An episode follows the rules of BrowseComp-Plus below, with up to 200 model calls; one call can ask for several tools. The judge is the one of BrowseComp-Plus, with its prompt and sampling: serve Qwen3-32B as the `grader` role, as shown there. The metrics are `accuracy` with its `stderr`, `calibration_error`, `search_calls` and `fetch_calls` (without calls that end in a tool error), and `tavily_credits`.
+
+The run needs `TAVILY_API_KEY` (in the environment or `scripts/secrets.env`), the settings of BrowseComp-Plus below, and a server that parses the model's tool calls (vLLM: `--enable-auto-tool-choice` and `--tool-call-parser`). Without the cache below, a full run costs 60,000 to 110,000 Tavily credits, depending on the model. All runs on one key share its rate limit, which Inspect does not see: set the number of questions at once with `-- --max-connections <n>`.
+
+After a network fault, a rate limit (429) or a fault of Tavily (500, 502, 503, 504), the task sends the request again up to 7 times, with about 3 minutes of pauses in all, and then the run stops. A request that Tavily refuses (400) goes to the model as a tool error. Any other error of Tavily stops the run. Do not pass `--no-fail-on-error`: a question that fails is then left out of the score.
+
+The launcher exits with 0 even when a run stopped, so check the log's `status`. `inspect eval-retry <log>` continues a stopped run and keeps its finished questions. Run it in the launcher's Python environment, with `PYTHONPATH=$PWD`, `SWISSAI_BASE_URL=<url>`, `SWISSAI_API_KEY` and the variables of the command above.
+
+`--task-arg tavily_cache=<absolute directory>` keeps each answer of Tavily under a key of its exact request, and the same request later reads it. A page that failed to load or returned no text is not kept. Use one directory for all your runs, and keep it. A cache that cannot be read or written stops the run: to share it, let the group write in the directory and in the subfolders that the task creates (`umask 002`). Each question's score holds the credits that Tavily reports for its requests, 0 from the cache. Tavily counts page reads in groups of 5 for each key, so the credits of one question are approximate.
 
 #### BrowseComp-Plus
 
@@ -229,15 +239,17 @@ INSPECT_HTTP_POOL_KEEPALIVE_CONNECTIONS=0 JUDGE_BASE_URL=http://<node>:8002/v1 J
   scripts/inspect_ai/run_inspect_eval.sh \
   --task scripts/inspect_ai/tasks/browsecomp_plus.py --model <model> --api-base-url <url> \
   --task-arg retriever_url=http://<node>:8001 --model-role grader=openai-api/judge/qwen3-32b \
-  -- -M strict_tools=false -M client_timeout=86400 -M max_retries=0
+  -- -M stream=false -M client_timeout=86400 -M max_retries=0
 ```
 
 The run needs four settings of this command:
 
-- `-M strict_tools=false`: otherwise Inspect asks the server to force tool calls through a grammar. The authors' servers did not, and some servers refuse it.
+- `-M stream=false`: the launcher streams replies by default. In a stream, a reply that vLLM cannot parse comes without an HTTP 500 and stops the run instead of ending its question. The serving platform drops a request that stays silent for 10 minutes, so serve the model yourself.
 - `-M client_timeout=86400`: Inspect's default timeout of 600 seconds is shorter than a long reply.
 - `-M max_retries=0`: otherwise the OpenAI client sends a failed call again, and the model draws a new reply.
 - `INSPECT_HTTP_POOL_KEEPALIVE_CONNECTIONS=0`: each call opens a new connection. Otherwise a call can go out on a connection that vLLM just closed, and with retries off this error stops the run.
+
+Keep Inspect's strict tools, its default. With them, vLLM holds each tool call to the names and schemas of the tools, if the server's tool parser has a grammar for it (a `structural_tag_model` in vLLM); other parsers accept strict tools and check nothing. Pass `-M strict_tools=false` only to a server that refuses strict tools.
 
 The task applies the same episode rules to all models:
 
