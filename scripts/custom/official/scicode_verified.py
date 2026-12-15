@@ -212,9 +212,10 @@ def main(argv=None):
     ap.add_argument("--request-json", default="{}", help="sampling and thinking settings of the model under test")
     a = ap.parse_args(argv)
 
+    pool = None
     if a.sandbox == "opensandbox":
         from scripts.custom.official.scicode_verified_osb import install_opensandbox_backend
-        install_opensandbox_backend(a.pods)
+        pool = install_opensandbox_backend(a.pods)
     else:
         if not (a.env2024 and a.env2025):
             ap.error("--sandbox bwrap needs --env2024 and --env2025")
@@ -242,7 +243,11 @@ def main(argv=None):
     )
     print(f"SciCode-Verified (AMD setup): generation {json.dumps(generation)}, args {json.dumps(extra)}, "
           f"repeats {a.repeats}, dataset revision {DATASET_REVISION[:8]}", flush=True)
-    run_task(cfg)
+    try:
+        run_task(cfg)
+    finally:
+        if pool is not None:   # explicitly: at interpreter exit the OpenSandbox client can no longer send requests
+            pool.close()
     reviews = sorted(glob.glob(str(work / "reviews" / "*" / "*.jsonl")))
     sampling = ", ".join(f"{k} {request[k]}" for k in ("temperature", "top_p", "reasoning_effort") if k in request)
     summary = {"benchmark": "scicode_verified", "protocol": "AMD task and grading (EvalScope PR #1978 701e8ea, SciCode-Verified "

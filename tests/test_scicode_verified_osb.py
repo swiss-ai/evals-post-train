@@ -68,7 +68,7 @@ class PodPoolTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         pool = osb.PodPool("img@sha256:x", size)
-        pool.close = lambda: None
+        pool.closed = True   # nothing to delete: no real pods (and no exit-time request)
         return pool, created, killed, commands
 
     def test_pass_and_fail_keep_the_wrappers_output_and_status(self):

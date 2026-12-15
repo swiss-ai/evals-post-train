@@ -198,10 +198,10 @@ print(" ".join(out))' "$REQUEST")
         "$PY" -m scripts.custom.official.scicode_summary "$WORKDIR" --expected "${LIMIT:-65}" --epochs 1 ${SAMPLE_IDS:+--ids "$SAMPLE_IDS"}
         ;;
     scicode_verified)
-        # Grading: OFFICIAL_SCV_SANDBOX=bwrap (default: the adapter image's two environments as locked venvs, in
-        # bubblewrap here) or opensandbox (the adapter's own image on OpenSandbox; OPENSANDBOX_API_KEY,
-        # requirements/scicode-verified_image.ref; scripts/custom/official/scicode_verified_osb.py)
-        SCV_SANDBOX=${OFFICIAL_SCV_SANDBOX:-bwrap}
+        # Grading: OFFICIAL_SCV_SANDBOX=opensandbox (the default with OPENSANDBOX_API_KEY set: the adapter's own image,
+        # amd64, on OpenSandbox; requirements/scicode-verified_image.ref; scripts/custom/official/scicode_verified_osb.py)
+        # or bwrap (the default without it: the image's two environments as locked venvs, in bubblewrap here)
+        SCV_SANDBOX=${OFFICIAL_SCV_SANDBOX:-$([[ -n "${OPENSANDBOX_API_KEY:-}" ]] && echo opensandbox || echo bwrap)}
         SCV_ARGS=(--sandbox "$SCV_SANDBOX")
         if [[ "$SCV_SANDBOX" == bwrap ]]; then
             locked_venv requirements/scicode-verified-grading-2024.lock "3.11.*" ||   # exactly the image's Python

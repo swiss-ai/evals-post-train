@@ -64,12 +64,14 @@ Differences from AMD's image that remain with bubblewrap (none with `OFFICIAL_SC
 - **CPU architecture.** Clariden is aarch64 (GH200); the image is normally built on x86-64. numpy and scipy use OpenBLAS on both, so floating-point results can differ in the last bits. The tests compare with tolerances.
 - **Patch versions.** `python:3.11-slim` gives whatever 3.11.x is current at build time; the lock and the uv-managed Python fix one. The same goes for the unpinned h5py, sympy and matplotlib.
 
-## SciCode-Verified on OpenSandbox (`OFFICIAL_SCV_SANDBOX=opensandbox`)
+## SciCode-Verified on OpenSandbox (the default with `OPENSANDBOX_API_KEY`)
 
-Instead of the two locked venvs in bubblewrap, the steps can be graded in **the adapter's own Docker image** on
-Breithorn's OpenSandbox server (Kata microVMs, linux/amd64): `OFFICIAL_SCV_SANDBOX=opensandbox bash
-scripts/custom/run_official.sh --benchmark scicode_verified ...`, or `scicode_verified.py --sandbox opensandbox`.
-Both differences from AMD's run listed above (no Docker, aarch64) then disappear.
+With `OPENSANDBOX_API_KEY` set, `run_official.sh --benchmark scicode_verified` grades the steps in **the adapter's own
+Docker image** on Breithorn's OpenSandbox server (Kata microVMs, linux/amd64); without it, or with
+`OFFICIAL_SCV_SANDBOX=bwrap`, in the two locked venvs in bubblewrap (`scicode_verified.py --sandbox opensandbox|bwrap`).
+With OpenSandbox both differences from AMD's run listed above (no Docker, aarch64) disappear: a step's floating-point
+result can differ between aarch64 and x86-64 enough to flip an `np.allclose` check. The runner (and the job it runs in)
+only sends requests; the grading runs on the OpenSandbox cluster's CPUs.
 
 - **The image** is the adapter's Dockerfile and build context, assembled from public sources
   (`scripts/custom/official/scicode_verified_image/prepare_context.py`: the Dockerfile and helpers of the pinned EvalScope

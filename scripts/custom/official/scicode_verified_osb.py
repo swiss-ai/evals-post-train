@@ -64,6 +64,7 @@ class PodPool:
         self.idle: asyncio.Queue | None = None
         self.created = 0
         self.pods: dict = {}
+        self.closed = False
         atexit.register(self.close)
 
     def call(self, coro, timeout=None):
@@ -176,12 +177,24 @@ class PodPool:
             raise SystemExit(f"SciCode-Verified OpenSandbox self-test failed: {got} (want {want})")
         return got
 
+    async def _close(self) -> int:
+        await asyncio.gather(*(p.kill() for p in list(self.pods.values())), return_exceptions=True)
+        self.pods.clear()
+        return await delete_run_sandboxes(self.label)   # whatever is left with this run's label
+
     def close(self):
+        """Deletes every pod of this run. Call it when grading ends: at interpreter exit (atexit, a last resort) the
+        client can no longer send requests. A failure is reported, never silent: the pods would otherwise hold the
+        shared cluster until their 24 h timeout."""
+        if self.closed:
+            return
+        self.closed = True
         try:
-            self.call(asyncio.gather(*(p.kill() for p in list(self.pods.values())), return_exceptions=True), 120)
-            self.call(delete_run_sandboxes(self.label), 300)
-        except Exception:
-            pass
+            left = self.call(self._close(), 600)
+            print(f"OpenSandbox: deleted this run's pods (label {self.label}; {left} found by label)", flush=True)
+        except Exception as exc:
+            print(f"WARNING: OpenSandbox pods of run label {self.label} may be left (delete them with "
+                  f"scripts.common.opensandbox_sandbox.delete_run_sandboxes): {exc!r}", flush=True)
 
 
 def install_opensandbox_backend(pods: int) -> PodPool:
