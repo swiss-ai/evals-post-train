@@ -164,7 +164,7 @@ def sandbox_selftest(env2024: str, env2025: str) -> None:
         run = Path(tmp, "run"); run.mkdir()
         (run / "probe.py").write_text(probe)
         p = subprocess.run(bwrap_command(env2024, env2025, ws, run) + ["/opt/env2025/bin/python", "/workspace/probe.py"],
-                           capture_output=True, text=True, timeout=300)
+                           capture_output=True, text=True, timeout=900)   # cold imports on a busy shared filesystem
     if p.returncode:
         raise SystemExit(f"SciCode-Verified sandbox does not run: {p.stderr[-2000:]}")
     got = json.loads(p.stdout.strip().splitlines()[-1])
