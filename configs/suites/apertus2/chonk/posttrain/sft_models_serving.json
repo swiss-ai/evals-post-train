@@ -351,5 +351,68 @@
       "official": [],
       "harbor": ["--agent-kwarg", "model_info={\"max_input_tokens\": 131072}"]
     }
+  },
+  "mistral-small-4-119b-2603-high": {
+    "model_id": "mistralai/Mistral-Small-4-119B-2603",
+    "description": "mistralai/Mistral-Small-4-119B-2603 (hybrid reasoning MoE, 119B total, FP8 weights) with reasoning on: reasoning_effort high on every request, the thinking sampling profile (as the chonk setups; Mistral recommends temperature 0.7 for high effort). Served as the model card's vLLM command does (Mistral's own consolidated format, which vLLM 0.30 serves; its Hugging Face path has no mistral4 text model), tensor parallel 2, FLASH_ATTN_MLA, the Triton fused-MoE kernels (--moe-backend triton, as the chonk setups: FlashInfer's FP8 MoE kernels are JIT-built on first use, and four ranks building them at once were killed), the mistral reasoning and tool-call parsers, 262144 window, two data-parallel ranks per node, 20 one-node replicas behind scripts/direct_serving/router.py; transformers pinned to 5.16.1 over the image's (requirements/mistral-small-4.txt).",
+    "sampling": "thinking",
+    "reasoning_effort": "high",
+    "launch": {
+      "model_path": "/capstor/store/cscs/swissai/infra01/hf_models/models/mistralai/Mistral-Small-4-119B-2603",
+      "environment": "containers/env_vllm_0.30.0.toml",
+      "install": ["requirements/mistral-small-4.txt"],
+      "env": {"VLLM_ENGINE_READY_TIMEOUT_S": "3600"},
+      "nodes": 1,
+      "replicas": 20,
+      "time": "24:00:00",
+      "framework_args": [
+        "--tensor-parallel-size",
+        "2",
+        "--data-parallel-size",
+        "2",
+        "--data-parallel-size-local",
+        "2",
+        "--data-parallel-backend",
+        "mp",
+        "--max-model-len",
+        "262144",
+        "--attention-backend",
+        "FLASH_ATTN_MLA",
+        "--moe-backend",
+        "triton",
+        "--reasoning-parser",
+        "mistral",
+        "--tool-call-parser",
+        "mistral",
+        "--enable-auto-tool-choice",
+        "--max-num-batched-tokens",
+        "16384",
+        "--max-num-seqs",
+        "128",
+        "--gpu-memory-utilization",
+        "0.8"
+      ]
+    },
+    "flags": {
+      "lm_eval": [
+        "--chat-template",
+        "--tokenizer",
+        "/capstor/store/cscs/swissai/infra01/hf_models/models/mistralai/Mistral-Small-4-119B-2603",
+        "--api-num-concurrent",
+        "640",
+        "--api-request-timeout",
+        "21600",
+        "--max-length",
+        "262144"
+      ],
+      "inspect": [],
+      "bfcl": [],
+      "tau2": [],
+      "official": [],
+      "harbor": [
+        "--agent-kwarg",
+        "model_info={\"max_input_tokens\": 262144}"
+      ]
+    }
   }
 }

@@ -1,0 +1,6 @@
+# Installed over the vLLM 0.30.0 image (containers/env_vllm_0.30.0.toml) on the nodes serving the Mistral Small 4 setup
+# (configs/suites/apertus2/chonk/posttrain/sft_models_serving.json, launch.install; pip install --no-deps): the image's
+# transformers 5.17 renamed PixtralRotaryEmbedding (to PixtralVisionRotaryEmbedding), which vLLM 0.30's pixtral.py
+# still imports, and its mistral3 model class imports pixtral, so the model cannot even be
+# inspected. 5.16.1 is the last release with both that name and the mistral4 text model (5.4+).
+transformers==5.16.1

@@ -85,7 +85,7 @@ class SuiteTests(unittest.TestCase):
         full = suites.load(SUITE)["setups"]
         stem = suites.load(STEM_SUITE)
         self.assertEqual(list(stem["setups"]), ["chonk-lc-131k-v0.3-iter_0017903-high", "chonk-lc-131k-v0.4-iter_0018548-high",
-                                                "sftv03-stem-64k-49n-high"])
+                                                "sftv03-stem-64k-49n-high", "mistral-small-4-119b-2603-high"])
         base, expert = full["chonk-lc-131k-v0.3-iter_0017903-high"], full["sftv03-stem-64k-49n-high"]
         for key in ("sampling", "reasoning_effort", "tokenizer", "serving", "flags"):
             self.assertEqual(expert[key], base[key], key)
