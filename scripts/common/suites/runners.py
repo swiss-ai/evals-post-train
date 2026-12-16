@@ -8,6 +8,7 @@ from scripts.common.suites.schema import setup
 
 HELPER_URL = "{helper_url}"
 JUDGE_URL = "{judge_url}"
+BROWSECOMP_JUDGE_URL = "{browsecomp_judge_url}"
 
 
 class Runner:
@@ -56,7 +57,7 @@ RUNNERS = {
 
 def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, no_wandb=False,
              qos=None, partition=None, fetch=False, helper_url=None, artifacts_dir=None, judge_url=None,
-             checkpoint_metadata=None):
+             checkpoint_metadata=None, browsecomp_judge_url=None):
     """One launch per (model, benchmark), models in the order given, benchmarks in table order.
 
     `models` maps a setup name to the name the model is served under. Every launch is its own Slurm job (lm_eval:
@@ -97,6 +98,10 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
                 if not judge_url:
                     raise ValueError(f"{bench['label']} needs the endpoint of its judge model: pass --judge-url")
                 env = {k: v.replace(JUDGE_URL, judge_url) for k, v in env.items()}
+            if any(BROWSECOMP_JUDGE_URL in v for v in env.values()):
+                if not browsecomp_judge_url:
+                    raise ValueError(f"{bench['label']} needs the endpoint of its BrowseComp judge model (Qwen3-32B): pass --browsecomp-judge-url")
+                env = {k: v.replace(BROWSECOMP_JUDGE_URL, browsecomp_judge_url) for k, v in env.items()}
             rest = ["--model", served]
             if setup(suite, setup_name).get("model_id"):
                 rest += ["--model-id", setup(suite, setup_name)["model_id"]]

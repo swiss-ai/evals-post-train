@@ -219,7 +219,7 @@ After a network fault, a rate limit (429) or a fault of Tavily (500, 502, 503, 5
 
 The launcher exits with 0 even when a run stopped, so check the log's `status`. `inspect eval-retry <log>` continues a stopped run and keeps its finished questions. Run it in the launcher's Python environment, with `PYTHONPATH=$PWD`, `SWISSAI_BASE_URL=<url>`, `SWISSAI_API_KEY` and the variables of the command above.
 
-`--task-arg tavily_cache=<absolute directory>` keeps each answer of Tavily under a key of its exact request, and the same request later reads it. A page that failed to load or returned no text is not kept. Use one directory for all your runs, and keep it. A cache that cannot be read or written stops the run: to share it, let the group write in the directory and in the subfolders that the task creates (`umask 002`). Each question's score holds the credits that Tavily reports for its requests, 0 from the cache. Tavily counts page reads in groups of 5 for each key, so the credits of one question are approximate.
+`--task-arg tavily_cache=<absolute directory>` (or `TAVILY_CACHE_DIR` in the environment) keeps each answer of Tavily under a key of its exact request, and the same request later reads it. A page that failed to load or returned no text is not kept. Use one directory for all your runs, and keep it. A cache that cannot be read or written stops the run: to share it, let the group write in the directory and in the subfolders that the task creates (`umask 002`). Each question's score holds the credits that Tavily reports for its requests, 0 from the cache. Tavily counts page reads in groups of 5 for each key, so the credits of one question are approximate.
 
 #### BrowseComp-Plus
 
@@ -227,7 +227,7 @@ The launcher exits with 0 even when a run stopped, so check the log's `status`. 
 
 The task needs two more servers:
 
-- the retriever: BM25 over the authors' index (`scripts/inspect_ai/browsecomp_plus_bm25.py`), given with `--task-arg retriever_url=...`. It runs on CPUs, with Java 21 and the package versions of the authors' lock file. Keep `openai==1.97.0`: Pyserini 1.2.0 does not start with newer versions.
+- the retriever: BM25 over the authors' index (`scripts/inspect_ai/browsecomp_plus_bm25.py`), given with `--task-arg retriever_url=...` (or `BROWSECOMP_RETRIEVER_URL` in the environment). It runs on CPUs, with Java 21 and the package versions of the authors' lock file. Keep `openai==1.97.0`: Pyserini 1.2.0 does not start with newer versions.
 - the judge: Qwen3-32B, the authors' judge, as the `grader` role. The task sets the judge's prompt and sampling.
 
 ```bash

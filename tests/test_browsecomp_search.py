@@ -270,6 +270,13 @@ class EpisodeTests(unittest.TestCase):
         self.assertEqual(browse_comp.call_args.kwargs, {"scorer_model": "mockllm/model"})
         self.assertEqual(solver.call_args.args, ("/cache",))
         self.assertEqual([sample.id for sample in task.dataset], ["q"])
+        with (
+            mock.patch.object(bcs, "browse_comp", return_value=Task(dataset=questions)),
+            mock.patch.object(bcs, "search_solver", wraps=bcs.search_solver) as env_solver,
+            mock.patch.dict("os.environ", {"TAVILY_CACHE_DIR": "/env-cache"}, clear=False),
+        ):
+            bcs.browsecomp_search()
+        self.assertEqual(env_solver.call_args.args, ("/env-cache",))
 
 
 if __name__ == "__main__":

@@ -214,8 +214,9 @@ def judge() -> Scorer:
 
 @task
 def browsecomp_search(tavily_cache: str | None = None) -> Task:
-    """`tavily_cache`: an absolute directory that keeps Tavily's answers between runs (none: every request asks
-    Tavily)."""
+    """`tavily_cache`: an absolute directory that keeps Tavily's answers between runs (default: TAVILY_CACHE_DIR if
+    set, else every request asks Tavily)."""
+    tavily_cache = tavily_cache or os.environ.get("TAVILY_CACHE_DIR") or None
     # inspect_evals' dataset only: its task's version and metadata belong to its own solver and scorer. Its task
     # resolves a grader model when it is built, which fails outside an eval: a stand-in model, never called, avoids that
     dataset = browse_comp(scorer_model="mockllm/model").dataset
