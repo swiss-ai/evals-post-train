@@ -120,7 +120,7 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(suites.flags_for(suite, THINK, "aime24_think"),
                          ["--chat-template", "--tokenizer", "/capstor/store/cscs/swissai/infra01/hf_models/models/swiss-ai/Apertus-v1.5-70B",
                           "--thinking", "--think-start-token", "<|inner_prefix|>", "--think-end-token", "<|inner_suffix|>",
-                          "--api-num-concurrent", "640", "--api-request-timeout", "21600", "--max-length", "262144", "--repeats", "4"])
+                          "--api-num-concurrent", "640", "--api-request-timeout", "21600", "--max-length", "262144", "--repeats", "32"])
         self.assertNotIn("--repeats", suites.flags_for(suite, THINK, "minerva_math500_think"))
 
     def test_swe_bench_agent_network_is_pinned_to_the_allowlist(self):
