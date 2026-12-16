@@ -932,6 +932,12 @@ class SuiteTests(unittest.TestCase):
             for setup_name, chosen in suite["setups"].items():
                 self.assertIn("/", chosen.get("model_id", ""), f"{name}: {setup_name}")
 
+    def test_lean_rows_report_gym_compat_pass_at_32(self):
+        suite = suites.load(SUITE)
+        by_task = {b["task"]: b for b in suite["benchmarks"]}
+        for task in ("minif2f_lean4_test", "minif2f_lean4_valid"):
+            self.assertEqual(by_task[task]["metric"], {"label": "pass@32 gym_compat", "key": "pass_at_32_gym_compat,all_samples"}, task)
+
     def test_serve_submit_adds_submit_to_the_job(self):
         from scripts.common.suites.serve import job_argv
         self.assertEqual(job_argv(SUITE, "s", "m", ["echo hi"], submit=True)[-1], "--submit")

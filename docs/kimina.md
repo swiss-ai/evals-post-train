@@ -37,4 +37,4 @@ If the server answers HTTP 500 on every attempt for one proof but still checks a
 
 To ship a newer server, change the commit; if its dependencies changed, edit `requirements/kimina-runtime.txt` and run `scripts/common/lock_requirements.sh`. `KIMINA_PORT` (8100), `KIMINA_REPLS` (32) and `KIMINA_URL_FILE` are optional.
 
-The server compiles code written by the model, and the `gym_compat` metric does not screen it: treat the server's node as running untrusted code.
+The server compiles code written by the model: treat the server's node as running untrusted code.
