@@ -10,7 +10,7 @@ from scripts.common import sampling, thinking
 SUITES_DIR = Path(__file__).resolve().parents[3] / "configs" / "suites"
 FRAMEWORKS = ("lm_eval", "inspect", "evalscope", "harbor", "tau2", "bfcl", "lmms_eval")
 VIA = ("flag", "task")
-HELPERS = ("helper", "judge")  # the models rows call besides the one under test, filled in by --<name>-url
+HELPERS = ("helper", "judge", "browsecomp_judge")  # the models rows call besides the one under test, filled in by --<name>-url
 LAUNCH_KEYS = ("model_path", "environment", "nodes", "time", "framework_args")
 LAUNCH_OPTIONAL = ("env", "install", "parallel", "replicas")
 # What scripts/direct_serving/job.py sets itself on the serving command.
@@ -89,6 +89,14 @@ def _no_reserved(where, framework, setup, items):
         raise ValueError(f"{where} may not contain {sorted(reserved)[0]}: it comes from the setup's reasoning_effort, the benchmark's repeats or task_args")
 
 
+def _inspect_args(where, args):
+    if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+        raise ValueError(f"{where}: inspect_args must be a list of strings")
+    reserved = {"--", "--epochs"} & set(args)
+    if reserved:
+        raise ValueError(f"{where}: inspect_args may not contain {sorted(reserved)[0]}: the suite adds it")
+
+
 def validate(suite):
     """Raise ValueError naming the broken field; return the suite otherwise."""
     profiles = sampling.read_config()["profiles"]
@@ -136,6 +144,10 @@ def validate(suite):
                 raise ValueError(f"{where}: task_args is for the inspect framework only")
             if not isinstance(args, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in args.items()):
                 raise ValueError(f"{where}: task_args must be an object of strings")
+        if "inspect_args" in bench:
+            if bench["framework"] != "inspect":
+                raise ValueError(f"{where}: inspect_args is for the inspect framework only")
+            _inspect_args(where, bench["inspect_args"])
         if "flags" in bench:
             if not isinstance(bench["flags"], list) or not all(isinstance(f, str) for f in bench["flags"]):
                 raise ValueError(f"{where}: flags must be a list of strings")
@@ -166,6 +178,8 @@ def validate(suite):
         serving = setup.get("serving", [])
         if not isinstance(serving, list) or not all(isinstance(a, str) for a in serving):
             raise ValueError(f"setup {name}: serving must be a list of strings")
+        if "inspect_args" in setup:
+            _inspect_args(f"setup {name}", setup["inspect_args"])
         flags = setup.get("flags")
         if not isinstance(flags, dict) or set(flags) - set(FRAMEWORKS):
             raise ValueError(f"setup {name}: flags must be an object keyed by framework ({', '.join(FRAMEWORKS)})")

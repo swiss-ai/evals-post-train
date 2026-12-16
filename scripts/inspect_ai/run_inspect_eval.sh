@@ -206,6 +206,8 @@ fi
 source scripts/common/secrets.sh
 # A `gateway` judge (scripts/inspect_ai/tasks/*_gateway.py) on a CSCS gateway.
 export_endpoint_key GATEWAY_API_KEY "${GATEWAY_BASE_URL:-}"
+# A `judge` role (BrowseComp, BrowseComp-Plus) on a served judge endpoint.
+export_endpoint_key JUDGE_API_KEY "${JUDGE_BASE_URL:-}"
 if [[ "$SANDBOX" == opensandbox ]]; then
     [[ -n "${OPENSANDBOX_API_KEY:-}" ]] || die "--sandbox opensandbox needs OPENSANDBOX_API_KEY (environment or scripts/secrets.env)"
     export OPENSANDBOX_API_KEY
@@ -259,6 +261,8 @@ fi
 [[ -n "${CRITPT_API_KEY:-}" ]] && export CRITPT_API_KEY
 # Tavily search for scripts/inspect_ai/tasks/browsecomp_search.py, which reads it from the environment.
 [[ -n "${TAVILY_API_KEY:-}" ]] && export TAVILY_API_KEY
+[[ -n "${TAVILY_CACHE_DIR:-}" ]] && export TAVILY_CACHE_DIR
+[[ -n "${BROWSECOMP_RETRIEVER_URL:-}" ]] && export BROWSECOMP_RETRIEVER_URL
 # shellcheck source=scripts/common/preflight.sh
 source scripts/common/preflight.sh
 preflight_done

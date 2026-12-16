@@ -7,6 +7,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import os
 from functools import cache
 
 import httpx
@@ -159,8 +160,14 @@ def judge() -> Scorer:
 
 
 @task
-def browsecomp_plus(retriever_url: str) -> Task:
-    """`retriever_url`: the BM25 retriever over the authors' index (scripts/inspect_ai/browsecomp_plus_bm25.py)."""
+def browsecomp_plus(retriever_url: str | None = None) -> Task:
+    """`retriever_url`: the BM25 retriever over the authors' index (scripts/inspect_ai/browsecomp_plus_bm25.py),
+    or BROWSECOMP_RETRIEVER_URL from the environment."""
+    retriever_url = retriever_url or os.environ.get("BROWSECOMP_RETRIEVER_URL")
+    if not retriever_url:
+        raise ValueError(
+            "retriever_url is required: pass --task-arg retriever_url=<url> or set BROWSECOMP_RETRIEVER_URL"
+        )
     return Task(
         dataset=_dataset(),
         solver=search_agent(retriever_url),

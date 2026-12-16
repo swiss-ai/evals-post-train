@@ -291,6 +291,19 @@ class RetrieverTests(unittest.TestCase):
         metadata = sample.scores["judge"].metadata
         self.assertEqual((metadata["search_calls"], metadata["recall"]), (1, 1.0))
 
+    def test_the_task_reads_retriever_url_from_the_environment_when_omitted(self):
+        questions = [Sample(id="0", input="q", target="X", metadata={"question": "q", "evidence": ["1"]})]
+        with (
+            mock.patch.object(bcp, "_dataset", return_value=questions),
+            mock.patch.object(bcp, "search_agent", wraps=bcp.search_agent) as agent_fn,
+            mock.patch.dict("os.environ", {"BROWSECOMP_RETRIEVER_URL": "http://bm25:8001"}, clear=False),
+        ):
+            bcp.browsecomp_plus()
+        self.assertEqual(agent_fn.call_args.args, ("http://bm25:8001",))
+        with mock.patch.dict("os.environ", {}, clear=True):
+            with self.assertRaisesRegex(ValueError, "BROWSECOMP_RETRIEVER_URL"):
+                bcp.browsecomp_plus()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -64,8 +64,11 @@ def flags_for(suite, setup_name, task, fetch=False):
     elif bench["framework"] == "inspect":
         for key, value in bench.get("task_args", {}).items():
             flags += ["--task-arg", f"{key}={value}"]
+        extra = [*chosen.get("inspect_args", []), *bench.get("inspect_args", [])]
         if repeat:
-            flags += ["--", "--epochs", str(bench["repeats"]["n"])]
+            extra += ["--epochs", str(bench["repeats"]["n"])]
+        if extra:
+            flags += ["--", *extra]
     elif repeat:
         raise ValueError(f"{bench['task']}: repeats.via 'flag' is not defined for {bench['framework']}")
     return flags

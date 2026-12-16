@@ -8,7 +8,7 @@ import sys
 
 from scripts.common import artifacts, checkpoint_metadata as ckpt_meta
 from scripts.common.suites.flags import flags_for, sampling_for
-from scripts.common.suites.runners import HELPER_URL, JUDGE_URL, commands
+from scripts.common.suites.runners import BROWSECOMP_JUDGE_URL, HELPER_URL, JUDGE_URL, commands
 from scripts.common.suites.serve import check_frameworks, eval_commands, evaluate_argv, job_argv
 from scripts.common.suites.schema import REPO_ROOT, launch_for, load, served_name, setup, suite_names
 
@@ -33,6 +33,7 @@ def _job_options(parser, time):
     parser.add_argument("--task", action="append", default=[], help="only the rows of this task, repeatable")
     parser.add_argument("--helper-url", help="endpoint of the helper model (tau2's simulated user and judge)")
     parser.add_argument("--judge-url", help="endpoint of the judge model of the rows whose env says {judge_url}")
+    parser.add_argument("--browsecomp-judge-url", help="endpoint of the Qwen3-32B judge of BrowseComp and BrowseComp-Plus ({browsecomp_judge_url})")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--no-wandb", action="store_true")
     ckpt_meta.add_cli_args(parser, include_file=True)
@@ -55,7 +56,8 @@ def _rows(suite, args, setup_name, served, exclusive=()):
     metadata = ckpt_meta.from_cli_args(args)
     return eval_commands(suite, setup_name, served, args.framework, args.task, args.limit, args.no_wandb,
                          args.helper_url, fetch=args.submit, exclusive=exclusive, artifacts_dir=args.artifacts_dir,
-                         judge_url=args.judge_url, checkpoint_metadata=metadata)
+                         judge_url=args.judge_url, checkpoint_metadata=metadata,
+                         browsecomp_judge_url=args.browsecomp_judge_url)
 
 
 def _run(what, argv, **kwargs):
@@ -100,8 +102,8 @@ def _serve(args):
     if args.served_name and (len(args.setup) > 1 or args.serve_only):
         raise ValueError("--served-name goes with one setup and its own rows; `evaluate` calls a model by its setup's name")
     if args.serve_only and (
-        args.framework or args.task or args.parallel or args.helper_url or args.judge_url or args.limit or args.no_wandb
-        or args.meta or args.checkpoint_metadata is not None
+        args.framework or args.task or args.parallel or args.helper_url or args.judge_url or args.browsecomp_judge_url
+        or args.limit or args.no_wandb or args.meta or args.checkpoint_metadata is not None
     ):
         raise ValueError("--serve-only runs no rows: give the row options to `evaluate`")
     _check_rows(args)
@@ -116,7 +118,7 @@ def _serve(args):
             done = _run(f"the serving job of {name}", argv, stdout=subprocess.PIPE if args.serve_only else None)
             if name in helpers:
                 print(f"submitted {name} as job {done.stdout.strip()}: pass the URL in its logs/<job id>/endpoint_url "
-                      f"as --{name}-url, and scancel it when the runs are done")
+                      f"as --{name.replace('_', '-')}-url, and scancel it when the runs are done")
         except ValueError as error:
             there = f"; submitted and still there: {' '.join(submitted)}" if submitted else ""
             raise ValueError(f"{error}, nor were the later ones{there}") from None
@@ -138,9 +140,11 @@ def _evaluate_line(suite, args, servers):
     helper = any(HELPER_URL in flag for name in models for bench in suite["benchmarks"]
                  for flag in flags_for(suite, name, bench["task"]))
     judge = any(JUDGE_URL in value for bench in suite["benchmarks"] for value in bench.get("env", {}).values())
-    # Unset, $HELPER_URL and $JUDGE_URL are empty, which `evaluate` refuses.
+    browsecomp_judge = any(BROWSECOMP_JUDGE_URL in value for bench in suite["benchmarks"] for value in bench.get("env", {}).values())
+    # Unset, $HELPER_URL, $JUDGE_URL and $BROWSECOMP_JUDGE_URL are empty, which `evaluate` refuses.
     return (shlex.join(words) + (' --helper-url "$HELPER_URL"' if helper else "")
-            + (' --judge-url "$JUDGE_URL"' if judge else "") + " --submit")
+            + (' --judge-url "$JUDGE_URL"' if judge else "")
+            + (' --browsecomp-judge-url "$BROWSECOMP_JUDGE_URL"' if browsecomp_judge else "") + " --submit")
 
 
 def _evaluate(args):
@@ -190,6 +194,7 @@ def main(argv=None):
     run_p.add_argument("--api-model-name")
     run_p.add_argument("--helper-url", help="endpoint of the helper model (tau2's simulated user and judge), served by a job of its own")
     run_p.add_argument("--judge-url", help="endpoint of the judge model of the rows whose env says {judge_url}, served by a job of its own")
+    run_p.add_argument("--browsecomp-judge-url", help="endpoint of the Qwen3-32B judge of BrowseComp and BrowseComp-Plus ({browsecomp_judge_url}), served by a job of its own")
     run_p.add_argument("--limit", type=int)
     run_p.add_argument("--no-wandb", action="store_true")
     ckpt_meta.add_cli_args(run_p, include_file=True)
@@ -250,7 +255,8 @@ def main(argv=None):
             metadata = ckpt_meta.from_cli_args(args)
             rows = commands(suite, models, args.api_base_url, args.api_model_name, args.limit, args.no_wandb,
                             args.qos, args.partition, fetch=args.submit, helper_url=args.helper_url, judge_url=args.judge_url,
-                            artifacts_dir=args.artifacts_dir, checkpoint_metadata=metadata)
+                            artifacts_dir=args.artifacts_dir, checkpoint_metadata=metadata,
+                            browsecomp_judge_url=args.browsecomp_judge_url)
             print(f"{len(rows)} launches: {len(models)} model{'s' * (len(models) != 1)} x "
                   f"{len(suite['benchmarks'])} benchmarks", file=sys.stderr)
             _launch(args, rows)
