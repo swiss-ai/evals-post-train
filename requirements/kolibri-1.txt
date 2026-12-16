@@ -1,0 +1,6 @@
+# Installed over the vLLM 0.30.0 image (containers/env_vllm_0.30.0.toml) on the nodes serving the Kolibri-1 setup
+# (configs/suites/apertus2/chonk/posttrain/sft_models_serving.json, launch.install; pip install --no-deps). The model
+# (model_type kolibri1; on Hugging Face now Aleph-Alpha/Bienenelfe-1) is in transformers from 5.20; vLLM serves it
+# through its Transformers modeling backend (the model card asks for vLLM 0.33, which needs torch 2.14; Clariden has
+# no such image). The image's huggingface_hub 1.33, tokenizers 0.23.2 and safetensors 0.8.0 meet 5.20's requirements.
+transformers==5.20.0

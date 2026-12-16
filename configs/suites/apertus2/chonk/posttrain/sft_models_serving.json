@@ -414,5 +414,72 @@
         "model_info={\"max_input_tokens\": 262144}"
       ]
     }
+  },
+  "kolibri-1-75b-high": {
+    "model_id": "Aleph-Alpha/Kolibri-1",
+    "description": "Aleph Alpha Kolibri-1 (on Hugging Face now Aleph-Alpha/Bienenelfe-1 @ 89dc958; reasoning MoE, ~75B total, FP8 block weights) with reasoning on: reasoning_effort high on every request (also its chat template's default), the thinking sampling profile (as the chonk setups; the model card recommends temperature 1.0, top_p 0.97, top_k 128). The weights are infra01's hf_models copy (the same index and shard checksums as that revision); the model folder adds that revision's config and tokenizer, which the copy lacks. Served by vLLM 0.30 through its Transformers modeling backend (the card asks for vLLM 0.33, which has no Clariden image) with transformers 5.20.0 over the image's (requirements/kolibri-1.txt), tensor parallel 2, fp8 KV cache (as the card's command), the deepseek_r1 reasoning parser (<think>...</think>, what the card's hf parser reads from the response template) and hermes tool calls, 262144 window, two data-parallel ranks per node.",
+    "sampling": "thinking",
+    "reasoning_effort": "high",
+    "launch": {
+      "model_path": "/iopsstor/scratch/cscs/bchen/hf_models/Aleph-Alpha/Kolibri-1",
+      "environment": "containers/env_vllm_0.30.0.toml",
+      "install": [
+        "requirements/kolibri-1.txt"
+      ],
+      "env": {
+        "VLLM_ENGINE_READY_TIMEOUT_S": "3600"
+      },
+      "nodes": 1,
+      "replicas": 20,
+      "time": "24:00:00",
+      "framework_args": [
+        "--tensor-parallel-size",
+        "2",
+        "--data-parallel-size",
+        "2",
+        "--data-parallel-size-local",
+        "2",
+        "--data-parallel-backend",
+        "mp",
+        "--model-impl",
+        "transformers",
+        "--max-model-len",
+        "262144",
+        "--kv-cache-dtype",
+        "fp8",
+        "--reasoning-parser",
+        "deepseek_r1",
+        "--tool-call-parser",
+        "hermes",
+        "--enable-auto-tool-choice",
+        "--max-num-batched-tokens",
+        "16384",
+        "--max-num-seqs",
+        "128",
+        "--gpu-memory-utilization",
+        "0.85"
+      ]
+    },
+    "flags": {
+      "lm_eval": [
+        "--chat-template",
+        "--tokenizer",
+        "/iopsstor/scratch/cscs/bchen/hf_models/Aleph-Alpha/Kolibri-1",
+        "--api-num-concurrent",
+        "640",
+        "--api-request-timeout",
+        "21600",
+        "--max-length",
+        "262144"
+      ],
+      "inspect": [],
+      "bfcl": [],
+      "tau2": [],
+      "official": [],
+      "harbor": [
+        "--agent-kwarg",
+        "model_info={\"max_input_tokens\": 262144}"
+      ]
+    }
   }
 }
