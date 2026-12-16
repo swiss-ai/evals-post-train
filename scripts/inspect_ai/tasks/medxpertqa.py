@@ -8,7 +8,9 @@ requirements/medxpertqa-upstream.commit. Only the model client is Inspect's inst
 Their zero-shot CoT takes two turns: "Q: <question>\\nA: Let's think step by step.", then "Therefore,
 among A through J, the answer is". The answer is the letter their `answer_cleansing` reads from the
 second reply. As with their client, only a reply's answer goes back into the conversation, not its
-reasoning.
+reasoning. If turn 1 is truncated at the token or context limit (`stop_reason` in `max_tokens` /
+`model_length`), turn 2 is skipped so echoing a full-context reply back does not overflow the server's
+window (HTTP 400); the attempt scores INCORRECT and is tracked in `truncated_rate` / `truncated_count`.
 
 Differences from their runs: sampling and the token limit are the launcher's (theirs: temperature 0,
 2,048 tokens, 8,192 for reasoning models), and the system prompt is sent to every model (they drop it
@@ -29,7 +31,19 @@ from huggingface_hub.constants import HF_HOME
 from inspect_ai import Task, task
 from inspect_ai.dataset import MemoryDataset, Sample
 from inspect_ai.model import ChatMessageAssistant, ChatMessageSystem, ChatMessageUser
-from inspect_ai.scorer import CORRECT, INCORRECT, Score, Scorer, Target, accuracy, scorer, stderr
+from inspect_ai.scorer import (
+    CORRECT,
+    INCORRECT,
+    Metric,
+    SampleScore,
+    Score,
+    Scorer,
+    Target,
+    accuracy,
+    metric,
+    scorer,
+    stderr,
+)
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 
 PIN = Path(__file__).resolve().parents[3] / "requirements" / "medxpertqa-upstream.commit"
@@ -39,6 +53,7 @@ UTILS = "utils.py"
 QUESTIONS = "data/medxpertqa/input/medxpertqa_text_input.jsonl"
 THINK_START = "<|inner_prefix|>"
 THINK_END = "<|inner_suffix|>"
+TRUNCATED_STOP_REASONS = ("max_tokens", "model_length")
 
 
 def pinned_commit() -> str:
@@ -92,28 +107,63 @@ def two_turn_cot(templates) -> Solver:
             ChatMessageUser(content=templates.zero_shot_cot_prompt.format(question=question)),
         ]
         state = await generate(state)
+        if state.output.stop_reason in TRUNCATED_STOP_REASONS:
+            # Turn 1 ran to the token or context limit; echoing a full-context reply back into
+            # Turn 2 can exceed the server's max context length (HTTP 400) and abort the run.
+            state.store.set("truncated", True)
+            state.output.completion = ""
+            return state
         # state.messages[-1].text and output.completion hold no reasoning a reasoning parser split off.
         state.messages[-1] = ChatMessageAssistant(content=strip_reasoning(state.output.completion))
         state.messages.append(ChatMessageUser(content=templates.zero_shot_cot_trigger.format(start="A", end=last)))
         state = await generate(state)
+        if state.output.stop_reason in TRUNCATED_STOP_REASONS:
+            state.store.set("truncated", True)
         state.output.completion = strip_reasoning(state.output.completion)
         return state
 
     return solve
 
 
-@scorer(metrics=[accuracy(), stderr()])
+@metric(scores="unreduced")
+def truncated_rate() -> Metric:
+    """Share of scored attempts truncated by max_tokens or model_length (unreduced across epochs)."""
+
+    def compute(scores: list[SampleScore]) -> float:
+        if not scores:
+            return 0.0
+        return sum(1 for s in scores if (s.score.metadata or {}).get("truncated")) / len(scores)
+
+    return compute
+
+
+@metric(scores="unreduced")
+def truncated_count() -> Metric:
+    """Number of scored attempts truncated by max_tokens or model_length (unreduced across epochs)."""
+
+    def compute(scores: list[SampleScore]) -> int:
+        return sum(1 for s in scores if (s.score.metadata or {}).get("truncated"))
+
+    return compute
+
+
+@scorer(metrics=[accuracy(), stderr(), truncated_rate(), truncated_count()])
 def upstream_answer(utils, templates) -> Scorer:
     async def score(state: TaskState, target: Target) -> Score:
         label = state.metadata["label"]
+        truncated = bool(state.store.get("truncated", False))
         prediction = utils.answer_cleansing(
             "zero_shot", templates.zero_shot_cot_trigger, state.output.completion, "medxpertqa", "text",
             {"options": state.metadata["options"], "label": label},
         )
         # `set_correctness` in their main.py, for a single label
         correct = bool(prediction) and prediction[0].lower() == label[0].lower()
-        return Score(value=CORRECT if correct else INCORRECT, answer=prediction[0] if prediction else "",
-                     explanation=state.output.completion)
+        return Score(
+            value=CORRECT if correct else INCORRECT,
+            answer=prediction[0] if prediction else "",
+            explanation=state.output.completion,
+            metadata={"truncated": truncated},
+        )
 
     return score
 
