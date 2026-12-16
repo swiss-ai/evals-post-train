@@ -27,7 +27,7 @@ from scripts.results.eval_export import exporter
 from scripts.results.eval_export.exporter import ExportError
 
 # Metric names (their last part) where less is better; every other metric of these tasks is a success rate.
-LOWER_IS_BETTER = ("incorrect", "not_attempted")
+LOWER_IS_BETTER = ("incorrect", "not_attempted", "truncated_rate")
 # lm-eval's shares of samples that failed for another reason than the model: requests, miniF2F's Lean checks.
 FAILURES = ("generation_request_failed", "sample_server_error")
 # Tasks whose scorer counts a judge reply it cannot use against the model, without a trace in the results: not
@@ -259,8 +259,11 @@ def _inspect(out_dir: Path, task: str):
     if log.results.completed_samples < log.results.total_samples:
         raise ExportError(f"incomplete: {log.results.completed_samples} of {log.results.total_samples} samples scored")
     scores = log.results.scores
+    # A single scorer with both reduced and scores="unreduced" metrics appears in two EvalScore entries
+    # sharing one score.name; only prefix when multiple distinct scorers are present.
+    multi_scorer = len({score.name for score in scores}) > 1
     values = {
-        f"{score.name}/{name}" if len(scores) > 1 else name: metric.value
+        f"{score.name}/{name}" if multi_scorer else name: metric.value
         for score in scores
         for name, metric in score.metrics.items()
     }
