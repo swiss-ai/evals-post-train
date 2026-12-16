@@ -105,6 +105,7 @@
 #   that URL, see scripts/common/secrets.sh).
 #   WANDB_ENTITY, WANDB_PROJECT -- see --wandb-entity/--wandb-project above.
 #   WANDB_API_KEY -- for the W&B upload (without it, no upload).
+#   TAVILY_API_KEY -- web search for the BrowseComp task (scripts/inspect_ai/tasks/browsecomp_search.py).
 #   CRITPT_API_KEY -- grading-server credential for the CritPt task (scripts/aaii/aa_critpt.py).
 #   Optional -- unset is the expected state until Artificial Analysis
 #   grants access (email critpt@artificialanalysis.ai); the run still completes and writes its
@@ -256,6 +257,8 @@ fi
 # harmless to export for tasks that never look at it. Optional: unset just means that Hook
 # writes its submission batch to a local file instead of posting it.
 [[ -n "${CRITPT_API_KEY:-}" ]] && export CRITPT_API_KEY
+# Tavily search for scripts/inspect_ai/tasks/browsecomp_search.py, which reads it from the environment.
+[[ -n "${TAVILY_API_KEY:-}" ]] && export TAVILY_API_KEY
 # shellcheck source=scripts/common/preflight.sh
 source scripts/common/preflight.sh
 preflight_done

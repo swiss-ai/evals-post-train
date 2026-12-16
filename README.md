@@ -247,6 +247,7 @@ The CSCS key is chosen by URL: `https://api.inference.cscs.ch` takes `CSCS_SERVI
 | `CSCS_SERVING_API_PERSONAL` | all four frameworks, `run_bfcl.sh`, `run_tau2_bench.sh` | `--api-base-url https://api.inference.cscs.ch/v1` runs, and LLM judges on that URL. Key from [ui.inference.cscs.ch](https://ui.inference.cscs.ch). |
 | `OPENAI_API_KEY` | lm-eval jobs, `run_inspect_eval.sbatch` | The optional `gpt` suite (falls back to `CSCS_SERVING_API` in lm-eval jobs), and Inspect `openai/...` model roles. |
 | `WANDB_API_KEY` | all four frameworks | Uploading results to Weights & Biases. |
+| `TAVILY_API_KEY` | `run_inspect_eval.sh` | Optional: BrowseComp on the live web (`scripts/inspect_ai/tasks/browsecomp_search.py`). |
 | `CRITPT_API_KEY` | `run_inspect_eval.sh` | Optional: grading for CritPt (`scripts/aaii/aa_critpt.py`); ask critpt@artificialanalysis.ai for access. Without it, the submissions are written to a local file. |
 | `OPENSANDBOX_API_KEY` | `run_harbor_eval.sh`, `run_evalscope_eval.sh`, `run_inspect_eval.sh`, `run_gdpval.sh` | Optional: `--sandbox opensandbox` (`--sandbox-backend opensandbox` for `run_gdpval.sh`). |
 | `ANTHROPIC_API_KEY` or `PORTKEY_API_KEY` | `run_harbor_eval.sh` | Senior SWE-bench model runs: its LLM graders, part of the reward. Without either, the runner refuses such a run (`--gold` needs neither). |
