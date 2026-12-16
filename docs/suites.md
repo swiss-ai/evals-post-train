@@ -73,7 +73,7 @@ Some rows of `apertus2/chonk/posttrain/sft` call a model besides the one under t
 
 - `judge`: `google/gemma-4-31B-it`, for HarmBench, MultiJail, Aya red-teaming, LTB v1 and SimpleQA Verified (`--judge-url`). Not the CSCS gateway, which at times answers long prompts with garbage.
 - `helper`: `openai/gpt-oss-120b`, for the tau2 rows ([why and how](custom-tau2.md#the-user-and-judge-model-of-apertus2chonkposttrainsft), `--helper-url`).
-- `browsecomp_judge`: `qwen3-32b` (`Qwen/Qwen3-32B`), for BrowseComp-Plus (`--browsecomp-judge-url`). BrowseComp-Plus also reads `BROWSECOMP_RETRIEVER_URL` from the environment (`scripts/inspect_ai/browsecomp_plus_bm25.py`).
+- `browsecomp_judge`: `qwen3-32b` (`Qwen/Qwen3-32B`), for BrowseComp-Plus (`--browsecomp-judge-url`). BrowseComp-Plus also reads `BROWSECOMP_RETRIEVER_URL` from the environment (`sbatch scripts/inspect_ai/run_browsecomp_bm25.sbatch` starts the BM25 retriever from the shared Capstor env and writes its URL to `logs/browsecomp-bm25-<job id>.url`).
 
 Launch them once, for as long as the runs last, one node each:
 
@@ -81,7 +81,7 @@ Launch them once, for as long as the runs last, one node each:
 python3.11 -m scripts.common.suites serve apertus2/chonk/posttrain/sft --setup judge --setup helper --setup browsecomp_judge --serve-only --submit
 ```
 
-Each job writes its URL to `logs/<job id>/endpoint_url` in its [run folder](artifacts.md) once it is ready ([serving only](direct-serving.md#serving-only-evals-in-jobs-of-their-own)). `scancel` both when the runs are done: `--cancel-servers` stops only the `--server` jobs.
+Each job writes its URL to `logs/<job id>/endpoint_url` in its [run folder](artifacts.md) once it is ready ([serving only](direct-serving.md#serving-only-evals-in-jobs-of-their-own)). `scancel` them when the runs are done: `--cancel-servers` stops only the `--server` jobs.
 
 ## Every succeeded run is uploaded to W&B
 

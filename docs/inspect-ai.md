@@ -227,7 +227,7 @@ The launcher exits with 0 even when a run stopped, so check the log's `status`. 
 
 The task needs two more servers:
 
-- the retriever: BM25 over the authors' index (`scripts/inspect_ai/browsecomp_plus_bm25.py`), given with `--task-arg retriever_url=...` (or `BROWSECOMP_RETRIEVER_URL` in the environment). It runs on CPUs, with Java 21 and the package versions of the authors' lock file. Keep `openai==1.97.0`: Pyserini 1.2.0 does not start with newer versions.
+- the retriever: BM25 over the authors' index (`scripts/inspect_ai/browsecomp_plus_bm25.py`), given with `--task-arg retriever_url=...` (or `BROWSECOMP_RETRIEVER_URL` in the environment). It runs on CPUs, with Java 21 and the package versions of the authors' lock file. Keep `openai==1.97.0`: Pyserini 1.2.0 does not start with newer versions. On Clariden, `sbatch scripts/inspect_ai/run_browsecomp_bm25.sbatch` starts it from the shared Capstor environment (`/capstor/store/cscs/swissai/infra01/evals/evals_pipeline_artifacts/bm25-env` and `bm25-hf`) and writes its URL to `logs/browsecomp-bm25-<job id>.url`.
 - the judge: Qwen3-32B, the authors' judge, as the `grader` role. The task sets the judge's prompt and sampling.
 
 ```bash
