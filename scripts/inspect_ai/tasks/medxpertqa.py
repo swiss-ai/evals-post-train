@@ -10,7 +10,7 @@ among A through J, the answer is". The answer is the letter their `answer_cleans
 second reply. As with their client, only a reply's answer goes back into the conversation, not its
 reasoning. If turn 1 is truncated at the token or context limit (`stop_reason` in `max_tokens` /
 `model_length`), turn 2 is skipped so echoing a full-context reply back does not overflow the server's
-window (HTTP 400); the attempt scores INCORRECT and is tracked in `truncated_rate` / `truncated_count`.
+window (HTTP 400); the attempt scores INCORRECT and is tracked in `truncated_rate`.
 
 Differences from their runs: sampling and the token limit are the launcher's (theirs: temperature 0,
 2,048 tokens, 8,192 for reasoning models), and the system prompt is sent to every model (they drop it
@@ -107,7 +107,7 @@ def two_turn_cot(templates) -> Solver:
             ChatMessageUser(content=templates.zero_shot_cot_prompt.format(question=question)),
         ]
         state = await generate(state)
-        if state.output.stop_reason in TRUNCATED_STOP_REASONS:
+        if _was_truncated(state):
             # Turn 1 ran to the token or context limit; echoing a full-context reply back into
             # Turn 2 can exceed the server's max context length (HTTP 400) and abort the run.
             state.store.set("truncated", True)
@@ -117,12 +117,16 @@ def two_turn_cot(templates) -> Solver:
         state.messages[-1] = ChatMessageAssistant(content=strip_reasoning(state.output.completion))
         state.messages.append(ChatMessageUser(content=templates.zero_shot_cot_trigger.format(start="A", end=last)))
         state = await generate(state)
-        if state.output.stop_reason in TRUNCATED_STOP_REASONS:
+        if _was_truncated(state):
             state.store.set("truncated", True)
         state.output.completion = strip_reasoning(state.output.completion)
         return state
 
     return solve
+
+
+def _was_truncated(state: TaskState) -> bool:
+    return bool(state.output and state.output.choices and state.output.stop_reason in TRUNCATED_STOP_REASONS)
 
 
 @metric(scores="unreduced")
@@ -137,17 +141,7 @@ def truncated_rate() -> Metric:
     return compute
 
 
-@metric(scores="unreduced")
-def truncated_count() -> Metric:
-    """Number of scored attempts truncated by max_tokens or model_length (unreduced across epochs)."""
-
-    def compute(scores: list[SampleScore]) -> int:
-        return sum(1 for s in scores if (s.score.metadata or {}).get("truncated"))
-
-    return compute
-
-
-@scorer(metrics=[accuracy(), stderr(), truncated_rate(), truncated_count()])
+@scorer(metrics=[accuracy(), stderr(), truncated_rate()])
 def upstream_answer(utils, templates) -> Scorer:
     async def score(state: TaskState, target: Target) -> Score:
         label = state.metadata["label"]
