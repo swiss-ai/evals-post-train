@@ -2,7 +2,8 @@
   "profiles": {
     "thinking": {"temperature": 0.6, "top_p": 0.95},
     "non_thinking": {"temperature": 0.0},
-    "greedy": {"temperature": 0.0}
+    "greedy": {"temperature": 0.0},
+    "kolibri1_card": {"temperature": 1.0, "top_p": 0.97, "top_k": 128}
   },
   "modes": {
     "thinking": "thinking",

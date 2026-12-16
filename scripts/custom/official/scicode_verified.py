@@ -380,7 +380,7 @@ def main(argv=None):
         if pool is not None:   # explicitly: at interpreter exit the OpenSandbox client can no longer send requests
             pool.close()
     reviews = sorted(glob.glob(str(work / "reviews" / "*" / "*.jsonl")))
-    sampling = ", ".join(f"{k} {request[k]}" for k in ("temperature", "top_p", "reasoning_effort") if k in request)
+    sampling = ", ".join(f"{k} {request[k]}" for k in ("temperature", "top_p", "top_k", "reasoning_effort") if k in request)
     summary = {"benchmark": "scicode_verified", "protocol": "AMD task and grading (EvalScope PR #1978 701e8ea, SciCode-Verified "
                f"{DATASET_REVISION[:8]}, with background, official prompts, grading_envs=or, {a.repeats} repeats), "
                f"sampling of the model under test ({sampling or 'server defaults'}; AMD: temperature 1.0, top_p 0.95, "

@@ -304,6 +304,7 @@
   "chonk-lc-131k-v0.4-iter_0018548-high",
   "sftv03-stem-64k-49n-high",
   "mistral-small-4-119b-2603-high",
-  "kolibri-1-75b-high"
+  "kolibri-1-75b-high",
+  "kolibri-1-75b-card"
  ]
 }
