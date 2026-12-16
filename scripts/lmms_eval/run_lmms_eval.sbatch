@@ -30,6 +30,7 @@ echo "Using nodes: $SLURM_JOB_NODELIST"
 source scripts/common/secrets.sh
 export HF_TOKEN="${HF_TOKEN:-}" CSCS_SERVING_API="${CSCS_SERVING_API:-}"
 export CSCS_SERVING_API_PERSONAL="${CSCS_SERVING_API_PERSONAL:-}" TARGET_API_KEY="${TARGET_API_KEY:-}"
+export WANDB_API_KEY="${WANDB_API_KEY:-}"
 # shellcheck source=scripts/common/cache_dirs.sh
 source scripts/common/cache_dirs.sh
 # Fetched on the node, which has git, before the container starts.
@@ -38,7 +39,7 @@ source scripts/lmms_eval/fetch_lmms_eval.sh
 fetch_lmms_eval
 
 srun -n 1 -ul --environment=./containers/env_lmms_eval.toml \
-    --export=ALL,HF_TOKEN,CSCS_SERVING_API,CSCS_SERVING_API_PERSONAL,TARGET_API_KEY \
+    --export=ALL,HF_TOKEN,CSCS_SERVING_API,CSCS_SERVING_API_PERSONAL,TARGET_API_KEY,WANDB_API_KEY \
     bash -c '
         set -euo pipefail
         cd "$SLURM_SUBMIT_DIR"

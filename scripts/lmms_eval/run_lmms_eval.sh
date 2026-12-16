@@ -26,6 +26,11 @@
 #   --artifacts-dir <path>, --model-serve-id <id>  The run folder is <path>/<id> (scripts/common/artifacts.py).
 #   --model-id <owner/model>                       Write Every Eval Ever records of the complete results when the run is over
 #                                                  (docs/results.md); without it, a notice and no records.
+#   --name <name>              Run name in W&B (default: the model's name, with / : and spaces as -).
+#   --wandb-entity <entity>    W&B entity and project to upload the results to (also WANDB_ENTITY,
+#   --wandb-project <project>  WANDB_PROJECT; default apertus/e-p-t-pool).
+#                              Uploaded whenever a W&B key is available, like lm-eval-harness runs.
+#   --no-wandb                 Don't upload (also WANDB_MODE=disabled), e.g. for a smoke test.
 #   --out-dir <path>           Where this benchmark's runs go (default: <run folder>/results/lmms_eval/<task>).
 #                               Every run gets a folder of its own below it.
 #   --meta <key=value>, --checkpoint-metadata <file>
@@ -34,12 +39,14 @@
 #                              and in the run's folder (scripts/common/checkpoint_metadata.py).
 #   --cache-dir <path>         Where lmms-eval is fetched to (default: ${EVAL_ENV_CACHE_ROOT:-$SCRATCH/eval-envs}).
 #
-# Environment: HF_TOKEN (the tasks ask for one; environment or scripts/secrets.env) and LMMS_EVAL_PYTHON,
-# a Python with lmms-eval's dependencies (default: /opt/venv/bin/python, containers/env_lmms_eval.toml).
+# Environment: HF_TOKEN (the tasks ask for one; environment or scripts/secrets.env), WANDB_API_KEY for the
+# upload (without it, no upload) and LMMS_EVAL_PYTHON, a Python with lmms-eval's dependencies (default:
+# /opt/venv/bin/python, containers/env_lmms_eval.toml).
 #
 # Results, in the run's folder: lmms-eval's <model>/<time>_<task>_results.json and
 # <model>/<time>_samples_<task>.jsonl (one line per example), and summary.json (scores and settings). The run
-# fails if either file is missing or a request failed: lmms-eval itself exits 0 then. Nothing is uploaded to W&B.
+# fails if either file is missing or a request failed: lmms-eval itself exits 0 then. A run that succeeded is
+# uploaded to W&B: its scores and a few examples.
 
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -60,6 +67,8 @@ MAX_NEW_TOKENS=16384
 SEED=1234
 SAMPLING_ARGS=(--framework lmms_eval --format json)
 EEE_MODEL_ID=""
+NAME=""
+NO_WANDB=0
 CHECKPOINT_META_ARGS=()
 CHECKPOINT_METADATA_JSON=""
 LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
@@ -74,6 +83,10 @@ while (( $# > 0 )); do
         --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
         --model-id) EEE_MODEL_ID=$2; shift 2 ;;
         --limit) LIMIT=$2; shift 2 ;;
+        --name) NAME=$2; shift 2 ;;
+        --wandb-entity) WANDB_ENTITY=$2; shift 2 ;;
+        --wandb-project) WANDB_PROJECT=$2; shift 2 ;;
+        --no-wandb) NO_WANDB=1; shift ;;
         --num-concurrent) NUM_CONCURRENT=$2; shift 2 ;;
         --max-new-tokens) MAX_NEW_TOKENS=$2; shift 2 ;;
         --seed) SEED=$2; shift 2 ;;
@@ -101,6 +114,7 @@ case "$MODEL" in
         "(it contains o1, o3, o4 or gpt-5): serve it under another name." ;;
 esac
 
+NAME=${NAME:-$(echo "$MODEL" | tr '/: ' '---')}
 ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "$MODEL") || exit 1
 eval "$ARTIFACTS_OUT"
 WORKDIR=${WORKDIR:-"$RUN_DIR/results/lmms_eval/$TASK"}
@@ -127,6 +141,13 @@ command -v "$PYTHON" >/dev/null 2>&1 ||
     die "No Python at $PYTHON: run through run_lmms_eval.sbatch (containers/env_lmms_eval.toml) or set LMMS_EVAL_PYTHON."
 [[ -n "${HF_TOKEN:-}" ]] || die "Missing HF_TOKEN (environment or scripts/secrets.env): the tasks ask for one."
 export HF_TOKEN
+# shellcheck source=scripts/common/wandb.sh
+source scripts/common/wandb.sh
+if (( NO_WANDB )); then
+    wandb_setup "--no-wandb"
+else
+    wandb_setup || exit 1
+fi
 # shellcheck source=scripts/common/preflight.sh
 source scripts/common/preflight.sh
 preflight_done
@@ -166,3 +187,8 @@ echo "+ python -m lmms_eval ${ARGS[*]}"
 # shellcheck source=scripts/common/eee_export.sh
 source scripts/common/eee_export.sh
 eee_export "$PYTHON"
+
+if (( WANDB_UPLOAD )); then
+    "$PYTHON" -m scripts.results.update_wandb_lmms_eval --entity "$WANDB_ENTITY" --project "$WANDB_PROJECT" \
+        --name "$NAME" --run-dir "$RUN_OUT"
+fi

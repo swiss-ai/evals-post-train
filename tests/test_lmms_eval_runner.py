@@ -18,6 +18,10 @@ RUNNER = REPO_ROOT / "scripts" / "lmms_eval" / "run_lmms_eval.sh"
 # `python -m lmms_eval ...` records its arguments and writes results; anything else is the real Python.
 FAKE = """#!{python}
 import json, os, sys
+if sys.argv[1:3] == ["-m", "scripts.results.update_wandb_lmms_eval"]:
+    with open(os.environ["FAKE_ARGV"] + ".upload", "w") as handle:
+        json.dump(sys.argv[3:], handle)
+    sys.exit(0)
 if sys.argv[1:3] != ["-m", "lmms_eval"]:
     os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
 args = sys.argv[3:]
@@ -59,9 +63,13 @@ class RunnerTests(unittest.TestCase):
             "HF_TOKEN": "hf_test", "TARGET_API_KEY": "secret-key", "FAKE_ARGV": str(self.tmp / "argv.json"),
             "FAKE_MODE": mode, **env,
         }
-        for name in ("ARTIFACTS_DIR", "MODEL_SERVE_ID", "LOGS_ROOT", "EVAL_PREFLIGHT"):
+        for name in ("ARTIFACTS_DIR", "MODEL_SERVE_ID", "LOGS_ROOT", "EVAL_PREFLIGHT",
+                     "WANDB_API_KEY", "WANDB_ENTITY", "WANDB_PROJECT", "WANDB_MODE"):
             if name not in env:
                 environment.pop(name, None)
+        # Disabled unless the test gives a key: one in scripts/secrets.env must not upload from here.
+        if "WANDB_API_KEY" not in env:
+            environment["WANDB_MODE"] = "disabled"
         return subprocess.run(
             ["bash", str(RUNNER), "--task", "mmstar", "--model", model, "--api-base-url", "http://node:8080",
              "--artifacts-dir", str(self.tmp / "artifacts"), *args],
@@ -93,6 +101,42 @@ class RunnerTests(unittest.TestCase):
         data = json.loads(summary.read_text())
         self.assertEqual(data["scores"], {"average,none": 0.5})
         self.assertEqual((data["examples"], data["at_max_new_tokens"]), (2, 1))
+
+    def uploaded(self):
+        path = self.tmp / "argv.json.upload"
+        if not path.exists():
+            return None
+        argv = json.loads(path.read_text())
+        return dict(zip(argv[::2], argv[1::2]))
+
+    def test_a_successful_run_is_uploaded_to_wandb_without_printing_the_key(self):
+        done = self.run_runner(model="swiss-ai/Apertus-v1.5-8B", WANDB_API_KEY="wandb-secret")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        (summary,) = self.summaries()
+        self.assertEqual(self.uploaded(), {
+            "--entity": "apertus", "--project": "e-p-t-pool", "--name": "swiss-ai-Apertus-v1.5-8B",
+            "--run-dir": str(summary.parent),
+        })
+        self.assertNotIn("wandb-secret", done.stdout + done.stderr)
+
+    def test_the_wandb_destination_and_run_name_can_be_chosen(self):
+        done = self.run_runner("--wandb-entity", "e", "--wandb-project", "p", "--name", "n", WANDB_API_KEY="k")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        flags = self.uploaded()
+        self.assertEqual((flags["--entity"], flags["--project"], flags["--name"]), ("e", "p", "n"))
+
+    def test_nothing_is_uploaded_without_a_key_or_with_no_wandb_or_after_a_failure(self):
+        for args, kwargs in (((), {}), (("--no-wandb",), {"WANDB_API_KEY": "k"}),
+                             ((), {"WANDB_API_KEY": "k", "mode": "failed"})):
+            with self.subTest(args=args, kwargs=kwargs):
+                self.run_runner(*args, **kwargs)
+                self.assertIsNone(self.uploaded())
+
+    def test_an_upload_that_was_asked_for_without_a_key_fails_before_the_run(self):
+        done = self.run_runner("--wandb-project", "p", WANDB_API_KEY="")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("WANDB_API_KEY is not set", done.stderr)
+        self.assertFalse((self.tmp / "argv.json").exists())
 
     def test_a_run_without_results_or_with_unanswered_requests_fails(self):
         for mode, message in (("crash", "expected one"), ("failed", "got no answer")):
@@ -132,7 +176,7 @@ class SuiteTests(unittest.TestCase):
             for flag, value in (("--api-base-url", "http://x/v1"), ("--sampling-profile", "greedy"),
                                 ("--max-new-tokens", "16384"), ("--seed", "1234")):
                 self.assertEqual(argv[argv.index(flag) + 1], value)
-            self.assertNotIn("--wandb-project", argv)
+            self.assertEqual(argv[argv.index("--wandb-project") + 1], "multimodal")
 
 
 if __name__ == "__main__":

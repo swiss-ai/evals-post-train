@@ -64,8 +64,16 @@ Each run has its own folder under `<run folder>/results/lmms_eval/<task>/`:
 - `summary.json`: the scores, the settings, and how many answers hit the token limit.
 
 lmms-eval exits 0 when an evaluation fails and scores an unanswered request as wrong, so the runner fails the job
-if a file is missing or any request got no answer. Nothing is uploaded to W&B yet. With `--model-id`, a run without
+if a file is missing or any request got no answer. With `--model-id`, a run without
 `--limit` that wrote its `summary.json` is exported to [Every Eval Ever](results.md#launched-runs).
+
+## Weights & Biases
+
+A run that succeeded is uploaded as the other frameworks upload theirs: to `apertus/e-p-t-pool` (`--wandb-entity`,
+`--wandb-project`; a suite's launches use the suite's project) whenever `WANDB_API_KEY` is set, unless
+`--no-wandb` or `WANDB_MODE=disabled`. The W&B run is the model's (`--name`), and gets `<task>/<metric>` scores,
+checkpoint metadata and a table of up to five examples (question, target, answer), correct and incorrect ones
+where the task scores each example. The full samples stay in the run folder.
 
 ## Datasets
 
