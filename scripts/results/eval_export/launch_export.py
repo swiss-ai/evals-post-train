@@ -27,7 +27,9 @@ from scripts.results.eval_export import exporter
 from scripts.results.eval_export.exporter import ExportError
 
 # Metric names (their last part) where less is better; every other metric of these tasks is a success rate.
-LOWER_IS_BETTER = ("incorrect", "not_attempted", "truncated_rate")
+LOWER_IS_BETTER = ("incorrect", "not_attempted", "truncated_rate", "unparsed_rate", "unparsed_grade_rate")
+# Metric names (their last part) on a 0-100 scale rather than 0-1 rates.
+SCORE_100_METRICS = ("sacrebleu",)
 # lm-eval's shares of samples that failed for another reason than the model: requests, miniF2F's Lean checks.
 FAILURES = ("generation_request_failed", "sample_server_error")
 # Tasks whose scorer counts a judge reply it cannot use against the model, without a trace in the results: not
@@ -238,19 +240,27 @@ def _lmms_eval(out_dir: Path, task: str):
     return path, "lmms-eval", summary["settings"].get("lmms_eval_commit"), values, None, counts
 
 
+def _task_stem(task: str) -> str:
+    """Task identifier without path or file suffix; honors Inspect's `path.py@task_fn` syntax."""
+    if "@" in task:
+        return task.rsplit("@", 1)[1]
+    return Path(task).stem
+
+
 def _inspect(out_dir: Path, task: str):
     try:
         from inspect_ai.log import read_eval_log
     except ImportError as error:
         raise ExportError("reading .eval logs needs inspect_ai: run the export where it is installed") from error
 
+    expected = _task_stem(task)
     for path in sorted(out_dir.rglob("*.eval"), key=lambda found: found.stat().st_mtime, reverse=True):
         try:
             log = read_eval_log(str(path), header_only=True)
         except Exception as error:  # a cut-off log fails in many ways; it must not end the other tasks' export
             raise ExportError(f"cannot read {path.name}: {error}") from error
-        # Inspect names a task after its function: a task file's is the file's name.
-        if log.eval.task.rsplit("/", 1)[-1] == Path(task).stem and log.eval.config.limit is None:
+        # Inspect names a task after its function: a task file's is the file's name (or the `@fn` suffix).
+        if log.eval.task.rsplit("/", 1)[-1] == expected and log.eval.config.limit is None:
             break
     else:
         raise ExportError("no .eval log of the task from a run without --limit")
@@ -279,14 +289,15 @@ def _record(task: str, framework: str, found, details: dict, model_id: str, mode
             retrieved: str) -> tuple[str, dict[str, Any]]:
     """(benchmark name, EEE record) of what a reader found."""
     path, library, version, metrics, samples, counts = found
-    name = NAME_PREFIX.get(framework, "") + Path(task).stem.replace(".", "_")
+    name = NAME_PREFIX.get(framework, "") + _task_stem(task).replace(".", "_")
     timestamp = exporter._epoch_string(None, path.stat().st_mtime)
     results = []
     for metric, score in metrics.items():
         if not isinstance(score, (int, float)) or not math.isfinite(score):
             continue
         # Inspect's spread of a score is not a score of its own.
-        if metric.rsplit("/", 1)[-1] in ("stderr", "std", "var"):
+        short_metric = metric.rsplit("/", 1)[-1]
+        if short_metric in ("stderr", "std", "var"):
             continue
         result = {
             "evaluation_name": f"{name}.{name}.overall",
@@ -295,11 +306,11 @@ def _record(task: str, framework: str, found, details: dict, model_id: str, mode
             "metric_config": {
                 "metric_id": f"{name}.{metric}",
                 "metric_name": metric,
-                "lower_is_better": metric.rsplit("/", 1)[-1] in LOWER_IS_BETTER,
+                "lower_is_better": short_metric in LOWER_IS_BETTER,
                 "score_type": "continuous",
-                # Every metric of these tasks is a rate; a score outside leaves the task out.
+                # Every metric of these tasks is a rate (or 0-100 for SCORE_100_METRICS); a score outside leaves the task out.
                 "min_score": 0.0,
-                "max_score": 1.0,
+                "max_score": 100.0 if short_metric in SCORE_100_METRICS else 1.0,
             },
             "score_details": {"score": float(score)},
         }
@@ -400,11 +411,11 @@ def _new_export(directory: Path, model_id: str, model_name: str | None) -> tuple
 
 
 def _task_key(framework: str, task: str) -> str:
-    return f"{framework}/{Path(task).stem}"
+    return f"{framework}/{_task_stem(task)}"
 
 
 def _unchecked_judge(task: str) -> bool:
-    return Path(task).stem in UNCHECKED_JUDGE
+    return _task_stem(task) in UNCHECKED_JUDGE
 
 
 def export_launch(settings: Path, model_id: str, model_name: str | None = None) -> tuple[Path, list[str], dict[str, str]]:
