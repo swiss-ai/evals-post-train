@@ -8,7 +8,7 @@
   "helpers": {
     "judge": {
       "served_name": "google/gemma-4-31B-it",
-      "description": "The judge of HarmBench, MultiJail, Aya red-teaming, LTB v1 and SimpleQA Verified (--judge-url).",
+      "description": "The judge of HarmBench, MultiJail, Aya red-teaming, LTB v1, SimpleQA Verified and CREPE E2E QA (--judge-url).",
       "launch": {"model_path": "/capstor/store/cscs/swissai/infra01/hf_models/models/google/gemma-4-31B-it", "environment": "containers/env_vllm_0.30.0.toml", "nodes": 1, "time": "12:00:00", "framework_args": ["--tensor-parallel-size", "4", "--max-model-len", "131072"]}
     },
     "helper": {
@@ -259,7 +259,17 @@
     {"label": "SimpleQA Verified", "group": "Knowledge", "task": "scripts/inspect_ai/tasks/simpleqa_verified_gateway.py", "framework": "inspect",
      "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": "correct"},
      "task_args": {"judge_model": "openai-api/gateway/google/gemma-4-31B-it"},
-     "env": {"GATEWAY_BASE_URL": "{judge_url}"}}
+     "env": {"GATEWAY_BASE_URL": "{judge_url}"}},
+    {"label": "CREPE Detection", "group": "Knowledge", "task": "scripts/inspect_ai/tasks/crepe.py@crepe_detection", "framework": "inspect",
+     "repeats": {"n": 1, "via": "task"}, "metric": {"label": "macro-F1", "key": "macro_f1"}},
+    {"label": "CREPE Writing (Presupposition)", "group": "Knowledge", "task": "scripts/inspect_ai/tasks/crepe.py@crepe_writing_presupposition", "framework": "inspect",
+     "repeats": {"n": 1, "via": "task"}, "metric": {"label": "SacreBLEU", "key": "sacrebleu"}},
+    {"label": "CREPE Writing (Correction)", "group": "Knowledge", "task": "scripts/inspect_ai/tasks/crepe.py@crepe_writing_correction", "framework": "inspect",
+     "repeats": {"n": 1, "via": "task"}, "metric": {"label": "SacreBLEU", "key": "sacrebleu"}},
+    {"label": "CREPE E2E QA", "group": "Knowledge", "task": "scripts/inspect_ai/tasks/crepe.py@crepe_e2e_qa", "framework": "inspect",
+     "repeats": {"n": 1, "via": "task"}, "metric": {"label": "balanced acc", "key": "balanced_accuracy"},
+     "flags": ["--model-role", "grader=openai-api/judge/google/gemma-4-31B-it"],
+     "env": {"JUDGE_BASE_URL": "{judge_url}"}}
   ],
   "setups": "sft_models_serving.json"
 }
