@@ -39,6 +39,21 @@ scripts/inspect_ai/run_inspect_eval.sh --task pubmedqa \
 scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/medxpertqa.py \
     --model Qwen/Qwen3-8B --api-base-url http://nid001234:8000 -- --epochs 4
 
+# CREPE (scripts/inspect_ai/tasks/crepe.py; https://github.com/velocityCavalry/CREPE):
+# False-presupposition QA (3,004 test questions: 751 with false presuppositions, 2,253 normal).
+# Four subtasks via @<task>: crepe_detection, crepe_writing_presupposition, crepe_writing_correction
+# (fixed metrics: macro-F1 / accuracy, SacreBLEU + unigram F1), and crepe_e2e_qa (LLM judge via
+# --model-role grader=...). Context defaults to the Main track (passages, top 25 c-REALM Wikipedia
+# passages; tune with --task-arg num_passages=N); pass --task-arg context=closed_book or
+# --task-arg context=gold_comment for the other tracks, and --task-arg split=dev for dev.
+scripts/inspect_ai/run_inspect_eval.sh \
+    --task scripts/inspect_ai/tasks/crepe.py@crepe_detection \
+    --model Qwen/Qwen3-8B --api-base-url http://nid001234:8000 --limit 10 --no-wandb
+scripts/inspect_ai/run_inspect_eval.sh \
+    --task scripts/inspect_ai/tasks/crepe.py@crepe_e2e_qa \
+    --model Qwen/Qwen3-8B --api-base-url http://nid001234:8000 \
+    --model-role grader=openai-api/swissai/Qwen/Qwen3-32B --limit 10 --no-wandb
+
 # GPQA Diamond (inspect_evals/gpqa_diamond, no judge needed). Runs 4 epochs per sample by
 # default (majority vote); pass `-- --epochs 1` after the task flags to disable that:
 scripts/inspect_ai/run_inspect_eval.sh --task gpqa_diamond \

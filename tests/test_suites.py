@@ -662,7 +662,7 @@ class SuiteTests(unittest.TestCase):
         with mock.patch.object(subprocess, "run", side_effect=AssertionError("submitted")), \
                 mock.patch("sys.stderr", new=io.StringIO()) as err:
             self.assertEqual(suites.main(["run", SUITE, "--model", f"{THINK}=m", "--model", "qwen3-32b-thinking=q", "--helper-url", JUDGE_BASE, "--judge-url", JUDGE_SERVER, "--browsecomp-judge-url", BROWSECOMP_JUDGE_SERVER]), 0)
-        self.assertIn("204 launches: 2 models x 102 benchmarks", err.getvalue())
+        self.assertIn("214 launches: 2 models x 107 benchmarks", err.getvalue())
         for bad in (["--model", "m"], ["--model", "nope=m"], ["--model", f"{THINK}=a", "--model", f"{THINK}=b"]):
             self.assertEqual(suites.main(["run", SUITE, *bad]), 1)
 

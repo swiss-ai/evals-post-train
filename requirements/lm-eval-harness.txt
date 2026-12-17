@@ -4,4 +4,4 @@
 # One "<owner>/<repo> <full commit>" per line; bump a commit here to ship a
 # newer harness, and check requirements/lm-eval-runtime.txt: it is installed
 # --no-deps, so the locks don't see its dependencies.
-swiss-ai/lm-evaluation-harness 7320cca380afbf25390a29f522638f5a6d21414b
+swiss-ai/lm-evaluation-harness a7e41e217b01d235a9fd983e2e78e0c27e49a898
