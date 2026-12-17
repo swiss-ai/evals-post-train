@@ -9,7 +9,7 @@
     "judge": {
       "served_name": "google/gemma-4-31B-it",
       "description": "The judge of HarmBench, MultiJail, Aya red-teaming, LTB v1 and SimpleQA Verified (--judge-url).",
-      "launch": {"model_path": "/capstor/store/cscs/swissai/infra01/hf_models/models/google/gemma-4-31B-it", "environment": "containers/env_vllm_0.30.0.toml", "nodes": 1, "time": "12:00:00", "framework_args": ["--tensor-parallel-size", "4", "--max-model-len", "131072"]}
+      "launch": {"model_path": "/capstor/store/cscs/swissai/infra01/hf_models/models/google/gemma-4-31B-it", "environment": "containers/env_vllm_0.30.0.toml", "nodes": 1, "time": "12:00:00", "framework_args": ["--tensor-parallel-size", "4", "--max-model-len", "262144"]}
     },
     "helper": {
       "served_name": "openai/gpt-oss-120b",
