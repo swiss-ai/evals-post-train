@@ -465,6 +465,39 @@ class InspectIntegrationTests(unittest.TestCase):
             self.assertFalse(e2e_by_metric["balanced_accuracy"]["metric_config"]["lower_is_better"])
             self.assertTrue(e2e_by_metric["unparsed_grade_rate"]["metric_config"]["lower_is_better"])
 
+    def test_e2e_qa_empty_completion_skips_judge(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_path = _write_jsonl(root / "test.jsonl", _sample_rows()[:1])
+            # Unclosed thinking -> stripped to "", so judge should not be called at all.
+            target_model = get_model(
+                "mockllm/target",
+                memoize=False,
+                custom_outputs=[
+                    ModelOutput.from_content(
+                        "mockllm/target", "<|inner_prefix|>never closes"
+                    )
+                ],
+            )
+            grader_model = get_model(
+                "mockllm/grader",
+                memoize=False,
+                custom_outputs=[],
+            )
+            log = inspect_eval(
+                crepe.crepe_e2e_qa(data_path=data_path),
+                model=target_model,
+                model_roles={"grader": grader_model},
+                display="none",
+                log_dir=str(root / "logs_empty"),
+            )[0]
+            self.assertEqual(log.status, "success")
+            score = log.samples[0].scores["crepe_e2e_qa_scorer"]
+            self.assertEqual(score.value, "I")
+            self.assertEqual(score.answer, "")
+            self.assertEqual(score.explanation, "empty completion")
+            self.assertFalse(score.metadata["unparsed_grade"])
+
 
 if __name__ == "__main__":
     unittest.main()

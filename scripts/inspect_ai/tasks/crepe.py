@@ -757,6 +757,16 @@ def crepe_e2e_qa_scorer(model_role: str = "grader") -> Scorer:
         grader = get_model(role=model_role, required=True)
         candidate = (state.output.completion if state.output else "").strip()
         is_fp = bool(state.metadata["is_fp"])
+        if not candidate:
+            return Score(
+                value=INCORRECT,
+                answer="",
+                explanation="empty completion",
+                metadata={
+                    "is_fp": is_fp,
+                    "unparsed_grade": False,
+                },
+            )
 
         if is_fp:
             presups = "\n".join(f"- {p}" for p in state.metadata["presuppositions"])
@@ -774,7 +784,10 @@ def crepe_e2e_qa_scorer(model_role: str = "grader") -> Scorer:
                 candidate_answer=candidate,
             )
 
-        result = await grader.generate([ChatMessageUser(content=prompt)])
+        result = await grader.generate(
+            [ChatMessageUser(content=prompt)],
+            config=GenerateConfig(temperature=0.0),
+        )
         judge_reply = strip_reasoning(result.completion)
         match = _GRADE_RE.search(judge_reply)
         unparsed = match is None
