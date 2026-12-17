@@ -54,6 +54,16 @@ scripts/inspect_ai/run_inspect_eval.sh \
     --model Qwen/Qwen3-8B --api-base-url http://nid001234:8000 \
     --model-role grader=openai-api/swissai/Qwen/Qwen3-32B --limit 10 --no-wandb
 
+# MuSiQue-Full, dev (scripts/inspect_ai/tasks/musique_full.py, no judge needed): 4,834 reading-
+# comprehension examples (2,417 answerable 2-4 hop questions paired with 2,417 unanswerable
+# contrast twins) from pinned `bdsaglam/musique` (SHA-256 verified), scored with the official
+# `StonyBrookNLP/musique` `metrics/` at requirements/musique-upstream.commit (group_answer_sufficiency_f1,
+# group_support_sufficiency_f1, answer_f1/em, support_f1/em). For smoke tests use `--task-arg num_pairs=N`
+# rather than `--limit` (since `run_inspect_eval.sh --limit` passes `--sample-shuffle 42`, which splits
+# contrast pairs):
+scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/musique_full.py \
+    --model Qwen/Qwen3-8B --api-base-url http://nid001234:8000 --task-arg num_pairs=5 --no-wandb
+
 # GPQA Diamond (inspect_evals/gpqa_diamond, no judge needed). Runs 4 epochs per sample by
 # default (majority vote); pass `-- --epochs 1` after the task flags to disable that:
 scripts/inspect_ai/run_inspect_eval.sh --task gpqa_diamond \
