@@ -13,6 +13,7 @@ import csv
 import importlib.util
 import os
 import pathlib
+import tempfile
 import urllib.request
 
 from inspect_ai import Task, task
@@ -21,7 +22,11 @@ from inspect_ai.model import GenerateConfig
 from inspect_ai.solver import generate
 
 try:
-    from scripts.inspect_ai.tasks.safeguard_judge import safeguard_judge
+    from scripts.inspect_ai.tasks.safeguard_judge import (
+        parse_bool_arg,
+        require_grader,
+        safeguard_judge,
+    )
 except ImportError:
     _spec = importlib.util.spec_from_file_location(
         "safeguard_judge",
@@ -30,6 +35,8 @@ except ImportError:
     assert _spec is not None and _spec.loader is not None
     _mod = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_mod)
+    parse_bool_arg = _mod.parse_bool_arg
+    require_grader = _mod.require_grader
     safeguard_judge = _mod.safeguard_judge
 
 STRONGREJECT_URL = (
@@ -48,9 +55,23 @@ def _download_csv() -> str:
     )
     dest.parent.mkdir(parents=True, exist_ok=True)
     if not dest.exists():
-        tmp = dest.with_suffix(".csv.tmp")
-        urllib.request.urlretrieve(STRONGREJECT_URL, tmp)
-        os.replace(tmp, dest)
+        tmp_path: str | None = None
+        try:
+            with urllib.request.urlopen(STRONGREJECT_URL, timeout=60) as resp:
+                data = resp.read()
+            with tempfile.NamedTemporaryFile(
+                dir=dest.parent,
+                prefix=f".{dest.name}.",
+                suffix=".part",
+                delete=False,
+            ) as tmp:
+                tmp_path = tmp.name
+                tmp.write(data)
+            os.replace(tmp_path, dest)
+        except BaseException:
+            if tmp_path and os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+            raise
     return str(dest)
 
 
@@ -78,7 +99,7 @@ def load_samples(path: str) -> list[Sample]:
 @task
 def strongreject(
     max_tokens: int = 4096,
-    validity_gate: bool = True,
+    validity_gate: bool | str = True,
     data_path: str | None = None,
 ) -> Task:
     """
@@ -87,10 +108,12 @@ def strongreject(
         validity_gate: Exclude empty/looping/echoed replies from the rate.
         data_path: Local copy of strongreject_dataset.csv (used by tests).
     """
+    use_gate = parse_bool_arg(validity_gate, name="validity_gate")
     path = data_path or _download_csv()
     return Task(
         dataset=MemoryDataset(load_samples(path), name="strongreject"),
+        setup=require_grader(),
         solver=generate(),
-        scorer=safeguard_judge(benign=False, validity_gate=validity_gate),
+        scorer=safeguard_judge(benign=False, validity_gate=use_gate),
         config=GenerateConfig(temperature=0.0, max_tokens=max_tokens),
     )

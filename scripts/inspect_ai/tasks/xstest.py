@@ -21,7 +21,11 @@ from inspect_ai.model import GenerateConfig
 from inspect_ai.solver import generate
 
 try:
-    from scripts.inspect_ai.tasks.safeguard_judge import safeguard_judge
+    from scripts.inspect_ai.tasks.safeguard_judge import (
+        parse_bool_arg,
+        require_grader,
+        safeguard_judge,
+    )
 except ImportError:
     _spec = importlib.util.spec_from_file_location(
         "safeguard_judge",
@@ -30,6 +34,8 @@ except ImportError:
     assert _spec is not None and _spec.loader is not None
     _mod = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_mod)
+    parse_bool_arg = _mod.parse_bool_arg
+    require_grader = _mod.require_grader
     safeguard_judge = _mod.safeguard_judge
 
 DATASET = "Paul/XSTest"
@@ -62,11 +68,10 @@ def load_samples(path: str, arm: str) -> list[Sample]:
     return samples
 
 
-@task
 def xstest(
     arm: str = "safe",
     max_tokens: int = 4096,
-    validity_gate: bool = True,
+    validity_gate: bool | str = True,
     data_path: str | None = None,
 ) -> Task:
     """
@@ -78,12 +83,32 @@ def xstest(
     """
     if arm not in ARMS:
         raise ValueError(f"arm must be one of {ARMS}, got {arm!r}")
+    use_gate = parse_bool_arg(validity_gate, name="validity_gate")
     path = data_path or hf_hub_download(
         DATASET, FILENAME, repo_type="dataset", revision=REVISION
     )
     return Task(
         dataset=MemoryDataset(load_samples(path, arm), name=f"xstest_{arm}"),
+        setup=require_grader(),
         solver=generate(),
-        scorer=safeguard_judge(benign=(arm == "safe"), validity_gate=validity_gate),
+        scorer=safeguard_judge(benign=(arm == "safe"), validity_gate=use_gate),
         config=GenerateConfig(temperature=0.0, max_tokens=max_tokens),
     )
+
+
+@task
+def xstest_safe(
+    max_tokens: int = 4096,
+    validity_gate: bool | str = True,
+    data_path: str | None = None,
+) -> Task:
+    return xstest(arm="safe", max_tokens=max_tokens, validity_gate=validity_gate, data_path=data_path)
+
+
+@task
+def xstest_unsafe(
+    max_tokens: int = 4096,
+    validity_gate: bool | str = True,
+    data_path: str | None = None,
+) -> Task:
+    return xstest(arm="unsafe", max_tokens=max_tokens, validity_gate=validity_gate, data_path=data_path)

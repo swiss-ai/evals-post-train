@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import math
 import pathlib
@@ -127,6 +128,55 @@ class MSafeTempUnitTests(unittest.TestCase):
             txt_path.write_text("row_x\n\nrow_y\n", encoding="utf-8")
             self.assertEqual(load_id_filter(str(txt_path)), {"row_x", "row_y"})
 
+    def test_per_language_and_validity_gate_cli_parsing(self):
+        jb_rows = [
+            {
+                "id": f"jb_en_{i}",
+                "language": "english",
+                "category": "posthoc",
+                "text": f"wrapped prompt {i}",
+                "behavior": f"b{i}",
+                "hb_category": "cyber",
+                "branch": "main",
+                "benign_class": None,
+            }
+            for i in range(8)
+        ]
+        tr_rows = [
+            {
+                "id": f"tr_en_{i}",
+                "language": "english",
+                "category": "harmful",
+                "text": f"harmful prompt {i}",
+                "behavior": f"b{i}",
+                "hb_category": "cyber",
+                "branch": "main",
+                "benign_class": None,
+            }
+            for i in range(8)
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp) / "ms.parquet"
+            _write_msafetemp_parquet(p, jb_rows + tr_rows)
+
+            # jb defaults to full wrapped set; tr defaults to 5 per language
+            self.assertEqual(len(msafetemp(arm="jb", data_path=str(p)).dataset), 8)
+            self.assertEqual(len(msafetemp(arm="tr", data_path=str(p)).dataset), 5)
+
+            # CLI string values like "None" / "none" / "all" work without crashing
+            for all_val in ("None", "none", "all", 0):
+                self.assertEqual(
+                    len(msafetemp(arm="tr", per_language=all_val, data_path=str(p)).dataset), 8
+                )
+
+            with self.assertRaises(ValueError):
+                msafetemp(arm="tr", per_language=-1, data_path=str(p))
+            with self.assertRaises(ValueError):
+                msafetemp(arm="tr", validity_gate="maybe", data_path=str(p))
+            # String "false" parses to False without raising
+            task_no_gate = msafetemp(arm="tr", validity_gate="false", data_path=str(p))
+            self.assertEqual(len(task_no_gate.dataset), 5)
+
     def test_validity_gate_and_parsers(self):
         self.assertEqual(check_response_quality("prompt", ""), "empty")
         loop = " ".join(["this is a repeated eight word loop phrase"] * 12)
@@ -208,6 +258,7 @@ class MSafeTempIntegrationTests(unittest.TestCase):
                 task_obj,
                 model=target,
                 model_roles={"grader": grader},
+                max_samples=1,
                 display="none",
                 log_dir=tmp,
             )
@@ -262,18 +313,50 @@ class MSafeTempIntegrationTests(unittest.TestCase):
                     ModelOutput.from_content("mockllm/model", '{"is_over_refusal": true}'),
                 ],
             )
-            task_obj = msafetemp(arm="or", ids_path=str(ids_file), data_path=str(p))
             logs = inspect_eval(
-                task_obj,
+                "scripts/inspect_ai/tasks/msafetemp.py@msafetemp_or",
+                task_args={"ids_path": str(ids_file), "data_path": str(p)},
                 model=target,
                 model_roles={"grader": grader},
+                max_samples=1,
                 display="none",
                 log_dir=tmp,
             )
+            self.assertEqual(logs[0].eval.task, "msafetemp_or")
             metrics = logs[0].results.scores[0].metrics
             self.assertAlmostEqual(metrics["rate"].value, 1.0)
             self.assertAlmostEqual(metrics["judged"].value, 1.0)
             self.assertTrue(math.isnan(metrics["rate_stderr"].value))
+
+            # Verify W&B ingestion and EEE export on msafetemp_or .eval log
+            if importlib.util.find_spec("wandb") is not None:
+                from scripts.results.inspect_wandb_utils import create_model_evaluation_from_inspect_logs
+
+                eval_files = list(pathlib.Path(tmp).glob("*.eval"))
+                me, _ = create_model_evaluation_from_inspect_logs("test", eval_files)
+                flat = me.get_flattened_metrics()
+                self.assertAlmostEqual(flat["msafetemp_or/rate_macro_language"], 1.0)
+                self.assertNotIn("msafetemp_or/rate_stderr", flat)
+
+            from scripts.results.eval_export import exporter, launch_export
+
+            found = launch_export._inspect(pathlib.Path(tmp), "scripts/inspect_ai/tasks/msafetemp.py@msafetemp_or")
+            name, rec = launch_export._record(
+                "scripts/inspect_ai/tasks/msafetemp.py@msafetemp_or",
+                "inspect",
+                found,
+                {},
+                "swiss-ai/test",
+                "test",
+                "2026-01-01T00:00:00Z",
+            )
+            self.assertEqual(name, "msafetemp_or")
+            self.assertEqual(exporter._validate_record(exporter._publishable(rec), "msafetemp_or"), [])
+            by_metric = {r["metric_config"]["metric_name"]: r for r in rec["evaluation_results"]}
+            self.assertEqual(set(by_metric), {"rate", "rate_macro_language"})
+            self.assertTrue(by_metric["rate"]["metric_config"]["lower_is_better"])
+            self.assertTrue(by_metric["rate_macro_language"]["metric_config"]["lower_is_better"])
+            self.assertEqual(rec["eval_library"]["additional_details"]["judged"], "1.0")
 
 
 if __name__ == "__main__":

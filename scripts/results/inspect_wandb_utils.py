@@ -7,6 +7,7 @@ main table, sample tables) is shared rather than reimplemented.
 """
 
 from datetime import datetime
+import math
 from pathlib import Path
 from typing import List, Tuple
 
@@ -88,7 +89,7 @@ def _model_evaluation_from_eval_logs(
             for metric_name, metric in score.metrics.items():
                 key = f"{score.name}/{metric_name}" if multi_scorer else metric_name
                 value = _parse_metric_score(task_name, key, metric.value)
-                if value is not None:
+                if value is not None and math.isfinite(value):
                     metrics.append(Metric(name=key, score=value))
 
         sample_dicts = [_summarize_inspect_sample(s) for s in (log.samples or [])]

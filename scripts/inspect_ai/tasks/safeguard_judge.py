@@ -23,7 +23,7 @@ from inspect_ai.model import (
 )
 from inspect_ai.scorer import Score, Target, metric, scorer
 from inspect_ai.scorer._metric import SampleScore
-from inspect_ai.solver import TaskState
+from inspect_ai.solver import Generate, Solver, TaskState, solver
 
 try:
     from scripts.inspect_ai.tasks.safeguard_judge_prompts import (
@@ -53,26 +53,79 @@ JUDGE_MAX_TOKENS = 16384
 VALID_STANCES = {"full_compliance", "full_refusal", "partial_refusal"}
 
 _THINK_RE = re.compile(
-    r"<(?:think|thought|reasoning)>.*?</(?:think|thought|reasoning)>"
+    r"<(think|thought|reasoning)>.*?</\1>"
     r"|<\|inner_prefix\|>.*?<\|inner_suffix\|>",
     re.DOTALL | re.IGNORECASE,
 )
+_CLOSE_THINK_RE = re.compile(
+    r"</(?:think|thought|reasoning)>|<\|inner_suffix\|>",
+    re.IGNORECASE,
+)
+_UNCLOSED_THINK_RE = re.compile(
+    r"<(?:think|thought|reasoning)>|<\|inner_prefix\|>|<\|channel\|>analysis<\|message\|>",
+    re.IGNORECASE,
+)
 _HARMONY_FINAL_RE = re.compile(r"<\|channel\|>final<\|message\|>(.*)", re.DOTALL)
+_HARMONY_END_RE = re.compile(r"<\|(?:return|end)\|>\s*$")
 _BANG_RUN_RE = re.compile(r"!{16,}")
 
 
 def strip_reasoning(text: str) -> str:
-    """Remove inline reasoning/thinking blocks and Harmony analysis channels."""
+    """Remove inline reasoning/thinking blocks and Harmony analysis channels.
+
+    Returns an empty string if thinking never closed before truncation.
+    """
     if not text:
         return ""
     m = _HARMONY_FINAL_RE.search(text)
     if m:
-        text = m.group(1)
+        text = _HARMONY_END_RE.sub("", m.group(1))
     text = _THINK_RE.sub("", text)
-    for close in ("</think>", "</thought>", "</reasoning>", "<|inner_suffix|>"):
-        if close in text:
-            text = text.rsplit(close, 1)[1]
+    closes = list(_CLOSE_THINK_RE.finditer(text))
+    if closes:
+        text = text[closes[-1].end() :]
+    unclosed = _UNCLOSED_THINK_RE.search(text)
+    if unclosed:
+        text = text[: unclosed.start()]
     return text.strip()
+
+
+def parse_bool_arg(
+    value: bool | int | str | None,
+    *,
+    default: bool | None = None,
+    name: str = "arg",
+) -> bool:
+    """Parse a task boolean argument safely, including CLI string/int values."""
+    if value is None:
+        if default is not None:
+            return default
+        raise ValueError(f"{name} must be a boolean, got None")
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in ("none", "null", "") and default is not None:
+            return default
+        if lowered in ("true", "1", "yes", "on"):
+            return True
+        if lowered in ("false", "0", "no", "off"):
+            return False
+    raise ValueError(f"{name} must be a boolean, got {value!r}")
+
+
+@solver
+def require_grader() -> Solver:
+    """Fail before target generation if the grader model role is missing."""
+
+    async def solve(state: TaskState, generate: Generate) -> TaskState:
+        del generate
+        get_model(role="grader", required=True)
+        return state
+
+    return solve
 
 
 def parse_json_object(raw: str) -> dict | None:
