@@ -295,7 +295,7 @@ rm -f "$SUMMARY_FILE"
 # Upstream refuses a fresh run if telemetry files remain without a .ckpt dir (e.g. rerunning into
 # an --out-dir whose earlier run completed and deleted results.json.ckpt/). Keep them when resuming.
 if [[ ! -d "$RESULTS_FILE.ckpt" ]]; then
-    rm -f "$WORKDIR/results.telemetry.events.jsonl" "$WORKDIR/results.telemetry.summary.json"
+    rm -f "$WORKDIR/results.telemetry.events.jsonl" "$WORKDIR/results.telemetry.json"
 fi
 
 ARGS=(--model "$MODEL" --domains "$DOMAINS" --toolset "$TOOLSET" --api "$API_LANE"
@@ -316,7 +316,9 @@ echo "+ auto-bench --model $MODEL --domains $DOMAINS --toolset $TOOLSET --api $A
      "${API_BASE_URL:+--base-url $API_BASE_URL --api-key-var TARGET_API_KEY}" \
      "${LIMIT:+--num-examples $LIMIT} ${REASONING_EFFORT:+--reasoning-effort $REASONING_EFFORT}" \
      "--export-json $RESULTS_FILE"
-(cd "$CHECKOUT" && .venv/bin/auto-bench "${ARGS[@]}")
+# Run from $WORKDIR so upstream's --ensure-complete scratch dir (visualizer/runs/local) stays
+# isolated per run and never writes into a shared or read-only $CHECKOUT.
+(cd "$WORKDIR" && "$CHECKOUT/.venv/bin/auto-bench" "${ARGS[@]}")
 
 [[ -f "$RESULTS_FILE" ]] || die "auto-bench produced no results file at $RESULTS_FILE"
 echo "results: $RESULTS_FILE"

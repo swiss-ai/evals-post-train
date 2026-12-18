@@ -386,13 +386,16 @@ class PrebuiltLauncherEndToEndTests(unittest.TestCase):
             fixture = Path(d, "fixture.json")
             fixture.write_text(json.dumps(data))
             seen_telemetry = Path(d, "seen.txt")
+            seen_cwd = Path(d, "cwd.txt")
             stub = root / ".venv/bin/auto-bench"
             stub.write_text(
                 f"#!{sys.executable}\n"
-                "import pathlib, shutil, sys\n"
+                "import os, pathlib, shutil, sys\n"
                 "out = pathlib.Path(sys.argv[sys.argv.index('--export-json') + 1])\n"
-                "t = out.with_suffix('.telemetry.events.jsonl')\n"
-                f"pathlib.Path({str(seen_telemetry)!r}).write_text('yes' if t.exists() else 'no')\n"
+                "t1 = out.with_suffix('.telemetry.events.jsonl')\n"
+                "t2 = out.with_suffix('.telemetry.json')\n"
+                f"pathlib.Path({str(seen_telemetry)!r}).write_text(f'{{t1.exists()}},{{t2.exists()}}')\n"
+                f"pathlib.Path({str(seen_cwd)!r}).write_text(os.getcwd())\n"
                 f"shutil.copyfile({str(fixture)!r}, out)\n"
             )
             stub.chmod(0o755)
@@ -407,29 +410,32 @@ class PrebuiltLauncherEndToEndTests(unittest.TestCase):
                 "AUTOMATIONBENCH_UPSTREAM_REF_FILE": str(ref),
             }
 
-            # Case 1: completed rerun (no .ckpt dir) -> stale telemetry removed before auto-bench runs.
+            # Case 1: completed rerun (no .ckpt dir) -> stale telemetry removed, CWD is --out-dir.
             work_fresh = Path(d, "work_fresh")
             work_fresh.mkdir()
             (work_fresh / "results.telemetry.events.jsonl").write_text("{}\n")
+            (work_fresh / "results.telemetry.json").write_text("{}\n")
             proc = subprocess.run(
                 ["bash", "scripts/custom/run_automation_bench.sh", "--domains", "sales", "--model", "m",
                  "--api-base-url", "http://x", "--out-dir", str(work_fresh), "--no-wandb"],
                 capture_output=True, text=True, timeout=60, env=env,
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertEqual(seen_telemetry.read_text(), "no")
+            self.assertEqual(seen_telemetry.read_text(), "False,False")
+            self.assertEqual(Path(seen_cwd.read_text()).resolve(), work_fresh.resolve())
 
             # Case 2: crash resume (.ckpt dir present) -> telemetry preserved for auto-bench resume.
             work_resume = Path(d, "work_resume")
             (work_resume / "results.json.ckpt").mkdir(parents=True)
             (work_resume / "results.telemetry.events.jsonl").write_text("{}\n")
+            (work_resume / "results.telemetry.json").write_text("{}\n")
             proc = subprocess.run(
                 ["bash", "scripts/custom/run_automation_bench.sh", "--domains", "sales", "--model", "m",
                  "--api-base-url", "http://x", "--out-dir", str(work_resume), "--no-wandb"],
                 capture_output=True, text=True, timeout=60, env=env,
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertEqual(seen_telemetry.read_text(), "yes")
+            self.assertEqual(seen_telemetry.read_text(), "True,True")
 
 
 if __name__ == "__main__":

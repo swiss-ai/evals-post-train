@@ -38,7 +38,7 @@ echo "Using nodes: $SLURM_JOB_NODELIST"
 
 # shellcheck source=scripts/common/secrets.sh
 source scripts/common/secrets.sh
-export CSCS_SERVING_API="${CSCS_SERVING_API:-}" TARGET_API_KEY="${TARGET_API_KEY:-}"
+export CSCS_SERVING_API="${CSCS_SERVING_API:-}" CSCS_SERVING_API_PERSONAL="${CSCS_SERVING_API_PERSONAL:-}" TARGET_API_KEY="${TARGET_API_KEY:-}"
 [[ -n "${OPENAI_API_KEY:-}" ]] && export OPENAI_API_KEY
 [[ -n "${ANTHROPIC_API_KEY:-}" ]] && export ANTHROPIC_API_KEY
 [[ -n "${GEMINI_API_KEY:-}" ]] && export GEMINI_API_KEY
@@ -50,7 +50,7 @@ if [[ "${EVAL_PREBUILT_ENV:-0}" == "1" && -n "${EVAL_PREBUILT_CONTAINER_CONFIG:-
 fi
 
 srun -n 1 --mpi=pmix -ul --environment="$environment" \
-    --export=ALL,CSCS_SERVING_API,TARGET_API_KEY,OPENAI_API_KEY,ANTHROPIC_API_KEY,GEMINI_API_KEY,WANDB_API_KEY \
+    --export=ALL,CSCS_SERVING_API,CSCS_SERVING_API_PERSONAL,TARGET_API_KEY,OPENAI_API_KEY,ANTHROPIC_API_KEY,GEMINI_API_KEY,WANDB_API_KEY \
     bash -c '
         set -euo pipefail
         cd "$SLURM_SUBMIT_DIR"
