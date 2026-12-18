@@ -32,6 +32,8 @@ lock bfcl-runtime 3.11 --generate-hashes --torch-backend cpu "$@"
 # No hashes: the adapter is a git install, which cannot be hashed. The lock pins its commit instead.
 lock harbor-adapters 3.12 "$@"
 lock gdpval-runtime 3.12 --generate-hashes "$@"
+# No hashes: gaia2-runner, gaia2-cli and gaia2-core are git installs; the lock pins their commit.
+lock gaia2-runtime 3.12 "$@"
 # The Kimina Lean Server of the miniF2F tasks (scripts/kimina/run_kimina.sbatch), without the server itself.
 lock kimina-runtime 3.11 --generate-hashes "$@"
 # No hashes either: model-launch is a git install (not on PyPI); the lock pins its commit.
