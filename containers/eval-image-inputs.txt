@@ -5,6 +5,7 @@
 .github/workflows/eval-image.yml
 containers/Dockerfile.eval
 containers/eval-image-inputs.txt
+requirements/automationbench-upstream.commit
 requirements/bfcl-eval.txt
 requirements/bfcl-runtime.lock
 requirements/eee-runtime.lock

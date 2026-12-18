@@ -244,7 +244,7 @@ The CSCS key is chosen by URL: `https://api.inference.cscs.ch` takes `CSCS_SERVI
 |---|---|---|
 | `HF_TOKEN` | lm-eval jobs, `run_inspect_eval.sbatch` | Gated/rate-limited Hugging Face datasets and models (most task suites). |
 | `CSCS_SERVING_API` | all four frameworks, the AA scripts | LLM-as-a-judge evals (e.g. AlpacaEval) and any `--api-base-url` run against CSCS serving. Key can be obtained [here](https://serving.swissai.cscs.ch). Not needed to serve and evaluate in the direct route, only for a judge on the CSCS serving API. |
-| `CSCS_SERVING_API_PERSONAL` | all four frameworks, `run_bfcl.sh`, `run_tau2_bench.sh` | `--api-base-url https://api.inference.cscs.ch/v1` runs, and LLM judges on that URL. Key from [ui.inference.cscs.ch](https://ui.inference.cscs.ch). |
+| `CSCS_SERVING_API_PERSONAL` | all four frameworks, `run_bfcl.sh`, `run_tau2_bench.sh`, `run_automation_bench.sh` | `--api-base-url https://api.inference.cscs.ch/v1` runs, and LLM judges on that URL. Key from [ui.inference.cscs.ch](https://ui.inference.cscs.ch). |
 | `OPENAI_API_KEY` | lm-eval jobs, `run_inspect_eval.sbatch` | The optional `gpt` suite (falls back to `CSCS_SERVING_API` in lm-eval jobs), and Inspect `openai/...` model roles. |
 | `WANDB_API_KEY` | all four frameworks | Uploading results to Weights & Biases. |
 | `TAVILY_API_KEY` | `run_inspect_eval.sh` | Optional: BrowseComp on the live web (`scripts/inspect_ai/tasks/browsecomp_search.py`). |
@@ -271,7 +271,7 @@ evals-post-train/
 │   ├── harbor/            # run_harbor_eval.sh/.sbatch, run.py (benchmarks), k8s/docker/opensandbox environments, task_patches.py
 │   ├── evalscope/         # run_evalscope_eval.sh/.sbatch, run.py, SWE-bench scorer
 │   ├── lmms_eval/         # run_lmms_eval.sh/.sbatch: multimodal benchmarks against an endpoint, check_run.py (did it really succeed)
-│   ├── custom/            # run_bfcl.sh and run_tau2_bench.sh (+ .sbatch): BFCL v3/v4 and tau2-bench as upstream ships them, docs/custom-bfcl.md and docs/custom-tau2.md
+│   ├── custom/            # run_bfcl.sh, run_tau2_bench.sh and run_automation_bench.sh (+ .sbatch): BFCL v3/v4, tau2-bench and AutomationBench as upstream ships them, docs/custom-*.md
 │   ├── megatron_convert/  # convert_megatron_checkpoint.sbatch: a Megatron checkpoint to an HF one
 │   ├── aaii/              # Artificial Analysis protocol: Inspect tasks (*.py) and standalone runners (run_*.sh)
 │   ├── common/            # suites/ (suite files: `plan`, `flags`, `run`; schema, flags, runners and cli modules), sampling.py, thinking.py and checkpoint_metadata.py (shared sampling, thinking and checkpoint metadata), k8s_sandbox.py (task containers as pods: Harbor, EvalScope), opensandbox_sandbox.py (as Kata microVMs: EvalScope; Harbor's cleanup), dockerfile_replay.py (Dockerfiles replayed where images can't be built: Harbor, Inspect), wandb.sh (the W&B upload rule), lock_requirements.sh and locked_venv.sh (dependency locks)

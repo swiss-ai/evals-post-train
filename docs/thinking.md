@@ -21,6 +21,7 @@ graders or user simulators.
 | EvalScope | `reasoning_effort` and `chat_template_kwargs` in `extra_body` of the generation config; they win over `--generation-config`. Not with `--completions` |
 | Harbor | terminus-2 only: its `reasoning_effort` kwarg and `chat_template_kwargs` in `llm_kwargs.extra_body`; they win over your `--agent-kwarg` |
 | tau2 | The agent model's litellm args (`reasoning_effort`, `extra_body`), merged over `--agent-llm-args`; the user simulator never gets them |
+| AutomationBench | `--reasoning-effort` natively to `auto-bench`, plus `chat_template_kwargs` in `--extra-body` when `--api-base-url` is set |
 | GDPval | The client's `reasoning_effort` and `extra_body` for the model under test; the judges never get them |
 
 The effort is sent twice, as the request's `reasoning_effort` and as the template kwarg, because
