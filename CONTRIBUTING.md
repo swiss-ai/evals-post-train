@@ -31,7 +31,7 @@ Run `bash -n` on edited shell scripts; they must work on macOS bash 3.2 (`${ARR[
 
 EvalScope covers SWE-bench Verified and Pro and LiveCodeBench. Results are uploaded by the framework's existing W&B uploader.
 
-**lm-evaluation-harness:** add the task to your task list and its `task/metric` to the matching `*_main_table.txt`. A task missing from [swiss-ai/lm-evaluation-harness](https://github.com/swiss-ai/lm-evaluation-harness) goes there first; then bump the commit in `requirements/lm-eval-harness.txt`. Details: [Adding a New Task](docs/lm-eval-harness.md#adding-a-new-task).
+**lm-evaluation-harness:** add the task to a [suite](docs/suites.md) under `configs/suites/` (or your task list and `*_main_table.txt`). A task missing from [swiss-ai/lm-evaluation-harness](https://github.com/swiss-ai/lm-evaluation-harness) goes there first (declare `repeat_support:` in its YAML if it will run with `--repeats`), then bump the commit in `requirements/lm-eval-harness.txt` and add an entry to `configs/eval_export/task_mappings.json` when it needs custom dataset or metric metadata for EEE export. Details: [Adding a New Task](docs/lm-eval-harness.md#adding-a-new-task).
 
 **Inspect AI:** a task in [inspect_evals](https://github.com/UKGovernmentBEIS/inspect_evals) needs no code (`--task <name>`); add an example to [docs/inspect-ai.md](docs/inspect-ai.md). Otherwise write a `@task` file, run it by path (`--task path/to/task.py`), and test it. `scripts/aaii/aa_lcr.py` and its `tests/test_aa_lcr.py` are an example with a judge.
 
@@ -40,18 +40,30 @@ EvalScope covers SWE-bench Verified and Pro and LiveCodeBench. Results are uploa
 **A new benchmark is done** only when it runs end to end, not just with `--limit`/`--gold`:
 
 - against an OpenAI-compatible endpoint (`--api-base-url`),
-- with W&B logging, and
+- keeping per-sample traces on disk in the run folder by default ([docs/artifacts.md](docs/artifacts.md)),
+- uploading metrics (and stratified samples) to W&B by default (`--no-wandb` to skip),
+- exporting [Every Eval Ever (EEE)](docs/results.md#launched-runs) records for complete runs (when `--model-id` is given and `--limit` is not set), and
 - on both Clariden and Beverin.
+
+## Run outputs (traces, EEE, W&B)
+
+Every runner follows the same output contract ([docs/artifacts.md](docs/artifacts.md), [docs/results.md](docs/results.md)):
+
+- **Traces by default:** every run keeps full per-sample outputs and traces on disk in `<artifacts dir>/<model serve id>/results/<framework>/...` (`--log_samples` on lm-eval and lmms-eval, `.eval` logs on Inspect, trial folders on Harbor, per-sample outputs/trajectories on EvalScope, BFCL, tau2 and AutomationBench). Full traces stay on disk rather than going to W&B.
+- **EEE export for complete runs:** launchers save `launch_settings/<time>.json` (`scripts/common/launch_settings.py`) and call `eee_export` (`scripts/common/eee_export.sh`) on completion, writing EEE records under `eee_export/<time>/<framework>/<task>/` whenever `--model-id <owner/model>` is given and the run is complete (no `--limit`, no failed requests).
+- **W&B upload by default:** launchers upload to W&B automatically via `scripts/common/wandb.sh` whenever `WANDB_API_KEY` is available, skipping only on `--no-wandb`, `WANDB_MODE=disabled`, or `--gold` (`run_tau2_bench.sh` is the current exception and uses manual `update_wandb_tau2`; new runners must upload by default).
 
 ## Adding a framework
 
-Follow the layout of the existing four:
+Follow the layout of the existing runners:
 
-- [ ] `scripts/<framework>/run_<framework>_eval.sh` and `.sbatch` (Clariden), taking `--model`, `--api-base-url`, `--name`, `--limit`, reading `TARGET_API_KEY` (default `CSCS_SERVING_API`; keys come from the environment or `scripts/secrets.env` via `scripts/common/secrets.sh`), and honoring `EVAL_PREBUILT_ENV=1` (no install at run time).
-- [ ] W&B through `scripts/common/wandb.sh`, with an uploader `scripts/results/update_wandb_<framework>.py`.
+- [ ] `scripts/<framework>/run_<framework>_eval.sh` and `.sbatch` (Clariden), taking `--model`, `--api-base-url`, `--name`, `--limit`, `--model-id`, reading `TARGET_API_KEY` (default `CSCS_SERVING_API`; keys come from the environment or `scripts/secrets.env` via `scripts/common/secrets.sh`), and honoring `EVAL_PREBUILT_ENV=1` (no install at run time).
+- [ ] Per-sample traces written into the run's output directory by default on every run.
+- [ ] W&B upload on by default through `scripts/common/wandb.sh` (`--no-wandb` to skip), with an uploader `scripts/results/update_wandb_<framework>.py`.
+- [ ] Every Eval Ever (EEE) export for complete runs: save launch settings with `scripts/common/launch_settings.py`, add a reader in `scripts/results/eval_export/launch_export.py`, and call `eee_export` (`scripts/common/eee_export.sh`) at the end of the runner.
 - [ ] `requirements/<framework>-runtime.txt`, locked by `scripts/common/lock_requirements.sh`, installed through `scripts/common/locked_venv.sh` and in `containers/Dockerfile.eval`.
 - [ ] `scripts/common/k8s_sandbox.py` for `--sandbox k8s`, if tasks run in containers.
-- [ ] Tests, plus a CI job if they need their own Python or packages.
+- [ ] Tests (including W&B and EEE export coverage), plus a CI job if they need their own Python or packages.
 - [ ] `docs/<framework>.md`, and the README's tables, Quick Start and Repository Structure.
 
 ## Changing a dependency

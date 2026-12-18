@@ -734,8 +734,9 @@ If the task exists in lm-eval-harness:
 2. Add the `task_name/metric_name` entry to the corresponding `*_main_table.txt`
 
 If you need a custom task:
-1. Create a YAML task config in `lm_eval/tasks/your_task/` in the selected harness repository
+1. Create a YAML task config in `lm_eval/tasks/your_task/` in the selected harness repository (add `repeat_support:` if the task will run with `--repeats`, otherwise repeat scoring skips it)
 2. Register it following the [lm-eval-harness task guide](https://github.com/EleutherAI/lm-evaluation-harness/blob/main/docs/task_guide.md)
+3. Bump `requirements/lm-eval-harness.txt`, and add an entry to `configs/eval_export/task_mappings.json` if the task needs custom dataset or metric metadata for [Every Eval Ever export](results.md#launched-runs)
 
 If lm-eval-harness (YAML config) isn't a fit, e.g. the benchmark needs its own scorer/grading
 model, like an LLM-as-judge, rather than a built-in metric, use Inspect AI instead. If

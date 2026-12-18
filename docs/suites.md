@@ -15,7 +15,7 @@ python -m scripts.common.suites flags apertus2/chonk/posttrain/sft --setup apert
 
 | Part | Fields |
 |---|---|
-| `groups` (optional list) | the group names in display order (`chonk/posttrain/sft`: Math, Lean, Chat IF, Knowledge, Tool Use, Medical, MT Flores, MT WMT, MT Bouquet, MT LTB, Safety, Over-Refusal; the SWE and Terminal groups live in `chonk/posttrain/agentic_expert`; `chonk/pretrain/base_sft` has none) |
+| `groups` (optional list) | the group names in display order (`chonk/posttrain/sft`: Math, Lean, Chat IF, Knowledge, Tool Use, Medical, MT Flores, MT WMT, MT Bouquet, MT LTB, Safety, Over-Refusal; the SWE and Terminal groups live in `chonk/posttrain/agentic_expert`; the Japanese group lives in `chonk/posttrain/japanese_evals`; `chonk/pretrain/base_sft` has none) |
 | `benchmarks` (list, table order) | `label` (the table row), optional `group` (one of `groups`; the safety rows and RealGuardrails have none), `task`, `framework`, `repeats {n, via}`, `metric {label, key}`, optional `sampling`, optional `task_args` (inspect only), optional `inspect_args` (inspect only: arguments forwarded after `--`, e.g. `-M stream=false`), optional `flags`, optional `env` (lm_eval and inspect only) |
 | `setups` (by name, or the name of a `.json` file next to the suite that holds them: the suites of `chonk/posttrain/` share their `sft_models_serving.json`, except `agentic_expert`, which uses `agentic_expert_models_serving.json` — a copy of five of its setups with server sampling defaults; `chonk/pretrain/` has its own (no chat template, loglikelihood scoring); an optional `models`, a list of setup names, keeps only those of them) | `sampling` (default profile), `flags` (by framework: thinking, chat format, tokenizer, lm_eval's `--max-length`) |
 
