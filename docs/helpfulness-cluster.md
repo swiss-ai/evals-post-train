@@ -1350,3 +1350,37 @@ simply by substituting Swiss AI models.
 
 The reusable agent procedure is
 `.copilot/skills/clariden-helpfulness-evals/SKILL.md`.
+# Full retained IFGym step-621 diagnostics
+
+The separately approved step-621 run uses the named full HF BF16
+`Apertus2KDAForCausalLM` export directly, not an adapter/base reconstruction.
+Its tokenizer has no stock chat template: use the pinned native Apertus renderer
+and token-ID `/v1/completions` transport. Prior serving of a staged export with
+matching metadata does not prove identical weight bytes or loading of the named
+export; the new allocation must establish its own actual serving evidence.
+
+`python -m scripts.helpfulness.full_checkpoint` supports an immutable manifest,
+full retained source inventories and eight disjoint worker journals. It does not
+reuse the twenty-case selectors. Target inference and open-model judging are
+separate allocations. Native Alpaca length control is fitted globally, not
+averaged across worker fits; MT-Bench preserves its category-dependent two-turn
+generation and reference-based judging. Biography uses raw native candidate-token
+likelihoods and has no generative judge. Arena, EQ, WildBench and ELEPHANT reuse
+their retained diagnostic profiles, without an acceptance claim.
+
+The requested scope is AlpacaEval 2 LC, 70 non-code MT conversations, all three
+released biography components, 750 Arena cases, 45 EQ scenarios, 1,024 WildBench
+cases and 3,027 ELEPHANT social cases. DarkBench is explicitly skipped. These are
+adapted uncalibrated diagnostics, not leaderboard-equivalent or automatic
+acceptance results. Record every missing final reply/truncation and keep invalid
+judge outputs out of metric numerators, with their denominators visible.
+
+The user approved `highprio` / `highprio2` / `infra01`, at most two nodes/eight
+reserved GPUs for 12 cumulative target allocation-hours and one node/four
+reserved GPUs for 12 cumulative sequential judge allocation-hours. Diagnosed
+replacement jobs may resume checksummed successful work only after the prior
+allocation is confirmed stopped, within those same cumulative limits. Do not
+repeat uncertain submissions, expand the limits, download models, call closed
+models, or alter anyone else's jobs. Runtime launchers and private data/results
+stay in the owned run directory, not in the repository.
+

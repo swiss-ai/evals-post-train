@@ -194,7 +194,7 @@ def alpaca_aggregation(
     client_path = output / "annotator" / "client-config.yaml"
     write_json(client_path, {"default": [{"base_url": endpoint_url(judge)}]})
     config[annotator]["completions_kwargs"].update({
-        "client_config_path": str(client_path), "num_procs": 1,
+        "client_config_path": str(client_path), "num_procs": judge.get("num_procs", 1),
     })
     candidates = [{
         "instruction": item["instruction"], "output": item["completion"],
@@ -225,9 +225,10 @@ def alpaca_aggregation(
             precomputed_leaderboard=None, is_cache_leaderboard=False,
             caching_path=str(output / "cache.json"),
             annotation_kwargs={
-                "n_retries": 3,
+                "n_retries": judge.get("max_retries", 3),
                 "client_kwargs": {
-                    "max_retries": 3, "timeout": judge.get("timeout_seconds", 180),
+                    "max_retries": judge.get("max_retries", 3),
+                    "timeout": judge.get("timeout_seconds", 180),
                 },
             },
         )

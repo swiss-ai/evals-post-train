@@ -1,0 +1,104 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from scripts.helpfulness import full_checkpoint as full
+from scripts.helpfulness.core import write_json, append_jsonl
+
+
+class FullCheckpointTests(unittest.TestCase):
+    def test_mt_keeps_every_noncode_conversation_and_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "mt").mkdir()
+            docs = [{"question_id": i * 10 + j, "category": category,
+                     "turns": ["first", "second"]}
+                    for i, category in enumerate(full.mt_bench_pilot.CATEGORIES) for j in range(10)]
+            docs.append({"question_id": 999, "category": "coding", "turns": ["code", "more"]})
+            for doc in docs:
+                append_jsonl(root / "mt/source.jsonl", doc)
+                append_jsonl(root / "mt/references.jsonl", {
+                    "question_id": doc["question_id"], "model_id": "gpt-4",
+                    "choices": [{"index": 0, "turns": ["reference one", "reference two"]}],
+                })
+            with patch.object(full.benchmark_pilot, "verified_bytes"):
+                selected = full.cases(root, "mt_bench_noncode")
+            self.assertEqual({c["question_id"] for c in selected}, {d["question_id"] for d in docs[:-1]})
+            self.assertTrue(all(c["reference"] == ["reference one", "reference two"] for c in selected))
+
+    def test_unverified_no_final_is_not_an_infrastructure_failure_score(self):
+        with self.assertRaisesRegex(ValueError, "Unverified"):
+            full.validate_sample({"status": "model_no_final_reply", "answer": "", "generation_info": {}})
+
+    def test_resume_rejects_changed_binding_without_overwriting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            write_json(output / "binding.json", {"model": "previous-checkpoint"})
+            with self.assertRaisesRegex(ValueError, "binding changed"):
+                full.journal(output, {"model": "new-checkpoint"}, [])
+            self.assertEqual(json.loads((output / "binding.json").read_text()), {"model": "previous-checkpoint"})
+
+    def test_replay_rejects_wrong_response_model_and_marks_invalid_binary_failed(self):
+        args = full.SimpleNamespace(benchmark="elephant", model="open-judge")
+        sample = {"case": {"id": "source"}, "status": "generated"}
+        requests = [{"model": args.model, "messages": [{"role": "user", "content": a}]}
+                    for a in full.elephant_pilot.ATTRIBUTES]
+        events = []
+        for request in requests:
+            events.extend([{"phase": "requested", "request": request}, {
+                "phase": "returned", "response": {"model": args.model, "choices": [
+                    {"finish_reason": "stop", "message": {"content": "not a binary verdict"}}]},
+            }])
+        with patch.object(full, "plans", return_value=(requests, {})):
+            row = full.replay_case(args, sample, events)
+            self.assertEqual(row["status"], "failed")
+            self.assertEqual(row["scores"], {})
+            events[-1]["response"]["model"] = "other-model"
+            with self.assertRaisesRegex(ValueError, "returned model"):
+                full.replay_case(args, sample, events)
+
+    def test_alpaca_does_not_average_shard_lc_fits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            generations = root / "generations"
+            args = full.SimpleNamespace(inputs=root, generations=generations, output=root / "judge",
+                                        shard_count=2, model="judge", base_url="http://127.0.0.1:8000/v1")
+            write_json(root / "manifest.json", {})
+            write_json(root / "judge-identity.json", {
+                "served_model": "judge", "base_url": args.base_url, "license": "Apache-2.0",
+                "public_model": "google/gemma-open", "public_repository_revision": "pinned",
+            })
+            selected = [{"id": str(i), "question": str(i), "reference_answer": "reference",
+                         "dataset": "alpaca_eval", "source_index": i} for i in range(4)]
+            for i in range(2):
+                source = generations / "alpaca_eval_2_lc" / f"shard-{i}"
+                write_json(source / "binding.json", {
+                    "bundle_sha256": full.sha(root / "manifest.json"), "model": "target",
+                    "checkpoint": "/checkpoint", "shard_count": 2, "shard_index": i,
+                    "case_ids": [c["id"] for c in selected[i::2]],
+                })
+                for case in selected[i::2]:
+                    append_jsonl(source / "samples.jsonl", {"case": case, "status": "generated", "answer": "candidate"})
+
+            def aggregate(items, config, output):
+                self.assertEqual([i["index"] for i in items], list(range(4)))
+                write_json(output / "validated_metrics.json", {"length_controlled_winrate": 0.42})
+
+            with (patch.object(full, "cases", return_value=selected),
+                  patch.object(full, "validate_sample"),
+                  patch.object(full.teacher_smoke, "wait_for_server"),
+                  patch.object(full.benchmark_pilot, "verified_bytes"),
+                  patch.object(full.benchmark_pilot, "judge_messages", return_value=[]),
+                  patch.object(full.benchmark_pilot, "record_sdk_calls", return_value=full.native.environment({})),
+                  patch.object(full.native, "offline_alpaca_assets", return_value=full.native.environment({})),
+                  patch.object(full.native, "alpaca_aggregation", side_effect=aggregate) as scorer):
+                result = full.alpaca(args, {"target_model": "target", "checkpoint": "/checkpoint"})
+            scorer.assert_called_once()
+            self.assertTrue(result["global_native_lc_fit"])
+            self.assertEqual(result["metrics"]["length_controlled_winrate"], 0.42)
+
+
+if __name__ == "__main__":
+    unittest.main()
