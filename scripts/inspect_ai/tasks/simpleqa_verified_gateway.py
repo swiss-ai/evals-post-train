@@ -13,6 +13,9 @@ changes, the same as healthbench_gateway.py:
 - Reasoning left inline in the answer (`<|inner_prefix|>...<|inner_suffix|>`, Apertus 1.5
   thinking served without a reasoning parser) is removed before grading. An answer whose
   thinking never closed is graded as empty.
+- Oversized answers (e.g. a looping 262k-context generation) are capped to
+  `MAX_JUDGE_ANSWER_CHARS` before being interpolated into the grader prompt so they cannot
+  overflow a smaller judge context window (HTTP 400) and abort the whole 1,000-sample run.
 
 `scorer` and `grade_parse` are passed through. "original" is the paper's A/B/C grader.
 """
@@ -33,6 +36,10 @@ THINK_END = "<|inner_suffix|>"
 _THINK_BLOCK = re.compile(
     re.escape(THINK_START) + r".*?" + re.escape(THINK_END), re.DOTALL
 )
+# SimpleQA answers are short factual replies; capping pathological >131k-token loops keeps
+# the grader prompt safely under a 131k-context judge (e.g. gemma-4-31B-it) even at 1 char/tok.
+MAX_JUDGE_ANSWER_CHARS = 32_000
+_TRUNCATION_MARKER = "\n\n[...answer truncated for grader...]\n\n"
 
 
 def strip_reasoning(text: str) -> str:
@@ -45,14 +52,26 @@ def strip_reasoning(text: str) -> str:
     return text.strip()
 
 
+def truncate_for_judge(text: str, max_chars: int = MAX_JUDGE_ANSWER_CHARS) -> str:
+    """Keep head and tail of an oversized answer so it cannot overflow the judge's context."""
+    if len(text) <= max_chars:
+        return text
+    if max_chars <= len(_TRUNCATION_MARKER):
+        return text[:max_chars]
+    budget = max_chars - len(_TRUNCATION_MARKER)
+    head = budget // 2
+    tail = budget - head
+    return f"{text[:head]}{_TRUNCATION_MARKER}{text[-tail:]}"
+
+
 @solver
-def strip_inline_reasoning() -> Solver:
+def strip_inline_reasoning(max_judge_answer_chars: int = MAX_JUDGE_ANSWER_CHARS) -> Solver:
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         if state.output and state.output.choices:
             completion = state.output.completion
-            stripped = strip_reasoning(completion)
-            if stripped != completion:
-                state.output.completion = stripped
+            cleaned = truncate_for_judge(strip_reasoning(completion), max_judge_answer_chars)
+            if cleaned != completion:
+                state.output.completion = cleaned
         return state
 
     return solve
