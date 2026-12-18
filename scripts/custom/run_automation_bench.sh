@@ -292,6 +292,11 @@ RESULTS_FILE="$WORKDIR/results.json"
 SUMMARY_FILE="$WORKDIR/summary.json"
 # Written at the end of a run: remove stale summary so a rerun never uploads an earlier one.
 rm -f "$SUMMARY_FILE"
+# Upstream refuses a fresh run if telemetry files remain without a .ckpt dir (e.g. rerunning into
+# an --out-dir whose earlier run completed and deleted results.json.ckpt/). Keep them when resuming.
+if [[ ! -d "$RESULTS_FILE.ckpt" ]]; then
+    rm -f "$WORKDIR/results.telemetry.events.jsonl" "$WORKDIR/results.telemetry.summary.json"
+fi
 
 ARGS=(--model "$MODEL" --domains "$DOMAINS" --toolset "$TOOLSET" --api "$API_LANE"
       --max-steps "$MAX_STEPS" --max-concurrent "$MAX_CONCURRENCY"
@@ -331,8 +336,10 @@ if (( WANDB_UPLOAD )); then
     UPLOAD_CMD=(python3 -m scripts.results.update_wandb_automation_bench
                 --entity "$WANDB_ENTITY" --project "$WANDB_PROJECT" --name "$NAME"
                 --results-file "$RESULTS_FILE")
-    (( WANDB_TRACES )) && UPLOAD_CMD+=(--traces)
-    [[ -n "$CHECKPOINT_METADATA_FILE" ]] && UPLOAD_CMD+=(--checkpoint-metadata "$CHECKPOINT_METADATA_FILE")
+    if (( WANDB_TRACES )); then UPLOAD_CMD+=(--traces); fi
+    if [[ -n "$CHECKPOINT_METADATA_FILE" ]]; then
+        UPLOAD_CMD+=(--checkpoint-metadata "$CHECKPOINT_METADATA_FILE")
+    fi
     PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" "${UPLOAD_CMD[@]}"
 fi
 

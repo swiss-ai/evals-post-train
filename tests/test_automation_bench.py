@@ -378,6 +378,59 @@ class PrebuiltLauncherEndToEndTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertEqual(summary["n_aborted"], 1)
 
+    def test_rerun_clears_stale_telemetry_only_without_checkpoint(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d, "upstream")
+            (root / ".venv/bin").mkdir(parents=True)
+            data = results_payload(task_row("sales.a", score=1.0), domains=["sales"])
+            fixture = Path(d, "fixture.json")
+            fixture.write_text(json.dumps(data))
+            seen_telemetry = Path(d, "seen.txt")
+            stub = root / ".venv/bin/auto-bench"
+            stub.write_text(
+                f"#!{sys.executable}\n"
+                "import pathlib, shutil, sys\n"
+                "out = pathlib.Path(sys.argv[sys.argv.index('--export-json') + 1])\n"
+                "t = out.with_suffix('.telemetry.events.jsonl')\n"
+                f"pathlib.Path({str(seen_telemetry)!r}).write_text('yes' if t.exists() else 'no')\n"
+                f"shutil.copyfile({str(fixture)!r}, out)\n"
+            )
+            stub.chmod(0o755)
+            ref = Path(d, "ref")
+            ref.write_text("1.5.0.1 " + "e" * 40 + "\n")
+            env = {
+                "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin",
+                "HOME": d,
+                "EVAL_PREBUILT_ENV": "1",
+                "TARGET_API_KEY": self.SECRET,
+                "AUTOMATIONBENCH_UPSTREAM_DIR": str(root),
+                "AUTOMATIONBENCH_UPSTREAM_REF_FILE": str(ref),
+            }
+
+            # Case 1: completed rerun (no .ckpt dir) -> stale telemetry removed before auto-bench runs.
+            work_fresh = Path(d, "work_fresh")
+            work_fresh.mkdir()
+            (work_fresh / "results.telemetry.events.jsonl").write_text("{}\n")
+            proc = subprocess.run(
+                ["bash", "scripts/custom/run_automation_bench.sh", "--domains", "sales", "--model", "m",
+                 "--api-base-url", "http://x", "--out-dir", str(work_fresh), "--no-wandb"],
+                capture_output=True, text=True, timeout=60, env=env,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(seen_telemetry.read_text(), "no")
+
+            # Case 2: crash resume (.ckpt dir present) -> telemetry preserved for auto-bench resume.
+            work_resume = Path(d, "work_resume")
+            (work_resume / "results.json.ckpt").mkdir(parents=True)
+            (work_resume / "results.telemetry.events.jsonl").write_text("{}\n")
+            proc = subprocess.run(
+                ["bash", "scripts/custom/run_automation_bench.sh", "--domains", "sales", "--model", "m",
+                 "--api-base-url", "http://x", "--out-dir", str(work_resume), "--no-wandb"],
+                capture_output=True, text=True, timeout=60, env=env,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(seen_telemetry.read_text(), "yes")
+
 
 if __name__ == "__main__":
     unittest.main()
