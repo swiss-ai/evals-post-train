@@ -294,6 +294,12 @@ class MuSiQueFullTests(unittest.TestCase):
         self.assertIsNone(parsed_gibberish.predicted_answerable)
         self.assertTrue(parsed_gibberish.parse_error)
 
+        # Bare empty `Answer:` with missing `Answerable:` must also stay None (no free abstention credit).
+        empty_answer = "Answer:"
+        parsed_empty = self.module.parse_response(empty_answer, num_paragraphs=20)
+        self.assertIsNone(parsed_empty.predicted_answerable)
+        self.assertTrue(parsed_empty.parse_error)
+
     def test_load_samples_groups_shuffled_pairs_adjacently(self):
         pair1 = _make_pair("2hop__1_2", "Q1?", "Alpha")
         pair2 = _make_pair("3hop1__3_4_5", "Q2?", "Beta")

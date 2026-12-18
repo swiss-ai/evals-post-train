@@ -15,8 +15,10 @@ Data and scoring are both pinned:
   `group_sufficiency_accuracy` (exact parity with `evaluate_v1.0.py`), plus `truncated_rate`.
 
 Dataset samples are ordered in contrast pairs (`answerable=True` followed by its `answerable=False`
-twin, preserving first-appearance order of each question ID) so even `--limit 10` smoke tests
-evaluate complete contrast pairs without changing full-dataset results.
+twin, preserving first-appearance order of each question ID) so direct `inspect eval --limit 10`
+runs evaluate complete contrast pairs without changing full-dataset results. When running through
+`scripts/inspect_ai/run_inspect_eval.sh` (whose `--limit` adds `--sample-shuffle 42`), pass
+`--task-arg num_pairs=N` for smoke tests instead of `--limit`.
 
 Upstream predates instruction-tuned LLMs and defines no zero-shot LLM prompt; this task uses a
 plain-text labeled response format (`Answerable:`, `Supporting paragraphs:`, `Answer:`) so it works
@@ -284,8 +286,8 @@ def parse_response(text: str, num_paragraphs: int) -> ParsedPrediction:
 
     parse_error = answerable is None
     if answerable is None and raw_answer is not None:
-        # Fallback when `Answerable:` was omitted but an explicit `Answer:` line was given.
-        if answer.lower().strip(" .!") in _ABSTENTION_ANSWERS:
+        # Fallback when `Answerable:` was omitted but an explicit non-empty `Answer:` line was given.
+        if answer and answer.lower().strip(" .!") in _ABSTENTION_ANSWERS:
             answerable = False
         elif answer:
             answerable = True
@@ -329,9 +331,9 @@ def load_samples(
 
     groups = list(grouped.values())
     if shuffle_seed is not None:
-        random.Random(shuffle_seed).shuffle(groups)
+        random.Random(int(shuffle_seed)).shuffle(groups)
     if num_pairs is not None:
-        groups = groups[:num_pairs]
+        groups = groups[: int(num_pairs)]
 
     samples: list[Sample] = []
     for pair in groups:
