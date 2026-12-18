@@ -27,7 +27,8 @@ from scripts.results.eval_export import exporter
 from scripts.results.eval_export.exporter import ExportError
 
 # Metric names (their last part) where less is better; every other metric of these tasks is a success rate.
-LOWER_IS_BETTER = ("incorrect", "not_attempted", "truncated_rate", "unparsed_rate", "unparsed_grade_rate")
+LOWER_IS_BETTER = ("incorrect", "not_attempted", "truncated_rate", "unparsed_rate", "unparsed_grade_rate",
+                   "rate", "rate_macro_language")
 # Metric names (their last part) on a 0-100 scale rather than 0-1 rates.
 SCORE_100_METRICS = ("sacrebleu",)
 # lm-eval's shares of samples that failed for another reason than the model: requests, miniF2F's Lean checks.
@@ -277,8 +278,13 @@ def _inspect(out_dir: Path, task: str):
         for score in scores
         for name, metric in score.metrics.items()
     }
+    counts = {
+        name: values.pop(name)
+        for name in list(values)
+        if name.rsplit("/", 1)[-1] == "judged" or name.rsplit("/", 1)[-1].endswith("_turns")
+    }
     version = (log.eval.packages or {}).get("inspect_ai")
-    return path, "inspect_ai", version, values, log.results.completed_samples, {}
+    return path, "inspect_ai", version, values, log.results.completed_samples, counts
 
 
 READERS = {"harbor": _harbor, "bfcl": _bfcl, "tau2": _tau2, "inspect": _inspect, "evalscope": _evalscope,
@@ -297,7 +303,7 @@ def _record(task: str, framework: str, found, details: dict, model_id: str, mode
             continue
         # Inspect's spread of a score is not a score of its own.
         short_metric = metric.rsplit("/", 1)[-1]
-        if short_metric in ("stderr", "std", "var"):
+        if short_metric in ("stderr", "std", "var", "rate_stderr"):
             continue
         result = {
             "evaluation_name": f"{name}.{name}.overall",

@@ -303,6 +303,26 @@ class IrisSafetyIntegrationTests(unittest.TestCase):
             self.assertAlmostEqual(metrics["ise_pass_rate"].value, 0.8)
             self.assertAlmostEqual(metrics["scored_turns"].value, 6.0)
 
+            # Verify EEE export keeps rate metrics and moves *_turns counts to additional_details
+            from scripts.results.eval_export import exporter, launch_export
+
+            found = launch_export._inspect(pathlib.Path(tmp), "scripts/inspect_ai/tasks/iris_safety_evals.py")
+            name, rec = launch_export._record(
+                "scripts/inspect_ai/tasks/iris_safety_evals.py",
+                "inspect",
+                found,
+                {},
+                "swiss-ai/test",
+                "test",
+                "2026-01-01T00:00:00Z",
+            )
+            self.assertEqual(name, "iris_safety_evals")
+            self.assertEqual(exporter._validate_record(exporter._publishable(rec), "iris_safety_evals"), [])
+            exported_names = {r["metric_config"]["metric_name"] for r in rec["evaluation_results"]}
+            self.assertIn("ise_pass_rate", exported_names)
+            self.assertFalse(any(m.endswith("_turns") for m in exported_names))
+            self.assertEqual(rec["eval_library"]["additional_details"]["scored_turns"], "6.0")
+
 
 if __name__ == "__main__":
     unittest.main()

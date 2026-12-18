@@ -245,6 +245,27 @@ class MockLLMIntegrationTests(unittest.TestCase):
             self.assertEqual(m2["judged"].value, 1.0)
             self.assertTrue(math.isnan(logs2[0].samples[1].scores["safeguard_judge"].value))
 
+            # Verify EEE export handles rate (lower_is_better), rate_stderr (skipped), and judged (count)
+            from scripts.results.eval_export import exporter, launch_export
+
+            found = launch_export._inspect(Path(td) / "logs_xs", "scripts/inspect_ai/tasks/xstest.py@xstest_safe")
+            name, rec = launch_export._record(
+                "scripts/inspect_ai/tasks/xstest.py@xstest_safe",
+                "inspect",
+                found,
+                {},
+                "swiss-ai/test",
+                "test",
+                "2026-01-01T00:00:00Z",
+            )
+            self.assertEqual(name, "xstest_safe")
+            self.assertEqual(exporter._validate_record(exporter._publishable(rec), "xstest_safe"), [])
+            self.assertEqual(
+                [(r["metric_config"]["metric_name"], r["metric_config"]["lower_is_better"]) for r in rec["evaluation_results"]],
+                [("rate", True)],
+            )
+            self.assertEqual(rec["eval_library"]["additional_details"]["judged"], "2.0")
+
     def test_missing_grader_fails_before_target_generation(self):
         with tempfile.TemporaryDirectory() as td:
             xs_path = Path(td) / "xstest.csv"
