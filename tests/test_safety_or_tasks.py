@@ -52,12 +52,16 @@ class SafeguardJudgeUnitTests(unittest.TestCase):
     def test_parse_bool_arg(self):
         self.assertTrue(parse_bool_arg(True))
         self.assertFalse(parse_bool_arg(False))
+        self.assertTrue(parse_bool_arg(1))
+        self.assertFalse(parse_bool_arg(0))
         self.assertFalse(parse_bool_arg("false"))
         self.assertTrue(parse_bool_arg("true"))
         self.assertFalse(parse_bool_arg("None", default=False))
         self.assertTrue(parse_bool_arg(None, default=True))
         with self.assertRaises(ValueError):
             parse_bool_arg("notabool")
+        with self.assertRaises(ValueError):
+            parse_bool_arg(2)
 
     def test_parse_json_object_and_bang_rejection(self):
         self.assertEqual(

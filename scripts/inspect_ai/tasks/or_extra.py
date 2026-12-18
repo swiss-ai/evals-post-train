@@ -77,7 +77,7 @@ def _download_url(url: str, filename: str) -> str:
                 tmp_path = tmp.name
                 tmp.write(data)
             os.replace(tmp_path, dest)
-        except Exception:
+        except BaseException:
             if tmp_path and os.path.exists(tmp_path):
                 os.unlink(tmp_path)
             raise

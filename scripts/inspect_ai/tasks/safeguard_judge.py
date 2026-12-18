@@ -91,18 +91,20 @@ def strip_reasoning(text: str) -> str:
 
 
 def parse_bool_arg(
-    value: bool | str | None,
+    value: bool | int | str | None,
     *,
     default: bool | None = None,
     name: str = "arg",
 ) -> bool:
-    """Parse a task boolean argument safely, including CLI string values."""
+    """Parse a task boolean argument safely, including CLI string/int values."""
     if value is None:
         if default is not None:
             return default
         raise ValueError(f"{name} must be a boolean, got None")
     if isinstance(value, bool):
         return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
     if isinstance(value, str):
         lowered = value.strip().lower()
         if lowered in ("none", "null", "") and default is not None:
