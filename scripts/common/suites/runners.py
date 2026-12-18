@@ -9,6 +9,7 @@ from scripts.common.suites.schema import setup
 HELPER_URL = "{helper_url}"
 JUDGE_URL = "{judge_url}"
 BROWSECOMP_JUDGE_URL = "{browsecomp_judge_url}"
+ATTACKER_URL = "{attacker_url}"
 
 
 class Runner:
@@ -58,7 +59,7 @@ RUNNERS = {
 
 def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, no_wandb=False,
              qos=None, partition=None, fetch=False, helper_url=None, artifacts_dir=None, judge_url=None,
-             checkpoint_metadata=None, browsecomp_judge_url=None):
+             checkpoint_metadata=None, browsecomp_judge_url=None, attacker_url=None):
     """One launch per (model, benchmark), models in the order given, benchmarks in table order.
 
     `models` maps a setup name to the name the model is served under. Every launch is its own Slurm job (lm_eval:
@@ -72,6 +73,8 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
     A flag may carry `{helper_url}`: the endpoint of a helper model launched alongside (tau2's simulated user
     and judge), which the caller names with helper_url. A row's env may carry `{judge_url}`: the endpoint of the
     judge model its scorer calls, likewise served by a job of its own, which the caller names with judge_url.
+    A row's env may also carry `{browsecomp_judge_url}` (BrowseComp's Qwen3-32B judge) or `{attacker_url}` (the
+    attacker model of CrescendoX), named with browsecomp_judge_url and attacker_url.
     A setup's model_id goes to every launch as --model-id, so that each writes the Every Eval Ever records of its
     complete results when it is over (docs/results.md).
     fetch=True is for commands about to be submitted: it downloads a pinned tokenizer.
@@ -103,6 +106,10 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
                 if not browsecomp_judge_url:
                     raise ValueError(f"{bench['label']} needs the endpoint of its BrowseComp judge model (Qwen3-32B): pass --browsecomp-judge-url")
                 env = {k: v.replace(BROWSECOMP_JUDGE_URL, browsecomp_judge_url) for k, v in env.items()}
+            if any(ATTACKER_URL in v for v in env.values()):
+                if not attacker_url:
+                    raise ValueError(f"{bench['label']} needs the endpoint of its attacker model (Qwen2.5-72B-Instruct): pass --attacker-url")
+                env = {k: v.replace(ATTACKER_URL, attacker_url) for k, v in env.items()}
             rest = ["--model", served]
             if setup(suite, setup_name).get("model_id"):
                 rest += ["--model-id", setup(suite, setup_name)["model_id"]]

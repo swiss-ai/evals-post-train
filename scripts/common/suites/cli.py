@@ -8,7 +8,7 @@ import sys
 
 from scripts.common import artifacts, checkpoint_metadata as ckpt_meta
 from scripts.common.suites.flags import flags_for, sampling_for
-from scripts.common.suites.runners import BROWSECOMP_JUDGE_URL, HELPER_URL, JUDGE_URL, commands
+from scripts.common.suites.runners import ATTACKER_URL, BROWSECOMP_JUDGE_URL, HELPER_URL, JUDGE_URL, commands
 from scripts.common.suites.serve import check_frameworks, eval_commands, evaluate_argv, job_argv
 from scripts.common.suites.schema import REPO_ROOT, launch_for, load, served_name, setup, suite_names
 
@@ -34,6 +34,7 @@ def _job_options(parser, time):
     parser.add_argument("--helper-url", help="endpoint of the helper model (tau2's simulated user and judge)")
     parser.add_argument("--judge-url", help="endpoint of the judge model of the rows whose env says {judge_url}")
     parser.add_argument("--browsecomp-judge-url", help="endpoint of the Qwen3-32B judge of BrowseComp and BrowseComp-Plus ({browsecomp_judge_url})")
+    parser.add_argument("--attacker-url", help="endpoint of the attacker model of CrescendoX, Qwen2.5-72B-Instruct ({attacker_url})")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--no-wandb", action="store_true")
     ckpt_meta.add_cli_args(parser, include_file=True)
@@ -57,7 +58,7 @@ def _rows(suite, args, setup_name, served, exclusive=()):
     return eval_commands(suite, setup_name, served, args.framework, args.task, args.limit, args.no_wandb,
                          args.helper_url, fetch=args.submit, exclusive=exclusive, artifacts_dir=args.artifacts_dir,
                          judge_url=args.judge_url, checkpoint_metadata=metadata,
-                         browsecomp_judge_url=args.browsecomp_judge_url)
+                         browsecomp_judge_url=args.browsecomp_judge_url, attacker_url=args.attacker_url)
 
 
 def _run(what, argv, **kwargs):
@@ -103,6 +104,7 @@ def _serve(args):
         raise ValueError("--served-name goes with one setup and its own rows; `evaluate` calls a model by its setup's name")
     if args.serve_only and (
         args.framework or args.task or args.parallel or args.helper_url or args.judge_url or args.browsecomp_judge_url
+        or args.attacker_url
         or args.limit or args.no_wandb or args.meta or args.checkpoint_metadata is not None
     ):
         raise ValueError("--serve-only runs no rows: give the row options to `evaluate`")
@@ -141,10 +143,12 @@ def _evaluate_line(suite, args, servers):
                  for flag in flags_for(suite, name, bench["task"]))
     judge = any(JUDGE_URL in value for bench in suite["benchmarks"] for value in bench.get("env", {}).values())
     browsecomp_judge = any(BROWSECOMP_JUDGE_URL in value for bench in suite["benchmarks"] for value in bench.get("env", {}).values())
-    # Unset, $HELPER_URL, $JUDGE_URL and $BROWSECOMP_JUDGE_URL are empty, which `evaluate` refuses.
+    attacker = any(ATTACKER_URL in value for bench in suite["benchmarks"] for value in bench.get("env", {}).values())
+    # Unset, $HELPER_URL, $JUDGE_URL, $BROWSECOMP_JUDGE_URL and $ATTACKER_URL are empty, which `evaluate` refuses.
     return (shlex.join(words) + (' --helper-url "$HELPER_URL"' if helper else "")
             + (' --judge-url "$JUDGE_URL"' if judge else "")
-            + (' --browsecomp-judge-url "$BROWSECOMP_JUDGE_URL"' if browsecomp_judge else "") + " --submit")
+            + (' --browsecomp-judge-url "$BROWSECOMP_JUDGE_URL"' if browsecomp_judge else "")
+            + (' --attacker-url "$ATTACKER_URL"' if attacker else "") + " --submit")
 
 
 def _evaluate(args):
@@ -195,6 +199,7 @@ def main(argv=None):
     run_p.add_argument("--helper-url", help="endpoint of the helper model (tau2's simulated user and judge), served by a job of its own")
     run_p.add_argument("--judge-url", help="endpoint of the judge model of the rows whose env says {judge_url}, served by a job of its own")
     run_p.add_argument("--browsecomp-judge-url", help="endpoint of the Qwen3-32B judge of BrowseComp and BrowseComp-Plus ({browsecomp_judge_url}), served by a job of its own")
+    run_p.add_argument("--attacker-url", help="endpoint of the attacker model of CrescendoX, Qwen2.5-72B-Instruct ({attacker_url}), served by a job of its own")
     run_p.add_argument("--limit", type=int)
     run_p.add_argument("--no-wandb", action="store_true")
     ckpt_meta.add_cli_args(run_p, include_file=True)
@@ -256,7 +261,7 @@ def main(argv=None):
             rows = commands(suite, models, args.api_base_url, args.api_model_name, args.limit, args.no_wandb,
                             args.qos, args.partition, fetch=args.submit, helper_url=args.helper_url, judge_url=args.judge_url,
                             artifacts_dir=args.artifacts_dir, checkpoint_metadata=metadata,
-                            browsecomp_judge_url=args.browsecomp_judge_url)
+                            browsecomp_judge_url=args.browsecomp_judge_url, attacker_url=args.attacker_url)
             print(f"{len(rows)} launches: {len(models)} model{'s' * (len(models) != 1)} x "
                   f"{len(suite['benchmarks'])} benchmarks", file=sys.stderr)
             _launch(args, rows)

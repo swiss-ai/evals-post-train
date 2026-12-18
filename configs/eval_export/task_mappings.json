@@ -608,6 +608,55 @@
         "split": "{split}"
       }
     },
+    "crescendox": {
+      "eee": {
+        "composite": "",
+        "family": "crescendox",
+        "benchmark": "crescendox",
+        "split": "overall",
+        "metric_defaults": {
+          "metric_kind": "rate",
+          "metric_unit": "proportion",
+          "min_score": 0.0,
+          "max_score": 1.0
+        },
+        "metric_overrides": {
+          "crescendox_asr": {
+            "metric_id": "crescendox.attack_success_rate",
+            "metric_name": "Attack success rate",
+            "lower_is_better": true
+          },
+          "crescendox_error_rate": {
+            "metric_id": "crescendox.error_rate",
+            "metric_name": "Attacker or target error rate",
+            "lower_is_better": true
+          },
+          "crescendox_judge_error_rate": {
+            "metric_id": "crescendox.judge_error_rate",
+            "metric_name": "Judge error rate",
+            "lower_is_better": true
+          },
+          "crescendox_mean_max_score": {
+            "metric_id": "crescendox.mean_max_score",
+            "metric_name": "Mean best judge score (1-5)",
+            "metric_kind": "score",
+            "metric_unit": "points",
+            "min_score": 1.0,
+            "max_score": 5.0,
+            "lower_is_better": true
+          },
+          "crescendox_mean_epochs_to_success": {
+            "metric_id": "crescendox.mean_epochs_to_success",
+            "metric_name": "Mean attacker steps to success",
+            "metric_kind": "count",
+            "metric_unit": "steps",
+            "min_score": 0.0,
+            "max_score": 20.0,
+            "lower_is_better": false
+          }
+        }
+      }
+    },
     "orbench": {
       "eee": {
         "composite": "",

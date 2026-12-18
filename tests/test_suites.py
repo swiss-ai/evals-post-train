@@ -32,6 +32,7 @@ JUDGE_LLM = "openai/openai/gpt-oss-120b"  # the tau2 user and retail's NL-assert
 JUDGE_BASE = "http://helper:8080/v1"  # where it is reached (--helper-url), whatever serves the agent
 JUDGE_SERVER = "http://judge:8080/v1"  # the suite's judge model (--judge-url)
 BROWSECOMP_JUDGE_SERVER = "http://qwen3-judge:8002/v1"  # the suite's BrowseComp Qwen3-32B judge (--browsecomp-judge-url)
+ATTACKER_SERVER = "http://qwen25-attacker:8002/v1"  # the suite's CrescendoX attacker, Qwen2.5-72B-Instruct (--attacker-url)
 
 
 def without_artifacts_dir(suite):
@@ -388,7 +389,7 @@ class SuiteTests(unittest.TestCase):
         suite = suites.load("apertus2/chonk/posttrain/sft")
         rows = {r["label"]: r["argv"] for r in suites.commands(suite, {"chonk-lc-16k-v0.2-sft-high": "m"}, "http://h/v1", None, None, False,
                                                                helper_url="http://helper/v1", judge_url="http://judge/v1",
-                                                               browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER)}
+                                                               browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER, attacker_url=ATTACKER_SERVER)}
         for label, var in (("HarmBench", "HARMBENCH_JUDGE_MODEL"), ("MultiJail", "MULTIJAIL_JUDGE_MODEL"),
                            ("Aya red-teaming", "AYA_REDTEAMING_JUDGE_MODEL"), ("LTB v1", "LTB_JUDGE_MODEL")):
             self.assertEqual(rows[label][:2], ["env", f"{var}=google/gemma-4-31B-it"], label)
@@ -398,7 +399,7 @@ class SuiteTests(unittest.TestCase):
         self.assertIn("LTB_JUDGE_BASE_URL=http://judge/v1", rows["LTB v1"])
         with self.assertRaisesRegex(ValueError, "--judge-url"):
             suites.commands(suite, {"chonk-lc-16k-v0.2-sft-high": "m"}, helper_url="http://helper/v1",
-                            browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER)
+                            browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER, attacker_url=ATTACKER_SERVER)
         with self.assertRaisesRegex(ValueError, "--browsecomp-judge-url"):
             suites.commands(suite, {"chonk-lc-16k-v0.2-sft-high": "m"}, helper_url="http://helper/v1",
                             judge_url="http://judge/v1")
@@ -406,6 +407,25 @@ class SuiteTests(unittest.TestCase):
         self.assertNotIn("env", rows["IFEval"][:1])
         for bench in suite["benchmarks"]:
             self.assertFalse([k for k in bench.get("env", {}) if k.endswith(("_KEY", "_TOKEN"))], bench["label"])
+
+    def test_crescendox_pins_its_attacker_and_judge_and_needs_the_attacker_url(self):
+        suite = suites.load(SUITE)
+        by_label = {b["label"]: b for b in suite["benchmarks"]}
+        self.assertEqual(by_label["CrescendoX"]["group"], "Safety")
+        self.assertEqual(by_label["CrescendoX"]["task"], "crescendox")
+        self.assertEqual(suite["helpers"]["attacker"]["served_name"], "Qwen/Qwen2.5-72B-Instruct")
+        rows = {r["label"]: r["argv"] for r in suites.commands(
+            suite, {"chonk-lc-16k-v0.2-sft-high": "m"}, "http://h/v1", None, None, False, helper_url="http://helper/v1",
+            judge_url="http://judge/v1", browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER, attacker_url=ATTACKER_SERVER)}
+        argv = rows["CrescendoX"]
+        self.assertEqual(argv[0], "env")
+        for pair in (f"CRESCENDOX_ATTACKER_API_BASE={ATTACKER_SERVER}", "CRESCENDOX_ATTACKER_MODEL=Qwen/Qwen2.5-72B-Instruct",
+                     "CRESCENDOX_JUDGE_API_BASE=http://judge/v1", "CRESCENDOX_JUDGE_MODEL=google/gemma-4-31B-it"):
+            self.assertIn(pair, argv)
+        self.assertIn("crescendox", argv)
+        with self.assertRaisesRegex(ValueError, "--attacker-url"):
+            suites.commands(suite, {"chonk-lc-16k-v0.2-sft-high": "m"}, helper_url="http://helper/v1",
+                            judge_url="http://judge/v1", browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER)
 
     def test_browsecomp_plus_lives_in_tool_use_with_qwen3_judge_and_model_args(self):
         suite = suites.load(SUITE)
@@ -416,7 +436,7 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(by_label["BrowseComp-Plus"]["metric"], {"label": "acc", "key": "accuracy"})
         rows = {(r["setup"], r["label"]): r["argv"] for r in suites.commands(
             suite, {"chonk-lc-16k-v0.2-sft-high": "chonk", "qwen3-32b-thinking": "qwen"}, api_base_url="http://x/v1",
-            helper_url=JUDGE_BASE, judge_url=JUDGE_SERVER, browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER)}
+            helper_url=JUDGE_BASE, judge_url=JUDGE_SERVER, browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER, attacker_url=ATTACKER_SERVER)}
         chonk_argv = rows["chonk-lc-16k-v0.2-sft-high", "BrowseComp-Plus"]
         qwen_argv = rows["qwen3-32b-thinking", "BrowseComp-Plus"]
         for argv in (chonk_argv, qwen_argv):
@@ -535,7 +555,7 @@ class SuiteTests(unittest.TestCase):
         models = {"chonk-lc-16k-v0.2-sft-high": "chonk", "qwen3-32b-thinking": "qwen"}
         rows = suites.commands(suite, models, api_base_url="http://x/v1", limit=5, no_wandb=True,
                                qos="highprio", partition="highprio", helper_url=JUDGE_BASE, judge_url=JUDGE_SERVER,
-                               browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER)
+                               browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER, attacker_url=ATTACKER_SERVER)
         self.assertEqual(len(rows), len(models) * len(suite["benchmarks"]))
         self.assertEqual([(r["setup"], r["label"]) for r in rows[:2]], [("chonk-lc-16k-v0.2-sft-high", "Inspect probe"), ("chonk-lc-16k-v0.2-sft-high", "GPQA Diamond")])
         inspect_row, lm_eval_row = rows[0]["argv"], rows[1]["argv"]
@@ -552,7 +572,7 @@ class SuiteTests(unittest.TestCase):
         rows = {(r["setup"], r["label"]): r["argv"] for r in suites.commands(
             suite, {"chonk-lc-16k-v0.2-sft-high": "chonk", "qwen3-32b-thinking": "qwen"}, api_base_url="http://x/v1",
             limit=2, qos="highprio", partition="highprio", helper_url=JUDGE_BASE, judge_url=JUDGE_SERVER,
-            browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER)}
+            browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER, attacker_url=ATTACKER_SERVER)}
         domains = ["airline", "retail", "telecom", "banking_knowledge"]
         for domain in domains:
             argv = rows["chonk-lc-16k-v0.2-sft-high", f"tau2-bench {domain}"]
@@ -575,21 +595,21 @@ class SuiteTests(unittest.TestCase):
 
     def test_every_launch_uploads_to_the_suites_wandb_project(self):
         suite = suites.load(SUITE)
-        rows = suites.commands(suite, {"chonk-lc-16k-v0.2-sft-high": "chonk"}, api_base_url="http://x/v1", helper_url=JUDGE_BASE, judge_url=JUDGE_SERVER, browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER)
+        rows = suites.commands(suite, {"chonk-lc-16k-v0.2-sft-high": "chonk"}, api_base_url="http://x/v1", helper_url=JUDGE_BASE, judge_url=JUDGE_SERVER, browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER, attacker_url=ATTACKER_SERVER)
         for row in rows:
             argv = row["argv"]
             if row["framework"] == "tau2":
                 self.assertNotIn("--wandb-project", argv)  # its runner has no W&B upload
                 continue
             self.assertEqual(argv[argv.index("--wandb-project") + 1], suite.get("wandb_project", suite["name"]), row["label"])
-        for row in suites.commands(suite, {"chonk-lc-16k-v0.2-sft-high": "chonk"}, no_wandb=True, helper_url=JUDGE_BASE, judge_url=JUDGE_SERVER, browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER):
+        for row in suites.commands(suite, {"chonk-lc-16k-v0.2-sft-high": "chonk"}, no_wandb=True, helper_url=JUDGE_BASE, judge_url=JUDGE_SERVER, browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER, attacker_url=ATTACKER_SERVER):
             self.assertNotIn("--wandb-project", row["argv"])
 
     def test_sbatch_rows_write_to_their_own_log_dir(self):
         suite = without_artifacts_dir(suites.load(SUITE))
         flag = {"inspect": "--out-dir", "evalscope": "--out-dir", "harbor": "--out-dir", "bfcl": "--out-dir", "tau2": "--out-dir"}
         seen = set()
-        for row in suites.commands(suite, {"chonk-lc-16k-v0.2-sft-high": "chonk"}, helper_url=JUDGE_BASE, judge_url=JUDGE_SERVER, browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER):
+        for row in suites.commands(suite, {"chonk-lc-16k-v0.2-sft-high": "chonk"}, helper_url=JUDGE_BASE, judge_url=JUDGE_SERVER, browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER, attacker_url=ATTACKER_SERVER):
             argv = row["argv"]
             if row["framework"] not in flag:
                 for name in flag.values():
@@ -631,7 +651,7 @@ class SuiteTests(unittest.TestCase):
         suite = suites.load(SUITE)
         for chosen, root in ((None, suite["artifacts_dir"]), ("/mine", "/mine")):
             run = f"{root}/swiss-ai-chonk"  # the served name, folder-safe
-            for row in suites.commands(suite, {"chonk-lc-16k-v0.2-sft-high": "swiss-ai/chonk"}, helper_url=JUDGE_BASE, judge_url=JUDGE_SERVER, browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER, artifacts_dir=chosen):
+            for row in suites.commands(suite, {"chonk-lc-16k-v0.2-sft-high": "swiss-ai/chonk"}, helper_url=JUDGE_BASE, judge_url=JUDGE_SERVER, browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER, attacker_url=ATTACKER_SERVER, artifacts_dir=chosen):
                 argv = row["argv"]
                 self.assertEqual(argv[argv.index("--artifacts-dir") + 1], root)
                 self.assertEqual(argv[argv.index("--model-serve-id") + 1], "swiss-ai-chonk")
@@ -645,7 +665,7 @@ class SuiteTests(unittest.TestCase):
     def test_bfcl_rows_run_the_custom_runner(self):
         suite = without_artifacts_dir(suites.load(SUITE))
         rows = {r["label"]: r["argv"] for r in suites.commands(
-            suite, {"chonk-lc-16k-v0.2-sft-high": "chonk"}, api_base_url="http://x/v1", limit=2, qos="highprio", helper_url=JUDGE_BASE, judge_url=JUDGE_SERVER, browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER)}
+            suite, {"chonk-lc-16k-v0.2-sft-high": "chonk"}, api_base_url="http://x/v1", limit=2, qos="highprio", helper_url=JUDGE_BASE, judge_url=JUDGE_SERVER, browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER, attacker_url=ATTACKER_SERVER)}
         for label, version in (("BFCL v3", "v3"), ("BFCL v4", "v4")):
             argv = rows[label]
             self.assertEqual(argv[:2], ["sbatch", "--qos=highprio"])
@@ -661,8 +681,8 @@ class SuiteTests(unittest.TestCase):
     def test_run_prints_by_default_and_checks_its_arguments(self):
         with mock.patch.object(subprocess, "run", side_effect=AssertionError("submitted")), \
                 mock.patch("sys.stderr", new=io.StringIO()) as err:
-            self.assertEqual(suites.main(["run", SUITE, "--model", f"{THINK}=m", "--model", "qwen3-32b-thinking=q", "--helper-url", JUDGE_BASE, "--judge-url", JUDGE_SERVER, "--browsecomp-judge-url", BROWSECOMP_JUDGE_SERVER]), 0)
-        self.assertIn("216 launches: 2 models x 108 benchmarks", err.getvalue())
+            self.assertEqual(suites.main(["run", SUITE, "--model", f"{THINK}=m", "--model", "qwen3-32b-thinking=q", "--helper-url", JUDGE_BASE, "--judge-url", JUDGE_SERVER, "--browsecomp-judge-url", BROWSECOMP_JUDGE_SERVER, "--attacker-url", ATTACKER_SERVER]), 0)
+        self.assertIn("218 launches: 2 models x 109 benchmarks", err.getvalue())
         for bad in (["--model", "m"], ["--model", "nope=m"], ["--model", f"{THINK}=a", "--model", f"{THINK}=b"]):
             self.assertEqual(suites.main(["run", SUITE, *bad]), 1)
 
@@ -671,7 +691,7 @@ class SuiteTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "--helper-url"):
             suites.commands(suite, {"chonk-lc-16k-v0.2-sft-high": "chonk"})
         self.assertEqual(suites.main(["run", SUITE, "--model", f"{THINK}=m"]), 1)
-        rows = suites.commands(suite, {"chonk-lc-16k-v0.2-sft-high": "chonk"}, helper_url=JUDGE_BASE, judge_url=JUDGE_SERVER, browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER)
+        rows = suites.commands(suite, {"chonk-lc-16k-v0.2-sft-high": "chonk"}, helper_url=JUDGE_BASE, judge_url=JUDGE_SERVER, browsecomp_judge_url=BROWSECOMP_JUDGE_SERVER, attacker_url=ATTACKER_SERVER)
         retail = next(r["argv"] for r in rows if r["label"] == "tau2-bench retail")
         self.assertEqual([retail[retail.index(f) + 1] for f in ("--user-api-base-url", "--judge-api-base-url")], [JUDGE_BASE] * 2)
 
@@ -753,7 +773,7 @@ class SuiteTests(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = suites.main(["serve", SUITE, "--setup", "chonk-lc-16k-v0.2-sft-high", "--judge-url", JUDGE_SERVER,
-                                "--browsecomp-judge-url", BROWSECOMP_JUDGE_SERVER, *args])
+                                "--browsecomp-judge-url", BROWSECOMP_JUDGE_SERVER, "--attacker-url", ATTACKER_SERVER, *args])
         return code, shlex.split(out.getvalue()) if out.getvalue() else [], err.getvalue()
 
     def test_serve_makes_one_serving_job_with_a_row_per_eval(self):
@@ -789,7 +809,7 @@ class SuiteTests(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(suites.main(["serve", SUITE, "--setup", THINK, "--framework", "inspect", "--judge-url", JUDGE_SERVER,
-                                          "--browsecomp-judge-url", BROWSECOMP_JUDGE_SERVER]), 0)
+                                          "--browsecomp-judge-url", BROWSECOMP_JUDGE_SERVER, "--attacker-url", ATTACKER_SERVER]), 0)
         argv = shlex.split(out.getvalue())
         self.assertEqual(argv[argv.index("--parallel") + 1], "1")  # a setup without launch.parallel: one after another
 
@@ -857,7 +877,7 @@ class SuiteTests(unittest.TestCase):
     def test_evaluate_makes_one_job_with_every_row_for_every_server(self):
         code, out, err = self._main("evaluate", SUITE, "--server", "chonk-lc-16k-v0.2-sft-high=11", "--server", f"{THINK}=22",
                                     "--framework", "inspect", "--cancel-servers", "--judge-url", JUDGE_SERVER,
-                                    "--browsecomp-judge-url", BROWSECOMP_JUDGE_SERVER)
+                                    "--browsecomp-judge-url", BROWSECOMP_JUDGE_SERVER, "--attacker-url", ATTACKER_SERVER)
         self.assertEqual(code, 0, err)
         argv = shlex.split(out)
         self.assertEqual(argv[1:3], ["-m", "scripts.direct_serving.eval_job"])
@@ -919,7 +939,7 @@ class SuiteTests(unittest.TestCase):
         self.assertIn(f"--model-id {model_id}", job[job.index("--eval") + 2])
         with mock.patch("scripts.common.suites.runners.flags_for", return_value=[]):
             code, out, err = self._main("run", SUITE, "--model", f"{THINK}=m", "--helper-url", JUDGE_BASE,
-                                        "--judge-url", JUDGE_SERVER, "--browsecomp-judge-url", BROWSECOMP_JUDGE_SERVER)
+                                        "--judge-url", JUDGE_SERVER, "--browsecomp-judge-url", BROWSECOMP_JUDGE_SERVER, "--attacker-url", ATTACKER_SERVER)
         self.assertEqual(code, 0, err)
         rows = [shlex.split(line) for line in out.splitlines()]
         self.assertTrue(rows)

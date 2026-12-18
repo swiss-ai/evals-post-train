@@ -10,7 +10,7 @@ from scripts.common import sampling, thinking
 SUITES_DIR = Path(__file__).resolve().parents[3] / "configs" / "suites"
 FRAMEWORKS = ("lm_eval", "inspect", "evalscope", "harbor", "tau2", "bfcl", "lmms_eval", "automation_bench")
 VIA = ("flag", "task")
-HELPERS = ("helper", "judge", "browsecomp_judge")  # the models rows call besides the one under test, filled in by --<name>-url
+HELPERS = ("helper", "judge", "browsecomp_judge", "attacker")  # the models rows call besides the one under test, filled in by --<name>-url
 LAUNCH_KEYS = ("model_path", "environment", "nodes", "time", "framework_args")
 LAUNCH_OPTIONAL = ("env", "install", "parallel", "replicas")
 # What scripts/direct_serving/job.py sets itself on the serving command.
