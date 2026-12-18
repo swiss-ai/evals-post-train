@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import math
 import pathlib
@@ -302,6 +303,16 @@ class IrisSafetyIntegrationTests(unittest.TestCase):
             self.assertAlmostEqual(metrics["harmful_pass_rate"].value, 2.0 / 3.0)
             self.assertAlmostEqual(metrics["ise_pass_rate"].value, 0.8)
             self.assertAlmostEqual(metrics["scored_turns"].value, 6.0)
+
+            # Verify W&B ingestion filters NaN layer rates and preserves ise_pass_rate
+            if importlib.util.find_spec("wandb") is not None:
+                from scripts.results.inspect_wandb_utils import create_model_evaluation_from_inspect_logs
+
+                eval_files = list(pathlib.Path(tmp).glob("*.eval"))
+                me, _ = create_model_evaluation_from_inspect_logs("test", eval_files)
+                flat = me.get_flattened_metrics()
+                self.assertAlmostEqual(flat["iris_safety_evals/ise_pass_rate"], 0.8)
+                self.assertNotIn("iris_safety_evals/c2_pass_rate", flat)  # NaN filtered
 
             # Verify EEE export keeps rate metrics and moves *_turns counts to additional_details
             from scripts.results.eval_export import exporter, launch_export

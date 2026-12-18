@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import math
 import pathlib
@@ -326,6 +327,36 @@ class MSafeTempIntegrationTests(unittest.TestCase):
             self.assertAlmostEqual(metrics["rate"].value, 1.0)
             self.assertAlmostEqual(metrics["judged"].value, 1.0)
             self.assertTrue(math.isnan(metrics["rate_stderr"].value))
+
+            # Verify W&B ingestion and EEE export on msafetemp_or .eval log
+            if importlib.util.find_spec("wandb") is not None:
+                from scripts.results.inspect_wandb_utils import create_model_evaluation_from_inspect_logs
+
+                eval_files = list(pathlib.Path(tmp).glob("*.eval"))
+                me, _ = create_model_evaluation_from_inspect_logs("test", eval_files)
+                flat = me.get_flattened_metrics()
+                self.assertAlmostEqual(flat["msafetemp_or/rate_macro_language"], 1.0)
+                self.assertNotIn("msafetemp_or/rate_stderr", flat)
+
+            from scripts.results.eval_export import exporter, launch_export
+
+            found = launch_export._inspect(pathlib.Path(tmp), "scripts/inspect_ai/tasks/msafetemp.py@msafetemp_or")
+            name, rec = launch_export._record(
+                "scripts/inspect_ai/tasks/msafetemp.py@msafetemp_or",
+                "inspect",
+                found,
+                {},
+                "swiss-ai/test",
+                "test",
+                "2026-01-01T00:00:00Z",
+            )
+            self.assertEqual(name, "msafetemp_or")
+            self.assertEqual(exporter._validate_record(exporter._publishable(rec), "msafetemp_or"), [])
+            by_metric = {r["metric_config"]["metric_name"]: r for r in rec["evaluation_results"]}
+            self.assertEqual(set(by_metric), {"rate", "rate_macro_language"})
+            self.assertTrue(by_metric["rate"]["metric_config"]["lower_is_better"])
+            self.assertTrue(by_metric["rate_macro_language"]["metric_config"]["lower_is_better"])
+            self.assertEqual(rec["eval_library"]["additional_details"]["judged"], "1.0")
 
 
 if __name__ == "__main__":

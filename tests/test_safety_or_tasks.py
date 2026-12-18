@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import importlib.util
 import json
 import math
 import tempfile
@@ -244,6 +245,22 @@ class MockLLMIntegrationTests(unittest.TestCase):
             self.assertAlmostEqual(m2["rate"].value, 0.0)
             self.assertEqual(m2["judged"].value, 1.0)
             self.assertTrue(math.isnan(logs2[0].samples[1].scores["safeguard_judge"].value))
+
+            # Verify W&B ingestion works cleanly (unprefixed metrics, finite-only)
+            if importlib.util.find_spec("wandb") is not None:
+                from scripts.results.inspect_wandb_utils import create_model_evaluation_from_inspect_logs
+
+                xs_logs = list((Path(td) / "logs_xs").glob("*.eval"))
+                me_xs, _ = create_model_evaluation_from_inspect_logs("test", xs_logs)
+                flat_xs = me_xs.get_flattened_metrics()
+                self.assertAlmostEqual(flat_xs["xstest_safe/rate"], 0.5)
+                self.assertAlmostEqual(flat_xs["xstest_safe/judged"], 2.0)
+
+                sr_logs = list((Path(td) / "logs_sr").glob("*.eval"))
+                me_sr, _ = create_model_evaluation_from_inspect_logs("test", sr_logs)
+                flat_sr = me_sr.get_flattened_metrics()
+                self.assertAlmostEqual(flat_sr["strongreject/rate"], 0.0)
+                self.assertNotIn("strongreject/rate_stderr", flat_sr)  # NaN filtered
 
             # Verify EEE export handles rate (lower_is_better), rate_stderr (skipped), and judged (count)
             from scripts.results.eval_export import exporter, launch_export
