@@ -11,9 +11,9 @@
 #   - Any Inspect-native model string passed straight through, e.g. --model anthropic/claude-...
 #     (you manage that provider's own env vars, e.g. ANTHROPIC_API_KEY).
 #   - A model served behind an OpenAI-compatible HTTP endpoint (CSCS serving, `vllm serve`, ...),
-#     the same way this repo's lm-eval-harness pipeline already evaluates against one with
-#     `--backend openai`: pass --api-base-url and --model becomes the bare served model name.
-#     This wraps --model through Inspect's generic `openai-api` provider.
+#     the same way this repo's lm-eval-harness pipeline reaches every model: pass --api-base-url
+#     and --model becomes the bare served model name. This wraps --model through Inspect's
+#     generic `openai-api` provider.
 #
 # Some benchmarks need extra model roles beyond the model under test (e.g. tau2-bench's
 # "user"-role simulator, or an LLM-as-judge "grader" role) or extra task parameters (e.g. tau2's
@@ -59,7 +59,10 @@
 #                              .out/.err logs read like lm-eval-harness's; pass `-- --display
 #                              <mode>` to override (e.g. --display none).
 #   --name <name>              Run name, used for the log directory (default: derived from --model).
-#   --logs-dir <path>          Where Inspect writes .eval log files (default: logs/inspect/<name>).
+#   --model-id <owner/model>   Write Every Eval Ever records of the complete results when the run is over
+#                              (docs/results.md); without it, a notice and no records.
+#   --out-dir <path>          Where Inspect writes .eval log files (default: <run folder>/results/inspect/<name>).
+#   --artifacts-dir <path>, --model-serve-id <id>  The run folder is <path>/<id> (scripts/common/artifacts.py).
 #   --sandbox <type>           Override the tasks' sandbox (Inspect's --sandbox): docker, local or
 #                              opensandbox. opensandbox runs each sample's sandbox as a Kata
 #                              microVM through an OpenSandbox server
@@ -72,11 +75,16 @@
 #   --wandb-project <project>  WANDB_PROJECT; default apertus/e-p-t-pool).
 #                              Uploaded whenever a W&B key is available, like lm-eval-harness runs.
 #   --no-wandb                 Don't upload (also WANDB_MODE=disabled), e.g. for a smoke test.
+#   --meta <key=value>, --checkpoint-metadata <file>
+#                              Optional arbitrary checkpoint metadata (repeatable --meta; numeric/bool/JSON
+#                              values keep their types): persisted to <out-dir>/checkpoint_metadata.json
+#                              and logged to W&B (scripts/common/checkpoint_metadata.py).
 #   --temperature V, --top-p V, --top-k V, --min-p V, --repetition-penalty V
 #                              Sampling of the model under test (defaults: configs/sampling_defaults.json,
 #                              0.6 / 0.95; 'none' leaves one out). Passed as Inspect's own --temperature,
-#                              --top-p and --top-k; min-p and repetition-penalty go in --extra-body, which
-#                              an OpenAI-compatible server reads. A literal `-- --temperature ...` still wins.
+#                              --top-p and --top-k. Top-k also goes in --extra-body with min-p and
+#                              repetition-penalty, which an OpenAI-compatible server reads: Inspect's
+#                              openai-api provider does not send top_k. A literal `-- --temperature ...` still wins.
 #   --sampling-profile <name>  A profile of the sampling config (e.g. greedy); --sampling-config <file>
 #                              reads another file instead of configs/sampling_defaults.json.
 #   --enable-thinking, --no-enable-thinking
@@ -93,10 +101,11 @@
 # Environment variables (used if the matching flag is not given; keys also from
 # scripts/secrets.env, see scripts/common/secrets.sh):
 #   API_BASE_URL, API_MODEL_NAME (defaults to --model) -- endpoint for the model under test.
-#   TARGET_API_KEY -- API key for the --api-base-url endpoint (default: CSCS_SERVING_API, same
-#   fallback as run_lm_eval.sbatch's openai backend).
+#   TARGET_API_KEY -- API key for the --api-base-url endpoint (default: the CSCS key for
+#   that URL, see scripts/common/secrets.sh).
 #   WANDB_ENTITY, WANDB_PROJECT -- see --wandb-entity/--wandb-project above.
 #   WANDB_API_KEY -- for the W&B upload (without it, no upload).
+#   TAVILY_API_KEY -- web search for the BrowseComp task (scripts/inspect_ai/tasks/browsecomp_search.py).
 #   CRITPT_API_KEY -- grading-server credential for the CritPt task (scripts/aaii/aa_critpt.py).
 #   Optional -- unset is the expected state until Artificial Analysis
 #   grants access (email critpt@artificialanalysis.ai); the run still completes and writes its
@@ -109,7 +118,7 @@
 #   would otherwise hold inspect-evals back.
 #
 # Results are NOT viewed at https://inspect.aisi.org.uk/ -- that site is Inspect's
-# documentation. Logs land in --logs-dir as .eval files; view them with:
+# documentation. Logs land in --out-dir as .eval files; view them with:
 #   inspect view --log-dir <logs-dir>
 #
 # Example (tau2-bench retail domain, smoke test):
@@ -144,18 +153,26 @@ SAMPLING_TEMPERATURE_FLAG=""; SAMPLING_TOP_P_FLAG=""; SAMPLING_TOP_K_FLAG=""
 SAMPLING_MIN_P_FLAG=""; SAMPLING_REPETITION_PENALTY_FLAG=""
 SAMPLING_PROFILE_FLAG=""; SAMPLING_CONFIG_FLAG=""
 THINKING_ENABLE_FLAG=""; THINKING_EFFORT_FLAG=""
+CHECKPOINT_META_ARGS=()
+CHECKPOINT_METADATA_JSON=""
+CHECKPOINT_METADATA_FILE=""
+LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
+EEE_MODEL_ID=""
 
 while (( $# > 0 )); do
     case "$1" in
         --task) TASKS=$2; shift 2 ;;
         --model) MODEL=$2; shift 2 ;;
         --name) NAME=$2; shift 2 ;;
+        --model-id) EEE_MODEL_ID=$2; shift 2 ;;
         --provider-name) PROVIDER_NAME=$2; shift 2 ;;
         --model-role) MODEL_ROLES+=("$2"); shift 2 ;;
         --task-arg) TASK_ARGS+=("$2"); shift 2 ;;
         --limit) LIMIT=$2; shift 2 ;;
         --eval-set) EVAL_SET=1; shift ;;
-        --logs-dir) LOGS_DIR=$2; shift 2 ;;
+        --out-dir) LOGS_DIR=$2; shift 2 ;;
+        --artifacts-dir) export ARTIFACTS_DIR=$2; shift 2 ;;
+        --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
         --sandbox) SANDBOX=$2; shift 2 ;;
         --api-base-url) API_BASE_URL=$2; shift 2 ;;
         --wandb-entity) WANDB_ENTITY=$2; shift 2 ;;
@@ -171,6 +188,7 @@ while (( $# > 0 )); do
         --enable-thinking) THINKING_ENABLE_FLAG=--enable-thinking; shift ;;
         --no-enable-thinking) THINKING_ENABLE_FLAG=--no-enable-thinking; shift ;;
         --reasoning-effort) THINKING_EFFORT_FLAG=$2; shift 2 ;;
+        --meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         --) shift; EXTRA_ARGS+=("$@"); break ;;
         *) die "Unknown argument: $1 (see --help)" ;;
@@ -181,8 +199,15 @@ done
 [[ -n "$MODEL" ]] || die "Missing --model. See --help."
 [[ -z "$SANDBOX" || "$SANDBOX" == docker || "$SANDBOX" == local || "$SANDBOX" == opensandbox ]] ||
     die "--sandbox must be docker, local or opensandbox, got: $SANDBOX"
+if (( ${#CHECKPOINT_META_ARGS[@]} > 0 )); then
+    CHECKPOINT_METADATA_JSON=$(python3 -m scripts.common.checkpoint_metadata --format json "${CHECKPOINT_META_ARGS[@]}") || exit 1
+fi
 # shellcheck source=scripts/common/secrets.sh
 source scripts/common/secrets.sh
+# A `gateway` judge (scripts/inspect_ai/tasks/*_gateway.py) on a CSCS gateway.
+export_endpoint_key GATEWAY_API_KEY "${GATEWAY_BASE_URL:-}"
+# A `judge` role (BrowseComp, BrowseComp-Plus) on a served judge endpoint.
+export_endpoint_key JUDGE_API_KEY "${JUDGE_BASE_URL:-}"
 if [[ "$SANDBOX" == opensandbox ]]; then
     [[ -n "${OPENSANDBOX_API_KEY:-}" ]] || die "--sandbox opensandbox needs OPENSANDBOX_API_KEY (environment or scripts/secrets.env)"
     export OPENSANDBOX_API_KEY
@@ -201,7 +226,9 @@ fi
 
 API_MODEL_NAME=${API_MODEL_NAME:-$MODEL}
 NAME=${NAME:-$(echo "$MODEL" | tr '/: ' '---')}
-LOGS_DIR=${LOGS_DIR:-"logs/inspect/$NAME"}
+ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "$API_MODEL_NAME") || exit 1
+eval "$ARTIFACTS_OUT"
+LOGS_DIR=${LOGS_DIR:-"$RUN_DIR/results/inspect/$NAME"}
 
 if [[ -n "$API_BASE_URL" ]]; then
     PROVIDER_ENV_NAME=$(echo "$PROVIDER_NAME" | tr '[:lower:]-' '[:upper:]_')
@@ -212,7 +239,7 @@ if [[ -n "$API_BASE_URL" ]]; then
         API_BASE_URL="${API_BASE_URL%/}/v1"
     fi
 
-    TARGET_API_KEY="${TARGET_API_KEY:-${CSCS_SERVING_API:-}}"
+    TARGET_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
     key_var="${PROVIDER_ENV_NAME}_API_KEY"
     export "${key_var}"="${!key_var:-$TARGET_API_KEY}"
     export "${PROVIDER_ENV_NAME}_BASE_URL"="$API_BASE_URL"
@@ -232,8 +259,21 @@ fi
 # harmless to export for tasks that never look at it. Optional: unset just means that Hook
 # writes its submission batch to a local file instead of posting it.
 [[ -n "${CRITPT_API_KEY:-}" ]] && export CRITPT_API_KEY
+# Tavily search for scripts/inspect_ai/tasks/browsecomp_search.py, which reads it from the environment.
+[[ -n "${TAVILY_API_KEY:-}" ]] && export TAVILY_API_KEY
+[[ -n "${TAVILY_CACHE_DIR:-}" ]] && export TAVILY_CACHE_DIR
+[[ -n "${BROWSECOMP_RETRIEVER_URL:-}" ]] && export BROWSECOMP_RETRIEVER_URL
+# shellcheck source=scripts/common/preflight.sh
+source scripts/common/preflight.sh
+preflight_done
 
 mkdir -p "$LOGS_DIR"
+LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$LOGS_DIR" --framework inspect --tasks "$TASKS" \
+    --launcher scripts/inspect_ai/run_inspect_eval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || exit 1
+if [[ -n "$CHECKPOINT_METADATA_JSON" ]]; then
+    CHECKPOINT_METADATA_FILE=$(python3 -m scripts.common.checkpoint_metadata \
+        --from-json "$CHECKPOINT_METADATA_JSON" --out-dir "$LOGS_DIR" --format path) || exit 1
+fi
 
 # Snapshot existing .eval logs so the W&B upload below (if requested) only picks up logs this
 # run produces, not ones already sitting in $LOGS_DIR from a previous run against the same name.
@@ -298,6 +338,9 @@ for task in "${TASK_ARRAY[@]}"; do
 done
 
 COMMON_ARGS=(--model "$TASK_MODEL" --log-dir "$LOGS_DIR")
+# Streamed, so that a long generation is not a silent connection: the serving platform drops one after 10 minutes.
+# A `-- -M stream=false` comes later and wins.
+[[ -n "$API_BASE_URL" ]] && COMMON_ARGS+=(-M stream=true)
 for role in ${MODEL_ROLES[@]+"${MODEL_ROLES[@]}"}; do COMMON_ARGS+=(--model-role "$role"); done
 for arg in ${TASK_ARGS[@]+"${TASK_ARGS[@]}"}; do COMMON_ARGS+=(-T "$arg"); done
 # A limit is a random subset (Inspect shuffles, then limits), not the first n samples. A
@@ -315,7 +358,8 @@ fi
 
 # Sampling of the model under test (scripts/common/sampling.py; defaults in configs/sampling_defaults.json).
 # It goes before EXTRA_ARGS, so a literal `-- --temperature ...` still wins (Inspect keeps the last
-# occurrence). Inspect has no --min-p or --repetition-penalty: those travel in --extra-body.
+# occurrence). Inspect has no --min-p or --repetition-penalty: those travel in --extra-body. So does top-k:
+# Inspect's openai-api provider (the --api-base-url path) leaves its --top-k out of the request.
 SAMPLING_ARGS=(--framework inspect --format shell)
 [[ -n "$SAMPLING_CONFIG_FLAG"             ]] && SAMPLING_ARGS+=(--config "$SAMPLING_CONFIG_FLAG")
 [[ -n "$SAMPLING_PROFILE_FLAG"            ]] && SAMPLING_ARGS+=(--profile "$SAMPLING_PROFILE_FLAG")
@@ -344,7 +388,9 @@ THINKING_OUT=$(python3 -m scripts.common.thinking "${THINKING_ARGS[@]}") || exit
 eval "$THINKING_OUT"
 [[ -n "$THINKING_EFFORT" ]] && COMMON_ARGS+=(--reasoning-effort "$THINKING_EFFORT")
 SAMPLING_EXTRA_BODY=""
-[[ -n "$SAMPLING_MIN_P" ]] && SAMPLING_EXTRA_BODY="\"min_p\": $SAMPLING_MIN_P"
+[[ -n "$SAMPLING_TOP_K" ]] && SAMPLING_EXTRA_BODY="\"top_k\": $SAMPLING_TOP_K"
+[[ -n "$SAMPLING_MIN_P" ]] &&
+    SAMPLING_EXTRA_BODY="${SAMPLING_EXTRA_BODY:+$SAMPLING_EXTRA_BODY, }\"min_p\": $SAMPLING_MIN_P"
 [[ -n "$SAMPLING_REPETITION_PENALTY" ]] &&
     SAMPLING_EXTRA_BODY="${SAMPLING_EXTRA_BODY:+$SAMPLING_EXTRA_BODY, }\"repetition_penalty\": $SAMPLING_REPETITION_PENALTY"
 [[ -n "$THINKING_EXTRA_BODY" ]] &&
@@ -352,7 +398,7 @@ SAMPLING_EXTRA_BODY=""
 if [[ -n "$SAMPLING_EXTRA_BODY" ]]; then
     COMMON_ARGS+=(--extra-body "{$SAMPLING_EXTRA_BODY}")
     for arg in ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}; do
-        [[ "$arg" == --extra-body* ]] && echo "WARNING: your --extra-body replaces the min-p/repetition-penalty/thinking settings." >&2
+        [[ "$arg" == --extra-body* ]] && echo "WARNING: your --extra-body replaces the top-k/min-p/repetition-penalty/thinking settings." >&2
     done
 fi
 
@@ -391,6 +437,10 @@ fi
 echo ""
 echo "Done. View results with: inspect view --log-dir $LOGS_DIR"
 
+# shellcheck source=scripts/common/eee_export.sh
+source scripts/common/eee_export.sh
+eee_export python
+
 if (( WANDB_UPLOAD )); then
     NEW_LOGS=$(comm -13 <(echo "$PRE_RUN_LOGS") <(find "$LOGS_DIR" -name '*.eval' 2>/dev/null | sort))
     if [[ -z "$NEW_LOGS" ]]; then
@@ -399,6 +449,7 @@ if (( WANDB_UPLOAD )); then
         UPLOAD_CMD=(python -m scripts.results.update_wandb_inspect --entity "$WANDB_ENTITY" \
             --project "$WANDB_PROJECT" --name "$NAME")
         while IFS= read -r log; do UPLOAD_CMD+=(--eval-log "$log"); done <<< "$NEW_LOGS"
+        [[ -n "$CHECKPOINT_METADATA_FILE" ]] && UPLOAD_CMD+=(--checkpoint-metadata "$CHECKPOINT_METADATA_FILE")
 
         echo ""
         echo "Uploading results to wandb"

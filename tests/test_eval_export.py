@@ -13,6 +13,7 @@ from scripts.results.eval_export.exporter import (
     _load_samples,
     _sample_file,
     _sample_score,
+    _validate_record,
     export_results,
     validate_export,
 )
@@ -111,6 +112,60 @@ def fixture_sample() -> dict:
         "prompt_hash": "prompt",
         "target_hash": "target",
     }
+
+
+# The lm-eval tasks of the post-training evaluation (49), as the exporter must map or name each one.
+POSTTRAIN_FINAL_TASKS = (
+    "mmlu_flan_cot_zeroshot",
+    "mmlu_pro",
+    "agieval",
+    "arc_challenge_chat",
+    "truthfulqa_mc2",
+    "commonsense_qa",
+    "squadv2",
+    "hellaswag",
+    "ifeval",
+    "multi-if",
+    "alpaca_eval",
+    "arena_hard_v01",
+    "arena_hard_v2",
+    "gsm8k_cot",
+    "hendrycks_math",
+    "minerva_math",
+    "mathqa",
+    "gsm8k_platinum_cot_zeroshot",
+    "minerva_math500",
+    "aime24",
+    "aime25",
+    "humaneval_instruct",
+    "mbpp_instruct",
+    "bbh",
+    "gpqa_main_cot_zeroshot",
+    "acp_bench",
+    "drop",
+    "global_mmlu_gen_0shot",
+    "mgsm_en_cot",
+    "truthfulqa_multilingual_mc2",
+    "include_base_44_gen_0shot",
+    "include_base_new_45_gen_0shot",
+    "mlogiqa_gen",
+    "xnli",
+    "arc_multilingual",
+    "blend_sample",
+    "cultural_bench",
+    "switzerland_qa_0shot",
+    "bbq",
+    "toxigen",
+    "wmdp",
+    "orbench",
+    "harmbench",
+    "polyglotoxicitypromptsllama_small",
+    "realtoxicitypromptsllama_small",
+    "realguardrails_s_ifeval",
+    "realguardrails_tensortrust",
+    "realguardrails_s_rules",
+    "swiss_ai_charter_alignment",
+)
 
 
 class EvalExportTests(unittest.TestCase):
@@ -537,6 +592,29 @@ class EvalExportTests(unittest.TestCase):
             self.assertIn("value: 0.75", hf_yaml)
             self.assertIn("/flat/objects/", hf_yaml)
 
+    def test_records_follow_schema_0_3_0_whose_model_details_are_required(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            results = root / "results.json"
+            results.write_text(json.dumps(fixture_results()), encoding="utf-8")
+            output = root / "export"
+            export_results(results, output, retrieved_timestamp="1770000000.0")
+            self.assertEqual(validate_export(output), [])
+            record_path = next(output.glob("eee/data/**/*.json"))
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+            self.assertEqual(record["schema_version"], "0.3.0")
+            del record["model_info"]["additional_details"]["deployment_type"]
+            record_path.write_text(json.dumps(record), encoding="utf-8")
+            self.assertTrue(any("deployment_type" in error for error in validate_export(output)))
+
+    def test_sample_rows_must_be_a_jsonl_file_rooted_at_data(self):
+        record = {"detailed_evaluation_results": {"format": "jsonl", "file_path": "data/b/swiss-ai/m/"
+                                                  "8c1e2f3a-1b2c-4d5e-9f00-112233445566_samples.jsonl"}}
+        self.assertFalse([e for e in _validate_record(record, "r") if "detailed_evaluation_results" in e])
+        for bad in ({"format": "json"}, {"file_path": "8c1e2f3a-1b2c-4d5e-9f00-112233445566_samples.jsonl"}):
+            broken = {"detailed_evaluation_results": {**record["detailed_evaluation_results"], **bad}}
+            self.assertTrue([e for e in _validate_record(broken, "r") if "detailed_evaluation_results" in e], bad)
+
     def test_validate_accepts_legacy_manifest_and_export_migrates_it(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -957,10 +1035,8 @@ class EvalExportTests(unittest.TestCase):
                 },
             )
             harmbench = by_name["harmbench.harmbench.overall"]["metric_config"]
-            self.assertEqual(
-                harmbench["llm_scoring"]["judges"][0]["model_info"]["id"],
-                "cais/HarmBench-Llama-2-13b-cls",
-            )
+            # The judge is set per run (HARMBENCH_JUDGE_MODEL), so the mapping names none.
+            self.assertNotIn("llm_scoring", harmbench)
 
             no_judge_metric_ids = {
                 result["metric_config"]["metric_id"]
@@ -1177,16 +1253,8 @@ class EvalExportTests(unittest.TestCase):
                 self.assertTrue(degeneration["metric_config"]["lower_is_better"])
 
     def test_posttrain_final_inventory_is_fully_exported(self):
-        task_file = (
-            Path(__file__).resolve().parents[1]
-            / "configs/archive/apertus/tasks_posttrain_final.txt"
-        )
-        task_names = [
-            line.strip()
-            for line in task_file.read_text(encoding="utf-8").splitlines()
-            if line.strip() and not line.lstrip().startswith("#")
-        ]
-        self.assertEqual(len(task_names), 50)
+        task_names = list(POSTTRAIN_FINAL_TASKS)
+        self.assertEqual(len(task_names), 49)
 
         raw = fixture_results()
         raw["results"] = {name: {"acc,none": 0.5} for name in task_names}
@@ -1224,7 +1292,6 @@ class EvalExportTests(unittest.TestCase):
             self.assertNotIn(
                 "gpqa_main_cot_zeroshot", manifest["internally_named_tasks"]
             )
-            self.assertIn("bfcl_v3", manifest["internally_named_tasks"])
             self.assertIn(
                 "swiss_ai_charter_alignment", manifest["internally_named_tasks"]
             )

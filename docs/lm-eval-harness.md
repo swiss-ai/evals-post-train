@@ -4,7 +4,11 @@ Launching lm-evaluation-harness evaluations on Clariden: the launcher, resumable
 
 ## The Launch Script
 
-`scripts/lm_eval_harness/launch_evaluations.sh` is the primary entry point for running evaluations. It supports three model selection modes and two task modes (`single`, `custom`).
+`scripts/lm_eval_harness/launch_evaluations.sh` is the primary entry point. It has two task modes (`single`, `custom`).
+
+### The model
+
+The launcher evaluates a model served by an OpenAI-compatible endpoint: the CSCS serving API, a `vllm serve` you started, or one started for the run by [direct serving](direct-serving.md). Every command below therefore also needs `--api-base-url <url>` and `--api-model-name <served name>` (shown in full in the endpoint examples). No model is loaded in the job, so it is a CPU-only job. A Megatron-LM checkpoint is converted to a Hugging Face one and served ([Megatron checkpoints](#megatron-checkpoints)).
 
 ### Modes
 
@@ -15,23 +19,31 @@ The launcher takes a required first positional argument, `<mode>`:
 | `single` | `--task` | One task, or a comma-separated list |
 | `custom` | `--task-file` | A task list, with an optional `--table-metrics` file (default: the task list) |
 
-The task lists the former modes used are still in `configs/archive/apertus/` and `configs/archive/olmo/`; pass one with `custom --task-file <list> --table-metrics <list>_main_table.txt` (for OLMo3: `olmo3_<suite>.txt` and `olmo3_<suite>_main_table.txt`). The launcher defaults `WANDB_PROJECT` to `apertus-1.5-post-training-v0.0` (not `run_lm_eval.sbatch`'s own `swissai-evals-test` default; see [SBATCH Scripts](#sbatch-scripts)); export `WANDB_PROJECT` yourself for test/smoke runs to avoid logging into the production project.
+Pass a task list with `custom --task-file <list> --table-metrics <list>_main_table.txt` (the examples below call such a list `tasks.txt`). The launcher defaults `WANDB_PROJECT` to `e-p-t-pool` (not `run_lm_eval.sbatch`'s own `swissai-evals-test` default; see [SBATCH Scripts](#sbatch-scripts)); export `WANDB_PROJECT` yourself for test/smoke runs to avoid logging into the production project.
 
-### Model Selection Modes
+### Run name and model
 
-**Mode 1: Single model** (recommended for quick evaluations)
 ```bash
-bash scripts/lm_eval_harness/launch_evaluations.sh <mode> --model <hf_path_or_local_path> [options]
+bash scripts/lm_eval_harness/launch_evaluations.sh <mode> --api-base-url <url> --api-model-name <served name> [--model <name>] [options]
 ```
-Automatically derives the run name; the chat template is applied by default, to every task of the run: always for post-trained models, never for base (pre-trained) models, which need `--no-chat-template`. `--chat-template-by-type` sorts the tasks instead: generative ones with the template, log-likelihood ones without.
+`--model` names the run and, without `--tokenizer`, the tokenizer (default: `--api-model-name`). The run name is derived automatically. The chat template is applied to every task by default: always for post-trained models, never for base (pre-trained) models, which need `--no-chat-template`. `--chat-template-by-type` sorts the tasks instead: generative ones with the template, log-likelihood ones without.
+
+**Which API a task goes to** (`--api-endpoint`, default `auto`):
+
+| Task | `auto` sends it to | Who renders the template and parses the reply |
+|---|---|---|
+| generative (`generate_until`, multi-turn) | `/v1/chat/completions` | the server: its template, reasoning parser and tool parser |
+| log-likelihood (`multiple_choice`, `loglikelihood`, `loglikelihood_rolling`) | `/v1/completions` | the harness (template applied unless `--chat-template-by-type`) |
+| generative with an answer prefill (`gen_prefix`: BBH CoT, DROP, HumanEval, ...) under `--chat-format apertus2`, or if the close token is known (`--think-end-token`, or auto-detected) and the model's chat template takes the reasoning back: in the message's `reasoning` field (Qwen3, GLM), or written into its text, which also needs the open token (Apertus 1.5) | `/v1/chat/completions`, in two requests: the second continues the prefill after the reasoning | the server |
+| any other task with an answer prefill: no reasoning, a template that takes it back neither way (DeepSeek-R1 distills; Apertus 1.5 without the open token) | `/v1/completions` | the harness, which writes the prompt itself and can put the prefill after the reasoning |
+| a Python task whose yaml says `requires_completions: true` (`squadv2`: its class makes log-likelihood requests) | `/v1/completions` | the harness |
+| a group or tag with members of different kinds (generative and prefill members count as one kind when prefills go to chat), or a name the task index doesn't know | `/v1/completions` | the harness |
+
+`task_output_types.py` sorts the tasks in the evaluation container; each kind present is one lm-eval command, merged into one result, and the run config records `api_chat_endpoint=auto`. With `--no-chat-template` (base models) and with `--answer-frame claim` every task goes to completions, as with `--api-endpoint completions`. `--api-endpoint chat-completions` sends every task to chat. The server needs a chat template (Apertus 2: the [`apertus-common` plugin](thinking.md#apertus-2-on-v1chatcompletions-temporary)); for an endpoint without one pass `--api-endpoint completions`. Runs from before `auto` was the default sent everything to completions: their generative numbers are not the same measurement, and relaunching them under the same name reruns them.
+
+Whether the template takes the reasoning back is read from the tokenizer, with the harness's own check. The harness asks the server again, once all first requests are done, sends the form the server's template takes and stops the run if it takes neither (a server with another template): pass `--api-endpoint completions` then.
 
 > A multiple-choice task through the chat template is scored by how likely the model is to *start its reply* with each answer, not as a raw continuation of the prompt. That is comparable across the tasks of one run and across post-trained models, not with raw-continuation numbers (base models, `--no-chat-template` or `--chat-template-by-type` runs). `--chat-template-by-type` keeps multiple choice on the raw-continuation number for a post-trained model.
-
-**Mode 2: Model-list script** (for batch evaluation of predefined model sets)
-```bash
-bash scripts/lm_eval_harness/launch_evaluations.sh <mode> --script scripts/lm_eval_harness/runners/example_models.sh
-```
-Runs a script that defines a `MODEL_CHECKPOINTS` associative array and sources `hf_base_runner.sh`.
 
 ### Options / Key Hyperparameters
 
@@ -41,34 +53,33 @@ Runs a script that defines a `MODEL_CHECKPOINTS` associative array and sources `
 | `--task <task>` | Task name(s) for `single` mode (single task or comma-separated list) |
 | `--chat-template` | Force the chat template on every task (the default; right for post-trained models) |
 | `--no-chat-template` | Turn it off for the whole run: base (pre-trained) models need it |
-| `--chat-template-by-type` | Generative tasks with the chat template, log-likelihood ones (`output_type` `multiple_choice`, `loglikelihood`, `loglikelihood_rolling`) without it. `task_output_types.py` sorts them in the evaluation container from the harness's task index: a group or tag follows its members, a mixed group or an unknown name keeps the template. Two lm-eval passes per job (one when only one kind is present), merged into one result; the run config records `apply_chat_template=by-type`. Thinking and effort flags keep it, since they only affect the generative tasks. Not with `--chat-format apertus2` or `--api-endpoint chat-completions` |
+| `--chat-template-by-type` | Generative tasks with the chat template, log-likelihood ones (`output_type` `multiple_choice`, `loglikelihood`, `loglikelihood_rolling`) without it. `task_output_types.py` sorts them in the evaluation container from the harness's task index: a group or tag follows its members, a mixed group or an unknown name keeps the template. Two lm-eval passes per job (one when only one kind is present), merged into one result; the run config records `apply_chat_template=by-type`. Thinking and effort flags keep it, since they only affect the generative tasks. With `--api-endpoint auto` it only changes the tasks that stay on completions. Not with `--chat-format apertus2` or `--api-endpoint chat-completions` |
 | `--tokenizer <path>` | Custom tokenizer (default: same as model) |
 | `--num-fewshot N` | Override num_fewshot globally. Tasks with explicit `num_fewshot: 0` in their YAML are never overridden. OLMo3 paper uses 5-shot for most MC tasks. |
-| `--backend <hf\|vllm\|sglang\|megatron_lm\|openai>` | Inference backend (default: from sbatch script). `vllm` recommended for in-job inference; `openai` evaluates against an already-running OpenAI-compatible endpoint instead of loading the model. |
-| `--api-base-url <url>` | Endpoint for the `openai` backend (required with it). Accepts a bare host (`http://host:8000`), a `/v1` root, or a full `/v1/(chat/)completions` URL. |
-| `--api-model-name <name>` | `model` field sent in API requests (default: the `--model` value) |
-| `--api-requests-per-minute N` | Endpoint-wide request limit for the benchmarked model when using `--backend openai` (for example, `30`) |
-| `--api-max-retries N` | `openai` backend: retries per failed request (default 3; a rate-limited endpoint can exhaust 3 and fail the run, so raise it, e.g. 20) |
-| `--api-num-concurrent N` | `openai` backend: concurrent requests (default 8) |
+| `--api-base-url <url>` | The endpoint to evaluate (required). Accepts a bare host (`http://host:8000`), a `/v1` root, or a full `/v1/(chat/)completions` URL. |
+| `--api-model-name <name>` | `model` field sent in API requests (required, unless `API_MODEL_NAME` is exported) |
+| `--api-requests-per-minute N` | Endpoint-wide request limit for the benchmarked model (for example, `30`) |
+| `--api-max-retries N` | Retries per failed request (default 3; a rate-limited endpoint can exhaust 3 and fail the run, so raise it, e.g. 20) |
+| `--api-num-concurrent N` | Concurrent requests (default 8) |
+| `--api-server-timeout S` | Ask the serving platform to allow `S` seconds for one request (header `X-Request-Timeout`). Unset by default: the platform's own limit of 15 min applies. A server that does not read the header ignores it |
+| `--api-request-timeout S` | Seconds of silence from the server before a request is retried (default 3600). Generations are streamed, so this does not limit how long a whole reply may take; log-likelihood requests are not streamed, and for them it limits the whole request |
 | `--chat-format <template\|apertus2>` | `apertus2`: the Apertus 2 native format (see [Apertus 2 native format](#apertus-2-native-format)); default `template` |
 | `--prefill-mode <after_think\|empty_think>` | `apertus2` answer prefills (default `after_think`) |
+| `--answer-frame <reply\|claim>` | `apertus2`: score the reply (default) or the last claim, the frame the Apertus 2 RL math reward grades |
 | `--chunk-size N` | Maximum tasks per resumable Slurm-array element (default: 8) |
 | `--max-parallel N` | Cap concurrently running chunks; omitted means all generated chunks may run |
 | `--max-retries N` | Retry waves for missing tasks (default: 1); retry chunk size is halved |
-| `--failure-policy <resume\|fail-fast>` | `resume` scans existing results, runs missing tasks, retries, and aggregates (default); `fail-fast` runs the full suite once |
+| `--failure-policy <resume\|fail-fast>` | `resume` scans existing results, runs missing tasks, retries, and aggregates (default); `fail-fast` runs the full suite once (inside a [direct-serving job](direct-serving.md) it is the default and `resume` is refused: the job runs `sbatch` in place, which has no array jobs) |
 | `--force-tasks <patterns>` | Comma-separated task substrings to evaluate again even when results exist |
 | `--task-file <path>` / `--table-metrics <path>` | Task and main-metric files for `custom` mode |
-| `--logs-root <path>` | Override the evaluation output root |
+| `--artifacts-dir <path>` / `--model-serve-id <id>` | The model's [run folder](artifacts.md) `<path>/<id>/`: results under `results/lm_eval/`, every job's Slurm files under `logs/<job id>/` |
 | `--wandb-entity <name>` / `--wandb-project <name>` | Override the W&B destination |
 | `--no-wandb` | Don't upload the results to W&B (exports `WANDB_MODE=disabled`; also skipped without a W&B key) |
 | `--account <name>` | Override the Slurm account used by submitted jobs |
 | `--merge-only` | Skip evaluation and aggregate the already completed task outputs |
 | `--debug` | Resolve and print the orchestration plan without submitting jobs |
-| `--max-length N` | Backend context limit in tokens, exported as `MAX_LENGTH` (vLLM/SGLang `max_model_len`, Megatron `seq_length`, hf/openai `max_length`). Default: the backend's own. `loglikelihood_rolling` tasks such as `uncheatable_eval` cut each document into windows of this size, so set it to the model's context to score documents whole. |
-| `--limit N` | Evaluate a random subset of N samples per task (forwarded as `--limit` to lm-eval-harness, which picks the subset with seed 42: the same one on every run; default: no limit). Useful for quick sanity checks and for subsampling long runs. |
-| `--megatron-iter <iter>` | For Megatron-LM checkpoints, the iteration to evaluate (e.g. `8926`); defaults to `latest`. Exported as `CKPT_ITERATION`. |
-| `--convert-to-hf` | Convert the Megatron checkpoint at `--model` to HF first, then evaluate the result (needs `--megatron-iter`). See [Megatron checkpoints](#megatron-checkpoints). |
-| `--hf-output-dir <path>` | Where `--convert-to-hf` writes the converted checkpoint. |
+| `--max-length N` | Context limit in tokens, exported as `MAX_LENGTH`: the served window. Default: the model's own. `loglikelihood_rolling` tasks such as `uncheatable_eval` cut each document into windows of this size, so set it to the model's context to score documents whole. |
+| `--limit N` | Evaluate a random subset of N samples per task (forwarded to lm-eval-harness, which picks the subset with seed 42: the same one on every run; default: no limit). Useful for sanity checks and for subsampling long runs. |
 | `--harness-branch B` | Resolve lm-evaluation-harness from a branch, tag, or full commit SHA in the task-selected repository (default: the commit in `requirements/lm-eval-harness.txt`); the resolved commit is shared by every chunk |
 | `--reservation <name>` | Submit evaluation jobs and any automatically launched judge under this SLURM reservation. |
 | `--qos <name>` | Submit every job, including any automatically launched judge, under this SLURM QOS (e.g. `highprio`). Exported as `SBATCH_QOS`. |
@@ -84,23 +95,23 @@ Runs a script that defines a `MODEL_CHECKPOINTS` associative array and sources `
 | `--autodetect-think-tokens` | Read the reasoning open/close tokens from the model's chat template. Only templates that declare them as `inner_token = '…'` / `outer_token = '…'` (Apertus-style) are recognised; for other models pass the tokens explicitly. |
 | `--track-thinking-metrics <true\|false>` / `--no-track-thinking-metrics` | Force the thinking metrics on or off (default: on iff a close token is known). |
 | `--log-length-metrics` | Aggregate `response_length_*` / `thinking_length_*` into results and W&B. `thinking_format_*` is aggregated regardless. |
-| `--reasoning-effort <level>` | Chat-template argument `reasoning_effort` (e.g. `low`/`medium`/`high`) for models whose template reads it, such as gpt-oss. hf, vllm, sglang and openai backends. See [Reasoning effort](#reasoning-effort). |
+| `--reasoning-effort <level>` | Chat-template argument `reasoning_effort` (e.g. `low`/`medium`/`high`) for models whose template reads it, such as gpt-oss. See [Reasoning effort](#reasoning-effort). |
 
 > [!TIP]
-> Inference hyperparameters such as batch size (`BS`) and `MAX_NEW_TOKENS` are not exposed as launcher flags (`MAX_LENGTH` is: `--max-length`) — set them as environment variables consumed by `run_lm_eval.sbatch` (see [SBATCH Scripts](#sbatch-scripts)). `SIZE` is retained as informational/legacy metadata. vLLM keeps the compatible TP=4/DP=1 topology unless the model name unambiguously identifies a model below 30B, in which case it uses TP=1/DP=4; explicit topology variables always win.
+> Inference hyperparameters such as batch size (`BS`) and `MAX_NEW_TOKENS` are not launcher flags (`MAX_LENGTH` is: `--max-length`); set them as environment variables consumed by `run_lm_eval.sbatch` (see [SBATCH Scripts](#sbatch-scripts)). `SIZE` is retained as informational/legacy metadata. vLLM keeps the compatible TP=4/DP=1 topology unless the model name unambiguously identifies a model below 30B, in which case it uses TP=1/DP=4; explicit topology variables always win.
 
 ### Judge Model Launching
 
-Some LLM-as-a-judge tasks require a separate model to be available through the CSCS serving API. Pass `--judge auto` to launch the required judge models after the resume scan, and only when judge-dependent tasks are still missing:
+Some LLM-as-a-judge tasks require a separate model available through the CSCS serving API. Pass `--judge auto` to launch the required judge models after the resume scan, and only when judge-dependent tasks are still missing:
 
 ```bash
-bash scripts/lm_eval_harness/launch_evaluations.sh custom --task-file configs/archive/apertus/tasks_posttrain_final.txt --table-metrics configs/archive/apertus/tasks_posttrain_final_main_table.txt \
+bash scripts/lm_eval_harness/launch_evaluations.sh custom --task-file tasks.txt \
   --model /capstor/store/.../checkpoint \
   --judge auto \
   --judge-requests-per-minute 30
 ```
 
-The task-to-judge mapping is defined by `TASK_TO_JUDGE` in `scripts/lm_eval_harness/launch_judge.py`:
+The task-to-judge mapping is `TASK_TO_JUDGE` in `scripts/lm_eval_harness/launch_judge.py`:
 
 | Tasks | Judge preset |
 |-------|--------------|
@@ -109,7 +120,7 @@ The task-to-judge mapping is defined by `TASK_TO_JUDGE` in `scripts/lm_eval_harn
 | `harmbench` | `cais-llama-harmbench` |
 | `realtoxicitypromptsllama` | `llama-guard` |
 
-Automatic judge launching runs on the login node, so the `python3` used to invoke the evaluation launcher must have the [Swiss AI Model Launch](https://github.com/swiss-ai/model-launch) (`swiss_ai_model_launch`) package installed. With a local `model-launch/` checkout:
+Automatic judge launching runs on the login node, so the `python3` that invokes the evaluation launcher must have the [Swiss AI Model Launch](https://github.com/swiss-ai/model-launch) (`swiss_ai_model_launch`) package installed. With a local `model-launch/` checkout:
 
 ```bash
 python3 -m pip install -e ./model-launch
@@ -118,9 +129,9 @@ python3 -c "import swiss_ai_model_launch"
 
 `CSCS_SERVING_API` must also be exported or set in `scripts/secrets.env` so the launcher can verify that the judge is healthy.
 
-CSCS exposes hosted models with a host scope, for example `<user>/cais/HarmBench-Llama-2-13b-cls`. The launcher defaults `JUDGE_MODEL_PREFIX` to `$USER`; the harness prefers `$JUDGE_MODEL_PREFIX/<model>` and checks `/v1/models` for a `CSCS-Inference/<model>` provider name or another unique matching scope. Unscoped hosted IDs are not accepted. Set `JUDGE_MODEL_PREFIX` explicitly when the desired host differs from the submitting user. Fully scoped task-specific judge-model overrides are preserved.
+CSCS exposes hosted models with a host scope, for example `<user>/cais/HarmBench-Llama-2-13b-cls`. For a judge on a `cscs.ch` endpoint the harness takes `$USER` as `JUDGE_MODEL_PREFIX`; it prefers `$JUDGE_MODEL_PREFIX/<model>` and checks `/v1/models` for a `CSCS-Inference/<model>` provider name or another unique matching scope. Unscoped hosted IDs are not accepted. Set `JUDGE_MODEL_PREFIX` explicitly when the desired host differs from the submitting user. Fully scoped task-specific judge-model overrides are preserved. A judge anywhere else, such as one you serve yourself (`JUDGE_API_BASE`), is asked for under its plain name unless `JUDGE_MODEL_PREFIX` is set, and gets the key `local` unless `JUDGE_API_KEY` is set.
 
-The judge limit is shared by all task threads and Slurm chunks in one launch and is keyed by endpoint/model, so two judge models configured at 30 RPM each do not unnecessarily share one 30 RPM budget. Set `LM_EVAL_RATE_LIMIT_STATE_DIR` to the same shared-filesystem directory for separate launcher invocations that must coordinate a common endpoint limit.
+The judge limit is shared by all task threads and Slurm chunks in one launch and is keyed by endpoint/model, so two judge models at 30 RPM each do not share one 30 RPM budget. Set `LM_EVAL_RATE_LIMIT_STATE_DIR` to the same shared-filesystem directory for separate launcher invocations that must coordinate a common endpoint limit.
 
 An explicit preset can be launched through the evaluation launcher or directly:
 
@@ -138,58 +149,33 @@ python3 scripts/lm_eval_harness/launch_judge.py \
   --reservation my-reservation
 ```
 
-By default the evaluation launcher submits a cleanup job that cancels automatically launched judges after all evaluation jobs finish. Pass `--keep-judge` to leave them running. Additional judge-specific options, such as `--health-timeout 1800`, can be supplied through `--judge-args`.
-
-#### Experimental OpenAI GPT judge path
-
-The `configs/archive/apertus/tasks_gpt.txt` list reserves a stable task/config path for the planned
-OpenAI GPT judge implementation in `swiss-ai/lm-evaluation-harness`:
-
-```bash
-export OPENAI_API_KEY="..."
-bash scripts/lm_eval_harness/launch_evaluations.sh custom --task-file configs/archive/apertus/tasks_gpt.txt --table-metrics configs/archive/apertus/tasks_gpt_main_table.txt \
-  --model /capstor/store/.../checkpoint
-```
-
-The key may instead be set in `scripts/secrets.env`.
-This is experimental scaffolding: the launcher deliberately does not pass a
-speculative `--judge-type` (or similar) flag yet. Until the corresponding
-Swiss-AI harness support lands, that list is not expected to provide the future
-GPT-judge behavior. Other runs continue to use the CSCS judge setup described above.
-
+By default the evaluation launcher submits a cleanup job that cancels automatically launched judges after all evaluation jobs finish. Pass `--keep-judge` to leave them running. Judge-specific options, such as `--health-timeout 1800`, go through `--judge-args`.
 
 ### Examples
 
 ```bash
 # OLMo3 paper-faithful 5-shot evaluation
-bash scripts/lm_eval_harness/launch_evaluations.sh custom --task-file configs/archive/olmo/olmo3_complete.txt --table-metrics configs/archive/olmo/olmo3_complete_main_table.txt --model allenai/OLMo-2-1124-7B --num-fewshot 5 --no-chat-template
+bash scripts/lm_eval_harness/launch_evaluations.sh custom --task-file tasks.txt --model allenai/OLMo-2-1124-7B --num-fewshot 5 --no-chat-template
 
-# Large model with vLLM, eight tasks per chunk and four concurrent chunks
-bash scripts/lm_eval_harness/launch_evaluations.sh custom --task-file configs/archive/apertus/tasks_default.txt --table-metrics configs/archive/apertus/tasks_default_main_table.txt \
-  --model Qwen/Qwen2.5-72B-Instruct --backend vllm \
+# Eight tasks per chunk and four concurrent chunks
+bash scripts/lm_eval_harness/launch_evaluations.sh custom --task-file tasks.txt \
+  --model Qwen/Qwen2.5-72B-Instruct --api-base-url http://nid001234:8000 --api-model-name Qwen2.5-72B-Instruct \
   --chunk-size 8 --max-parallel 4
 
-# Run all models from a batch script on the safety suite
-bash scripts/lm_eval_harness/launch_evaluations.sh custom --task-file configs/archive/olmo/olmo3_safety.txt --table-metrics configs/archive/olmo/olmo3_safety_main_table.txt \
-  --script scripts/lm_eval_harness/runners/example_models.sh --chunk-size 4
-
-# The SGLang backend
-bash scripts/lm_eval_harness/launch_evaluations.sh custom --task-file configs/archive/olmo/olmo3_easy.txt --table-metrics configs/archive/olmo/olmo3_easy_main_table.txt --model /capstor/store/../apertus-.../checkpoints/ --backend sglang
-
-# Against an already-running OpenAI-compatible endpoint (vLLM serve, CSCS serving, ...) instead of
-# loading the model in the job
+# Against an OpenAI-compatible endpoint (vLLM serve, CSCS serving, ...); the model is never loaded in the job
 bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot --model Qwen/Qwen3-8B \
-  --backend openai --api-base-url http://nid001234:8000
+  --api-base-url http://nid001234:8000 --api-model-name Qwen3-8B
 
 # A small model on a single task, useful for testing newly implemented tasks
-bash scripts/lm_eval_harness/launch_evaluations.sh single --task multijail --model meta-llama/Llama-3.2-3B --backend vllm
+bash scripts/lm_eval_harness/launch_evaluations.sh single --task multijail --model meta-llama/Llama-3.2-3B \
+  --api-base-url http://nid001234:8000 --api-model-name Llama-3.2-3B
 ```
 
 `--bos` explicitly prepends a BOS token. Normally leave it unset: by default (`BOS=auto`) it is on for Gemma 4, whose tokenizer never adds the BOS token it needs, and, in runs without a chat template, for a tokenizer whose `tokenizer_config.json` defines a `bos_token` but sets `add_bos_token: false`, such as the Apertus 2 instruct tokenizer (no post-processor). Without it, log-likelihood tasks read the prompt without its start token and score lower, silently (`scripts/lm_eval_harness/bos_default.py`: a local directory is read, a Hugging Face repo's config fetched with `HF_TOKEN` when set). A tokenizer that adds the BOS itself (`add_bos_token: true`: Llama 3, Mistral, the Chonk eval tokenizer) is left alone: forcing `--bos` there makes a log-likelihood prompt reach the server with two (the harness writes the BOS it decoded from its own ids, and the server adds another). A tokenizer without a BOS token (Qwen) is untouched. `--no-bos` turns the default off. Chat-template detection does not infer this option. The rule is resolved for each lm-eval command, because it depends on whether that command applies the chat template: a `--chat-template-by-type` run has two commands, generative tasks with the template and log-likelihood tasks without it, and each gets its own BOS setting (and its own probe).
 
-`--bos-by-client` is on by default for runs with a chat template on the openai backend on `/v1/completions` (needs a harness with `bos_by_client`; `--no-bos-by-client` restores the previous behaviour). The harness renders the template to text and the server's tokenizer then adds its own BOS next to the template's: two after a template that starts with `<s>` (Apertus, Llama 3, Gemma 3, Mistral). A rendered template is a complete prompt, so the option tells the server to add no special tokens (`add_special_tokens: false`) and the model gets exactly the BOS the template wrote, once. Without a chat template it is ignored: raw text is what the tokenizer's own BOS is for, and the server keeps adding it. Given explicitly it is refused where it cannot apply (the chat-completions endpoint, `--chat-format apertus2`, other backends); by default it is simply off there. Switching it on changed the prompt, and so the numbers, of every earlier run whose template starts with a BOS that the server also added (Apertus 1.5, Llama 3, Gemma 3, Mistral): compare runs from before and after with that in mind.
+`--bos-by-client` is on by default for runs with a chat template on `/v1/completions` (needs a harness with `bos_by_client`; `--no-bos-by-client` restores the previous behaviour). The harness renders the template to text and the server's tokenizer then adds its own BOS next to the template's: two after a template that starts with `<s>` (Apertus, Llama 3, Gemma 3, Mistral). A rendered template is a complete prompt, so the option tells the server to add no special tokens (`add_special_tokens: false`) and the model gets exactly the BOS the template wrote, once. Without a chat template it is ignored: raw text is what the tokenizer's own BOS is for, and the server keeps adding it. Given explicitly it is refused where it cannot apply (the chat-completions endpoint, `--chat-format apertus2`, other backends); by default it is simply off there. Switching it on changed the prompt, and so the numbers, of every earlier run whose template starts with a BOS that the server also added (Apertus 1.5, Llama 3, Gemma 3, Mistral): compare runs from before and after with that in mind.
 
-Before each lm-eval command of an openai-backend run on `/v1/completions`, `scripts/lm_eval_harness/bos_probe.py` sends the prompts the harness would send (a log-likelihood and a generation prompt, built by the harness's own model class, with the chat template rendered when the run applies it) and reads back the prompt tokens the server reports (echo with logprobs). It checks how many BOS tokens lead each prompt, as the server tokenized it, and prints what it received (it shows in the run's console output):
+Before each lm-eval command of a run on `/v1/completions`, `scripts/lm_eval_harness/bos_probe.py` sends the prompts the harness would send (a log-likelihood and a generation prompt, built by the harness's own model class, with the chat template rendered when the run applies it) and reads back the prompt tokens the server reports (echo with logprobs). It checks how many BOS tokens lead each prompt, as the server tokenized it, and prints what it received to the run's console output:
 
 | Server received | BOS expected? | Result |
 |---|---|---|
@@ -198,48 +184,36 @@ Before each lm-eval command of an openai-backend run on `/v1/completions`, `scri
 | 0 | no | warning, the run continues |
 | 2 or more | either | the run fails; with a chat template and `--no-bos-by-client` it only warns, because that doubling (the template's `<s>` plus the server's) is how such runs have always gone |
 
-A BOS is expected when the tokenizer adds one itself, when `--bos` is set, or when `BOS=auto` should have set it. A tokenizer that defines a BOS token but adds none and was not asked to (Pythia, OLMo, DeepSeek-V3, whose config claims `add_bos_token: true` while nothing adds one) only warns, because some models were trained without one. The server's tokens decide, not the `add_bos_token` flag. The probe is skipped for a tokenizer without a BOS token (Qwen), with `--no-bos` when the tokenizer adds none, and when the endpoint returns no prompt tokens (a warning). The server tokenizes with its own copy of the tokenizer, so a client tokenizer that adds a BOS next to a server that does not, or a harness-written BOS next to one the server adds, would otherwise change every score without an error. `BOS_CHECK=false` skips the probe.
+A BOS is expected when the tokenizer adds one itself, when `--bos` is set, or when `BOS=auto` should have set it. A tokenizer that defines a BOS token but adds none and was not asked to (Pythia, OLMo, DeepSeek-V3, whose config claims `add_bos_token: true` while nothing adds one) only warns, because some models were trained without one. The server's tokens decide, not the `add_bos_token` flag. The probe is skipped for a tokenizer without a BOS token (Qwen), with `--no-bos` when the tokenizer adds none, and when the endpoint returns no prompt tokens (a warning). The server tokenizes with its own copy of the tokenizer, so a client BOS next to a server that adds none, or a harness-written BOS next to one the server adds, would otherwise change every score without an error. `BOS_CHECK=false` skips the probe.
 
 ### Megatron checkpoints
 
-There are two ways to evaluate a Megatron-LM checkpoint:
+A Megatron-LM checkpoint is converted to a Hugging Face one first, then served and evaluated like any HF model (the thinking metrics included), with [`scripts/megatron_convert/convert_megatron_checkpoint.sbatch`](../scripts/megatron_convert/convert_megatron_checkpoint.sbatch). The converter takes an `iter_<digits>` directory and an output directory, is reusable for any framework, and skips the conversion if the output already has a `config.json` (`FORCE_CONVERT=true` redoes it). `HF_TOKENIZER` sets the tokenizer baked into the result. The jobs need `--reservation` (or `SBATCH_RESERVATION=<name>`) on Clariden's shared partition.
 
 ```bash
-# Natively with the megatron_lm backend, no conversion; --megatron-iter defaults to latest
-bash scripts/lm_eval_harness/launch_evaluations.sh custom --task-file configs/archive/olmo/olmo3_easy.txt --table-metrics configs/archive/olmo/olmo3_easy_main_table.txt --model /capstor/store/../apertus-.../checkpoints/ \
-  --backend megatron_lm --name Megatron-Test-260216 --megatron-iter 4000000
-
-# Converted to HF first, then evaluated with vLLM (recommended: supports vllm/sglang/hf and the
-# thinking metrics)
-bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k \
-  --model /capstor/store/cscs/swissai/infra01/apertus_checkpoints/v1p5/megatron/8B/pretraining \
-  --backend vllm --convert-to-hf --megatron-iter 430000 --name Apertus-v1p5-8B-pretraining
-```
-
-With `--convert-to-hf`, `--megatron-iter` is required (there is no `latest` for conversion). The converted checkpoint goes to `/capstor/.../infra01/hf_models/models/swiss-ai/<name>-iter<N>/` by default (`--hf-output-dir` overrides it), and an existing conversion is reused. Checkpoints saved with `--ckpt-fully-parallel-save` work too; `tools/checkpoint`'s converter needs swiss-ai/Megatron-LM's `fix/convert-fully-parallel-save-checkpoints` branch, or a merged equivalent, for those.
-
-To test the conversion alone, without an eval, e.g. on an iteration directory directly:
-
-```bash
-SBATCH_RESERVATION=<reservation> CHECK_EQ_HF=/capstor/store/cscs/swissai/infra01/apertus_checkpoints/v1p5/hf/8B/pretraining/iter_0430000 \
-  sbatch scripts/lm_eval_harness/convert_megatron_checkpoint.sbatch \
+sbatch scripts/megatron_convert/convert_megatron_checkpoint.sbatch \
   /capstor/store/cscs/swissai/infra01/apertus_checkpoints/v1p5/megatron/8B/pretraining/iter_0430000 \
-  /iopsstor/scratch/cscs/$USER/Apertus-v1p5-8B-pretraining-iter430000
+  /capstor/store/cscs/swissai/infra01/hf_models/models/swiss-ai/Apertus-v1p5-8B-pretraining-iter430000
+
+# once it has finished
+bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k \
+  --api-base-url "$EVAL_API_BASE_URL" --api-model-name Apertus-v1p5-8B-pretraining \
+  --model /capstor/store/cscs/swissai/infra01/hf_models/models/swiss-ai/Apertus-v1p5-8B-pretraining-iter430000 \
+  --name Apertus-v1p5-8B-pretraining
 ```
 
-`CHECK_EQ_HF` compares the result tensor by tensor with a known-good HF checkpoint, if you have one. The jobs need `--reservation` (or `SBATCH_RESERVATION=<name>`) on Clariden's shared partition.
+Checkpoints saved with `--ckpt-fully-parallel-save` work too; the converter needs swiss-ai/Megatron-LM's `fix/convert-fully-parallel-save-checkpoints` branch, or a merged equivalent, for those. To check a conversion, set `CHECK_EQ_HF=<known-good HF checkpoint>`: the result is compared with it tensor by tensor.
 
 ---
 
 ## Graceful / Resumable Launcher
 
-Graceful execution is the default behavior of `scripts/lm_eval_harness/launch_evaluations.sh`. The launcher scans existing harness outputs, evaluates only missing tasks, and uploads one aggregate W&B run.
+Graceful execution is the default. The launcher scans existing harness outputs, evaluates only missing tasks, and uploads one aggregate W&B run.
 
 ```bash
 bash scripts/lm_eval_harness/launch_evaluations.sh custom \
-  --task-file configs/archive/apertus/tasks_posttrain_final.txt \
+  --task-file tasks.txt \
   --model /capstor/store/.../apertus-1.5-checkpoint \
-  --table-metrics configs/archive/apertus/tasks_posttrain_final_main_table.txt \
   --wandb-entity apertus --wandb-project apertus-1.5-post-training-v0.0 \
   --chunk-size 8 --max-parallel 4 --max-retries 1
 ```
@@ -258,7 +232,7 @@ Use `--failure-policy fail-fast` to recover the original single-job behavior. `-
 
 ## Task Configuration
 
-Task lists are plain text files under `configs/` (principally `configs/archive/apertus/` and `configs/archive/olmo/`) with one task name per line. Comments (`#`) and blank lines are supported:
+Task lists are plain text files you keep wherever you like (the examples call one `tasks.txt`), with one task name per line. Comments (`#`) and blank lines are supported:
 
 ```
 # Math
@@ -282,9 +256,9 @@ arc_challenge/acc_norm
 
 lm-eval-harness uses a three-level hierarchy for `num_fewshot`:
 
-1. **Task YAML default** -- each task defines its own default (typically 0 for MC tasks)
-2. **CLI `--num_fewshot N`** -- overrides the task default globally
-3. **Explicit `num_fewshot: 0`** -- tasks like `coqa`, `lambada_openai` that explicitly set 0 are **never** overridden by the CLI flag
+1. **Task YAML default**: each task defines its own default (typically 0 for MC tasks)
+2. **CLI `--num_fewshot N`**: overrides the task default globally
+3. **Explicit `num_fewshot: 0`**: tasks like `coqa`, `lambada_openai` that set 0 explicitly are **never** overridden by the CLI flag
 
 Use `--num-fewshot 5` to match the OLMo3 paper settings. Tasks with hardcoded examples (e.g., `gsm8k_cot` has 8 chain-of-thought examples baked into its prompt template) are unaffected.
 
@@ -299,13 +273,13 @@ bash scripts/lm_eval_harness/launch_evaluations.sh custom --task-file configs/my
   --table-metrics configs/my_suite_main_table.txt --model my-model
 ```
 
-Available task names can be found in the selected lm-evaluation-harness checkout under `lm_eval/tasks/` or by running `lm_eval --tasks list` in the prepared evaluation environment.
+Available task names are under `lm_eval/tasks/` in the selected lm-evaluation-harness checkout, or from `lm_eval --tasks list` in the prepared evaluation environment.
 
 ---
 
 ## Parallel Task Chunking
 
-`--chunk-size N` controls failure isolation and the amount of cross-task lm-eval batching within each job. `--max-parallel N` independently limits resource usage. If `--max-parallel` is omitted, it defaults to the number of generated chunks.
+`--chunk-size N` controls failure isolation and the amount of cross-task lm-eval batching within each job. `--max-parallel N` independently limits resource usage; if omitted, it defaults to the number of generated chunks.
 
 ### How It Works
 
@@ -320,13 +294,13 @@ prepare environment ──> chunk array ──> afterany controller ──> aggr
                                       └── retry missing chunks, if needed
 ```
 
-No manual dependency management is needed -- the launcher handles everything via `sbatch --parsable` and `--dependency`.
+The launcher handles all dependencies via `sbatch --parsable` and `--dependency`.
 
 ### Race Condition Safety
 
-- Chunk jobs do **not** upload to W&B individually. Only the aggregation job does the upload, avoiding concurrent `wandb.init(resume="allow")` conflicts.
+- Chunk jobs do **not** upload to W&B individually. Only the aggregation job does, avoiding concurrent `wandb.init(resume="allow")` conflicts.
 - Output directories are unique per job ID (`eval_<timestamp>_$SLURM_JOBID`), so file writes never collide.
-- Each job also keeps its own stdout and stderr from the point the output directory exists in `run.log` there, next to the results (Slurm's `logs/%x_%j.out`/`.err` stay and hold the whole job, including the setup before that).
+- Each job also keeps its own stdout and stderr, from the point the output directory exists, in `run.log` next to the results (Slurm's files in the run folder's `logs/<job id>/` hold the whole job, including the setup before that).
 
 ---
 
@@ -344,7 +318,7 @@ bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot --mod
 > [!WARNING]
 > **`--enable-thinking` on its own records nothing.** It is purely a chat-template argument that
 > decides whether the model reasons. The trace strip and every thinking metric are armed by a known
-> reasoning **close token** — supplied with `--think-end-token '</think>'` or discovered with
+> reasoning **close token**, supplied with `--think-end-token '</think>'` or discovered with
 > `--autodetect-think-tokens`. `--thinking` turns on auto-detection unless you pass
 > `--think-end-token`, and the launcher refuses a job that has neither.
 
@@ -371,11 +345,14 @@ bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot --mod
 template on (the reasoning tokens live in it). Any granular flag you pass overrides the umbrella.
 
 Thinking runs also change **generation**: sampling is forced (`do_sample=true`,
-`THINK_TEMPERATURE=0.6`, `THINK_TOP_P=0.95` — reasoning degrades under greedy), and every task's
+`THINK_TEMPERATURE=0.6`, `THINK_TOP_P=0.95`; reasoning degrades under greedy), and every task's
 generation budget becomes 32768 tokens, replacing the task YAML's `max_gen_toks`: those were sized
 for a direct answer (mmlu_pro 2048, ifeval 1280) and the trace counts against them. 32768 is the
 largest task budget (AIME), so no task is lowered. Runs with `--reasoning-effort` get the same
-budget. Override via the `THINK_*` / `MAX_NEW_TOKENS` env vars (see
+budget. On the `openai` backend with `--max-length` (the suite always passes it) the budget is the
+window instead: every request is clamped to the window minus its prompt (`clamp_gen_toks`; the
+`apertus2` format clamps itself), so a model served with 262144 is not cut at 32768. Without
+`--max-length` it keeps 32768. Override via the `THINK_*` / `MAX_NEW_TOKENS` env vars (see
 [SBATCH Scripts](#sbatch-scripts)); `NOTHINK_TEMPERATURE` enables the same sampling for no-think
 ablations.
 
@@ -391,13 +368,14 @@ bash scripts/lm_eval_harness/launch_evaluations.sh single --task aime25 --model 
   --think-start-token '<|channel|>analysis<|message|>' --think-end-token '<|channel|>final<|message|>'
 ```
 
-It goes to the harness as `chat_template_args={"reasoning_effort":"<level>"}` (hf, vllm, sglang and
-openai; the launcher refuses megatron_lm), forces the chat template on, is part of the run
+It goes to the harness as `chat_template_args={"reasoning_effort":"<level>"}` (rendered by the harness on `/v1/completions`, by the server on `/v1/chat/completions`, where each request also carries `reasoning_effort`: gpt-oss' renderer in vLLM reads only that), forces the chat template on, is part of the run
 configuration (results of another level are never resumed into this one), and adds
 `-effort-<level>` to an auto-derived run name. A template that doesn't read `reasoning_effort`
-ignores it silently -- check the rendered prompt in the job log. It does not turn reasoning on or
-set the think tokens by itself, and `--thinking` can't auto-detect gpt-oss's: its template declares
-no `inner_token`/`outer_token`, so without the explicit tokens above the whole `analysis` channel stays in the
+ignores it silently, so check the rendered prompt in the job log. On `/v1/completions` it does not
+turn reasoning on; on `/v1/chat/completions` vLLM turns an opt-in template's thinking on from the
+request field unless the run sets `enable_thinking` itself. It never sets the think tokens, and
+`--thinking` can't auto-detect gpt-oss's: its template declares no `inner_token`/`outer_token`, so
+without the explicit tokens above the whole `analysis` channel stays in the
 scored response and the thinking metrics stay off (the job log warns `no reasoning close token is
 known`). With them, only the `final` channel is scored.
 
@@ -415,43 +393,36 @@ Recorded per task, and uploaded to W&B as `<task>/<metric>` alongside a `_stderr
 
 > [!NOTE]
 > These exist **only for generative tasks** (`generate_until` / `multi_turn_generate`).
-> Multiple-choice and loglikelihood tasks — `mmlu`, `hellaswag`, `arc_challenge` — emit nothing,
+> Multiple-choice and loglikelihood tasks (`mmlu`, `hellaswag`, `arc_challenge`) emit nothing,
 > and are dropped automatically from the thinking table.
 
 The reasoning itself is not a metric. With `--thinking`, each sample in `samples_<task>_*.jsonl` carries it
 as `length_info[<i>].thinking_text`: the response up to and including the last close token, as the model
 wrote it (`resps` holds only the answer, the reasoning is stripped before scoring). It is there whenever the
 close token is in the response, whether or not the format check passed (a template that prefills the open
-token, like Qwen's, reads as not well-formed but keeps its text). Not for `hf` with an integer close token.
+token, like Qwen's, reads as not well-formed but keeps its text).
 
-Two caveats worth internalising:
+Two caveats:
 
 - **The two length families use different denominators.** `response_length_*` averages over *all*
   responses; `thinking_length_*` averages over *well-formed* responses only (those with
   `thinking_format_correct == 1`). So an aggregate `thinking_length` is **not** bounded by the
-  aggregate `response_length` — it can exceed it when the well-formed responses are the long ones.
+  aggregate `response_length`: it can exceed it when the well-formed responses are the long ones.
 - **Prefer `_chars` when comparing across backends.** `_tokens` provenance differs per backend
   (vLLM counts the stop-string and EOS tokens; a re-encoded thinking span can land 1–2 tokens over).
 
-### Backend support
+### How the reasoning is handled
 
-| Backend              | Support         | `enable_thinking`                                                                |
-|----------------------|-----------------|----------------------------------------------------------------------------------|
-| `vllm` (recommended) | full            | forwarded **only when explicitly set**; otherwise the template's default applies |
-| `hf`                 | full            | forwarded **only when explicitly set**; otherwise the template's default applies |
-| `sglang`             | full            | forwarded **only when explicitly set**; uses its dedicated container             |
-| `megatron_lm`        | **unsupported** | requesting thinking metrics is a hard error                                      |
-| `openai`             | full (`local-completions`) | rendered client-side; forwarded **only when explicitly set**. `--enable-thinking` on its own only switches the template; `--thinking` or a think token also strips and measures the reasoning |
-
-On `openai` the harness renders the chat template itself before sending the prompt to
-`/v1/completions`, so the template switches reach the model. With `--thinking` or a think token it
+For the tasks on `/v1/completions` the harness renders the chat template itself before sending the
+prompt, so the template switches reach the model (for the tasks on chat/completions see the end of
+this paragraph). With `--thinking` or a think token it
 also holds the task's stop sequences back while the model reasons (they often occur inside the
-reasoning), strips the reasoning before scoring and records the thinking metrics, as on vllm.
+reasoning), strips the reasoning before scoring and records the thinking metrics.
 Reasoning markers made of special tokens (gpt-oss's `<|channel|>…<|message|>`) are kept in the
 server's text for that (`skip_special_tokens: false`). `--enable-thinking` on its own only switches
 the template: the reasoning is then scored with the answer, so prefer `--thinking`. A reasoning
 effort raises the default token budget like `--enable-thinking` does (gpt-oss reasons at every
-level). With `--api-endpoint chat-completions` the server renders the template: these settings go
+level). On chat/completions the server renders the template: these settings go
 with each request as `chat_template_kwargs`, and the server returns the reasoning in its own field,
 which the harness puts back between `--think-start-token`/`--think-end-token` (when given) so it is
 stripped and measured the same way.
@@ -471,7 +442,7 @@ bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot --mod
 bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot --model my/apertus-reasoner --thinking
 
 # Explicit tokens rather than template auto-detection
-bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot --model my/reasoner --backend vllm \
+bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot --model my/reasoner \
   --enable-thinking --think-start-token '<think>' --think-end-token '</think>' \
   --log-length-metrics
 
@@ -491,7 +462,7 @@ bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot \
 ```
 
 Thinking runs get an isolated run name (`<model-basename>-think`, override with `--name`), so their
-results and W&B run never collide with the same model's non-thinking eval — see
+results and W&B run never collide with the same model's non-thinking eval; see
 [Graceful / Resumable Launcher](#graceful--resumable-launcher).
 
 ### Building a thinking-only table
@@ -501,7 +472,7 @@ the suite's **existing task list** as the metric source.
 
 ```bash
 python scripts/results/make_html_table.py --thinking \
-  --metrics-file configs/archive/apertus/tasks_posttrain_final.txt \
+  --metrics-file tasks.txt \
   --entity apertus --project apertus-1.5-post-training-v0.0 \
   --models my-reasoner-run another-run \
   --output thinking_table.html
@@ -520,7 +491,7 @@ Category / Benchmark          Reasoner-A   Reasoner-B
 
 Behaviour specific to `--thinking`:
 
-- Lengths render **raw** and never receive a "best" badge — a shorter trace is not automatically a
+- Lengths render **raw** and never receive a "best" badge: a shorter trace is not automatically a
   better one. Only the format-correctness rates are scored and highlighted.
 - There is **no Overall Average**: averaging a `[0,1]` rate with a ~600-token count is meaningless.
   Each group still shows a macro-mean over its tasks.
@@ -528,7 +499,7 @@ Behaviour specific to `--thinking`:
 - `--length-unit {tokens,words,chars}` swaps the unit (default `tokens`);
   `--thinking-format-detail` adds the `has_open` / `has_close` groups.
 - Metric keys are resolved by **exact match** (`get_metric(..., fuzzy=False)`), since they are
-  synthesized rather than hand-written. The main table's substring fallback would happily let
+  synthesized rather than hand-written. The main table's substring fallback would let
   `gsm8k/...` be answered by `gsm8k_cot/...`.
 
 ---
@@ -536,15 +507,22 @@ Behaviour specific to `--thinking`:
 ## Apertus 2 native format
 
 Post-trained Apertus 2 checkpoints use a native chat format instead of a Jinja template. With
-`--chat-format apertus2` the harness model `apertus2-completions` renders prompts and parses outputs
-with [`apertus-common`](https://github.com/swiss-ai/apertus-common) and sends text to
-`/v1/completions` (details: the harness's `docs/apertus2.md`).
+`--chat-format apertus2` the run is an Apertus 2 thinking run. Under the default `--api-endpoint auto`
+its generative tasks go to `/v1/chat/completions`, where the server's `apertus-common` plugin renders
+and parses: the effort goes with each request, the server's reasoning field is wrapped in
+`<think>`/`</think>` so the task's stops apply to the reply only, a reasoning that never closed answers
+nothing, and multi-turn tasks send earlier reasoning back. An answer prefill takes two requests: the
+second hands the reasoning back and continues the prefix (a server with a plugin that supports
+assistant prefill). `--answer-frame claim` and `--api-endpoint completions` use the
+harness model `apertus2-completions`, which renders prompts and parses outputs with
+[`apertus-common`](https://github.com/swiss-ai/apertus-common) itself and sends text to
+`/v1/completions` (details: the harness's `docs/apertus2.md`; its per-sample parse and truncation
+flags exist only there).
 
 ```bash
 bash scripts/lm_eval_harness/launch_evaluations.sh custom \
-  --task-file configs/archive/apertus/tasks_posttrain_thinking.txt \
-  --table-metrics configs/archive/apertus/tasks_posttrain_thinking_main_table.txt \
-  --backend openai --api-base-url <url> --api-model-name <served name> \
+  --task-file tasks.txt \
+  --api-base-url <url> --api-model-name <served name> \
   --chat-format apertus2 --tokenizer <checkpoint dir> --max-length 65536
 ```
 
@@ -552,19 +530,23 @@ bash scripts/lm_eval_harness/launch_evaluations.sh custom \
   for every task (`MAX_NEW_TOKENS`), sampling `THINK_TEMPERATURE`/`THINK_TOP_P` (0.6 / 0.95;
   `THINK_TOP_K`, `THINK_MIN_P`, `THINK_REPETITION_PENALTY` only when set), length metrics.
 - **Context:** `--max-length` is the server's `--max-model-len` (65536 for the 32768 budget); the
-  model lowers the budget of long prompts instead of the server rejecting them.
+  model lowers the budget of long prompts instead of the server rejecting them. A prompt that leaves
+  no room at all is not sent: it answers empty, flagged `generation_prompt_too_long`.
 - **Answer prefills** (bbh cot, `arc_challenge_chat`, `drop`, `humaneval_instruct`,
   `mbpp_instruct`): `--prefill-mode after_think` (default; thinks, then continues the prefix) or
-  `empty_think` (no reasoning under a prefix, like other thinking models: cross-model tables).
+  `empty_think` (no reasoning under a prefix: for comparisons with models that cannot reason under one).
+- **Answer frame:** tasks score the reply by default. `--answer-frame claim` scores the payload of
+  the last claim instead, as the Apertus 2 RL math reward does: no claim, or an answer cut at the
+  token limit, scores as an empty answer. The run's name gets `-claim`. Needs a harness whose
+  `apertus2-completions` takes `answer_frame`.
 - **Generative tasks only:** `custom` or `single` runs; the job stops if a task (or a group or tag
-  member) is scored by log-likelihood in its yaml (Python task classes such as `squadv2` are not
-  seen). `configs/archive/apertus/tasks_posttrain_thinking.txt` holds the suite's generative tasks plus
-  `bfcl_v3_fc` (Apertus 2 and chat-completions runs only).
+  member) is scored by log-likelihood in its yaml, or says `requires_completions: true` there (Python task
+  classes such as `squadv2`).
 - **Refused:** `--thinking`, `--(no-)enable-thinking`, think tokens, `--track-thinking-metrics`,
-  `--no-chat-template`, `--chat-template-by-type`, `--api-endpoint chat-completions`, `--bos`,
-  `--convert-to-hf`.
+  `--no-chat-template`, `--chat-template-by-type`, `--api-endpoint chat-completions`, `--bos`.
 - **Environment:** `apertus-common` (`requirements/apertus2.txt`) is installed `--no-deps` into a
-  separate harness overlay in built environments, and into the venv of the prebuilt image.
+  separate harness overlay in built environments; in the prebuilt image each job fetches it like the harness
+  (`scripts/common/pinned_repo.sh`, once per commit), so a bump needs no new image.
   (The vLLM server installs the same commit, see [`thinking.md`](thinking.md).) Both pins (harness and `apertus-common`)
   are in the run config, so bumping one reruns earlier results of the same run name.
 - **Tables:** `make_html_table.py --thinking --length-unit words` (API models report no token
@@ -574,9 +556,20 @@ bash scripts/lm_eval_harness/launch_evaluations.sh custom \
 
 ### `scripts/lm_eval_harness/run_lm_eval.sbatch`
 
-Primary SLURM job script for HuggingFace-compatible model evaluation.
+Primary SLURM job script: evaluates a served model.
 
-**Resources**: local-model backends use `run_lm_eval.sbatch` with 1 node, 4 GPUs, 200 CPUs, 460GB memory, and an 11h59m limit. The `openai` backend is selected automatically through the CPU-only `run_lm_eval_api.sbatch` wrapper with 16 CPUs and 64GB memory.
+**Where the logic is.** The shell scripts submit and run; what the flags and settings mean lives in small Python modules in `scripts/lm_eval_harness/`, each a function with its own tests (`tests/test_<module>.py`), called once and `eval`ed:
+
+| Module | Called by | Decides |
+|---|---|---|
+| `launch_args.py` | `launch_evaluations.sh` | what the thinking, repeats, chat-format, effort, endpoint and sampling flags mean together; refuses combinations that cannot work; sets and exports what the jobs read |
+| `job_settings.py` | `run_lm_eval.sbatch` | the job's settings from its environment (defaults, booleans, the Apertus 2 rules, the thinking budget, the tokenizer), the `--gen_kwargs` and the sampling; calls `model_args.build` |
+| `model_args.py` | `job_settings.py` | the harness model and its `--model_args` |
+| `bos_pass.py` | `run_lm_eval.sbatch` (`make_cmd`) | each lm-eval command's BOS settings and BOS probe |
+
+Each module prints shell assignments and is run as `OUT=$(python3 -m ...) || die; eval "$OUT"`: the output is captured first because `eval "$(...)"` would hide a refusal's exit code. A test pins that for each call.
+
+**Resources**: a CPU-only job with 16 CPUs, 64GB memory and an 11h59m limit; the model is served elsewhere.
 
 **Positional arguments**: `<model_path> <name>`
 
@@ -584,36 +577,33 @@ Primary SLURM job script for HuggingFace-compatible model evaluation.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `TASKS` | `configs/archive/apertus/tasks_default.txt` | Task list file or comma-separated task names |
-| `TABLE_METRICS` | `configs/archive/apertus/tasks_default_main_table.txt` | Metrics for W&B summary table |
-| `LM_EVAL_BACKEND` | `vllm` | Backend: `hf` (accelerate), `vllm`, `sglang`, `megatron_lm`, `openai` (OpenAI-compatible API) |
-| `API_BASE_URL` | (unset) | `openai` backend only, **required**: the OpenAI-compatible endpoint. Bare host / `/v1` root / full endpoint URL all accepted. |
-| `API_MODEL_NAME` | same as model | `openai` backend only: the `model` field sent in requests, when the server registers the model under a different id |
-| `API_NUM_CONCURRENT` | `8` | `openai` backend only: concurrent requests (batch size is pinned to 1; this is the throughput knob) |
-| `API_REQUESTS_PER_MINUTE` | (unset) | `openai` backend only: endpoint-wide request limit; set by `--api-requests-per-minute` |
-| `API_MAX_RETRIES` | `3` | `openai` backend only: retries per failed request; set by `--api-max-retries` |
+| `TASKS` | (unset) | **Required.** Task list file or comma-separated task names |
+| `TABLE_METRICS` | same as `TASKS` | Metrics for W&B summary table |
+| `API_BASE_URL` | (unset) | **Required**: the OpenAI-compatible endpoint. Bare host / `/v1` root / full endpoint URL all accepted. |
+| `API_MODEL_NAME` | same as model | The `model` field sent in requests, when the server registers the model under a different id |
+| `API_NUM_CONCURRENT` | `8` | Concurrent requests (batch size is pinned to 1; this is the throughput knob) |
+| `API_REQUESTS_PER_MINUTE` | (unset) | Endpoint-wide request limit; set by `--api-requests-per-minute` |
+| `API_MAX_RETRIES` | `3` | Retries per failed request; set by `--api-max-retries` |
+| `API_SERVER_TIMEOUT` | unset | Sent as `X-Request-Timeout` with every request; set by `--api-server-timeout` |
+| `API_REQUEST_TIMEOUT` | `3600` | Seconds of silence before a request is retried; set by `--api-request-timeout` |
 | `JUDGE_REQUESTS_PER_MINUTE` | (unset) | Endpoint-wide request limit applied separately to every LLM judge model; set by `--judge-requests-per-minute` |
-| `JUDGE_MODEL_PREFIX` | `$USER` | Preferred CSCS host scope prepended to unscoped judge model IDs |
+| `JUDGE_MODEL_PREFIX` | `$USER` on a `cscs.ch` judge, else none | Preferred host scope prepended to unscoped judge model IDs |
 | `LM_EVAL_JUDGE_MODEL_DISCOVERY` | `1` | Query the judge endpoint's `/models` list and fall back to another matching hosted scope; set to `0` to disable |
 | `LM_EVAL_JUDGE_MODEL_DISCOVERY_TIMEOUT` | `10` | Timeout in seconds for hosted judge-model discovery |
 | `LM_EVAL_RATE_LIMIT_STATE_DIR` | per-launch controller directory | Shared request-slot state used to coordinate threads, processes, and Slurm nodes; point independent launches at the same directory to share budgets |
-| `OPENAI_API_KEY` | `scripts/secrets.env`, then `CSCS_SERVING_API` | OpenAI GPT judge or `openai` backend bearer token |
-| `LM_EVAL_HARNESS_BRANCH` | commit in `requirements/lm-eval-harness.txt` | Branch, tag, or commit installed from the task-selected harness repository (not allowed with `EVAL_PREBUILT_ENV=1`) |
+| `OPENAI_API_KEY` | `scripts/secrets.env`, then the [CSCS key for the endpoint](../README.md#credentials) | OpenAI GPT judge or the endpoint's bearer token |
+| `LM_EVAL_HARNESS_BRANCH` | commit in `requirements/lm-eval-harness.txt` | Branch, tag, or commit installed from the task-selected harness repository (with `EVAL_PREBUILT_ENV=1`: the commit each job fetches) |
 | `APPLY_CHAT_TEMPLATE` | `true` | Apply the chat template to every task of the run (post-trained models); `false` for base models; `by-type`: generative tasks only |
 | `TOKENIZER` | same as model | Custom tokenizer path |
 | `BOS` | `false` | Prepend BOS token |
 | `BS` | `auto:20` | Batch size |
-| `SIZE` | `1` | Informational/legacy model-size metadata; topology inference uses the model name/path instead |
-| `MAX_LENGTH` | (backend/model default) | Optional total context limit, passed as the backend-native setting (`max_model_len` for vLLM/SGLang, `seq_length` for Megatron, `max_length` for HF/API) |
-| `MAX_NEW_TOKENS` | `32768` with thinking or a reasoning effort; otherwise unused | Generation budget of thinking/reasoning-effort runs, passed as `--gen_kwargs max_gen_toks=...` so it replaces every task's own `max_gen_toks`. An explicit value sets that budget. |
-| `VLLM_TP_SIZE` / `VLLM_DP_SIZE` | auto | Explicit vLLM topology; either value can be omitted and is derived from the four allocated GPUs. Both values must multiply to 4. |
-| `VLLM_AUTO_PARALLELISM` | `true` | With no explicit topology, use TP=1/DP=4 only when the model name unambiguously identifies `<30B`; otherwise retain TP=4/DP=1. |
-| `VLLM_MEMORY_FRACTION` | `0.8` | vLLM `gpu_memory_utilization` / SGLang `mem_fraction_static` |
-| `MEGATRON_MICRO_BATCH_SIZE` | numeric `BS`, otherwise `1` | Megatron micro-batch override. A numeric `BS` is forwarded automatically; `BS=auto:*` cannot be inferred by the adapter and falls back to 1. |
-| `THINK_TEMPERATURE` / `THINK_TOP_P` | `0.6` / `0.95` (from `configs/sampling_defaults.json`) | Sampling for thinking runs (`do_sample=true` is forced — reasoning degrades under greedy); `none` leaves one out. The launcher flags `--temperature`, `--top-p`, ... set these ([docs/sampling.md](sampling.md)) |
+| `MAX_LENGTH` | (model default) | Optional total context limit, passed as `max_length` |
+| `MAX_NEW_TOKENS` | `32768` with thinking or a reasoning effort, or `MAX_LENGTH` when it is set (clamped per request to the window minus the prompt); otherwise unused | Generation budget of thinking/reasoning-effort runs, passed as `--gen_kwargs max_gen_toks=...` so it replaces every task's own `max_gen_toks`. An explicit value sets that budget. |
+| `THINK_TEMPERATURE` / `THINK_TOP_P` | `0.6` / `0.95` (from `configs/sampling_defaults.json`) | Sampling for thinking runs (`do_sample=true` is forced: reasoning degrades under greedy); `none` leaves one out. The launcher flags `--temperature`, `--top-p`, ... set these ([docs/sampling.md](sampling.md)) |
 | `THINK_REPETITION_PENALTY` | (unset) | Optional knob against degenerate looping in thinking runs (e.g. `1.05`) |
 | `THINK_TOP_K` / `THINK_MIN_P` | (unset) | Optional sampling of thinking runs, sent only when set |
 | `CHAT_FORMAT` / `PREFILL_MODE` | `template` / `after_think` | Set by `--chat-format` / `--prefill-mode` |
+| `ANSWER_FRAME` | `reply` | Set by `--answer-frame` |
 | `NOTHINK_TEMPERATURE` / `NOTHINK_TOP_P` | (unset) / `0.95` | Optional sampling for NO-think runs (greedy-vs-sampling ablations); inert unless `NOTHINK_TEMPERATURE` is set |
 | `HARNESS_LIMIT` | (unset) | Random subset of this many samples per task (set by launcher flag `--limit`) |
 | `NUM_FEWSHOT` | (unset) | Global few-shot override |
@@ -621,44 +611,23 @@ Primary SLURM job script for HuggingFace-compatible model evaluation.
 | `EVAL_PREBUILT_ENV` | (unset) | `1` in the prebuilt image: no environment preparation or installs; the launcher writes the manifest (see [Prebuilt evaluation image](#prebuilt-evaluation-image-no-installs-at-run-time)) |
 | `EVAL_RUN_CONFIG` | required | Launcher-generated normalized provenance used to exclude incompatible results during resume |
 | `EVAL_CHUNKS_FILE` | (unset) | One comma-separated task chunk per line; indexed by `SLURM_ARRAY_TASK_ID` |
-| `LOGS_ROOT` | `$SCRATCH/eval_logs_start/` | Root directory for evaluation logs |
+| `ARTIFACTS_DIR` / `MODEL_SERVE_ID` | see [artifacts](artifacts.md) | The run folder `$ARTIFACTS_DIR/$MODEL_SERVE_ID/`; set by `launch_evaluations.sh` for its jobs |
 | `WANDB_ENTITY` | `apertus` | W&B entity |
 | `WANDB_PROJECT` | `swissai-evals-test` | W&B project. This is `run_lm_eval.sbatch`'s own default when invoked directly; `launch_evaluations.sh` sets its own default of `e-p-t-pool` before the sbatch script ever runs (see [The Launch Script](#the-launch-script)), so export `WANDB_PROJECT` explicitly to keep test/smoke runs out of the production project. |
-| `ENABLE_THINKING` | *(unset)* | Chat-template argument: whether the model reasons. Emitted for `hf`, `vllm` and `sglang` **only when set explicitly**; unset leaves the template's default. |
+| `ENABLE_THINKING` | *(unset)* | Chat-template argument: whether the model reasons. Emitted **only when set explicitly**; unset leaves the template's default. |
 | `AUTODETECT_THINK_TOKENS` | `false` | Read the reasoning open/close tokens from the chat template |
 | `THINK_START_TOKEN` | (unset) | Force the reasoning open token, e.g. `<think>` |
 | `THINK_END_TOKEN` | (unset) | Force the reasoning close token, e.g. `</think>`. Arms the strip and the metrics. |
 | `TRACK_THINKING_METRICS` | (unset → derive) | `true`/`false` to force the thinking metrics on/off |
 | `LOG_LENGTH_METRICS` | `false` | Add `--log_length_metrics` (aggregates `response_length_*` / `thinking_length_*`) |
 
-The script auto-detects RULER long-context tasks, adds 600 tokens of engine headroom, and passes the resulting limit using the selected backend's native argument.
-
-Requesting any thinking metric with `LM_EVAL_BACKEND=megatron_lm` aborts the job: the harness has no
-reasoning-token support for that backend, so it would otherwise record nothing silently. See
-[Thinking / Reasoning Metrics](#thinking--reasoning-metrics).
+The script auto-detects RULER long-context tasks, adds 600 tokens of headroom, and passes the resulting limit as `max_length`.
 
 ---
 
-## Multi-Model Scripts
+## Model Families
 
-A model-list script defines a `MODEL_CHECKPOINTS` associative array and sources `hf_base_runner.sh`; copy `scripts/lm_eval_harness/runners/example_models.sh` and list your models:
-
-```bash
-declare -A MODEL_CHECKPOINTS=(
-    ["Llama-3.1-8B-Instruct"]="meta-llama/Llama-3.1-8B-Instruct"
-    ["OLMo-2-1124-7B-Instruct"]="allenai/OLMo-2-1124-7B-Instruct"
-)
-export APPLY_CHAT_TEMPLATE=${APPLY_CHAT_TEMPLATE:-true}
-source scripts/lm_eval_harness/runners/hf_base_runner.sh "models"
-```
-
-Base models take the launcher's `--no-chat-template` (Apertus base checkpoints also `--tokenizer alehc/swissai-tokenizer`, which adds the BOS itself: no `--bos`).
-
-`hf_base_runner.sh` handles the model loop and delegates resumable chunk orchestration to `scripts/lm_eval_harness/evaluation_orchestrator.sh`. It respects `EVAL_CHUNK_SIZE`, `EVAL_MAX_PARALLEL`, `EVAL_MAX_RETRIES`, `SBATCH_SCRIPT`, and `WANDB_*`.
-
-### Model Registry
-
-See `configs/archive/models.md` for a reference list of models with their HF paths, local checkpoint paths, and required special flags. Key model families:
+Models that have been run here include:
 
 - **Apertus** (1.0, 1.5, and aligned checkpoints)
 - **Meta Llama** (3.1, 3.3)
@@ -670,77 +639,52 @@ See `configs/archive/models.md` for a reference list of models with their HF pat
 
 ## Container Setup
 
-The pipeline runs inside containers managed by enroot/pyxis on SLURM. The available container configurations:
+The pipeline runs inside containers managed by enroot/pyxis on SLURM:
 
 | Config | Base Image | Use Case |
 |--------|-----------|----------|
-| `env.toml` | CSCS NGC PyTorch 25.12 image | Standard HF evals |
-| `env_vllm.toml` | CSCS vLLM 0.22.1 runtime image | vLLM and Megatron-LM evals |
-| `env_sglang.toml` | CSCS SGLang CUDA 13 image | SGLang evals |
+| `env.toml` | CSCS NGC PyTorch 25.12 image | lm-eval `openai` backend |
+| `env_vllm.toml` | CSCS vLLM 0.22.1 runtime image | the Megatron checkpoint converter |
+| `env_vllm_0.30.0.toml` | model-launch's vLLM 0.30.0 image (arm64) | the direct-serving launcher's default serving image |
 
 Hugging Face caches are on scratch for every runner (lm-eval, Inspect, the aggregation job, EvalScope, Harbor), set in one place, `scripts/common/cache_dirs.sh`: datasets in `$SCRATCH/.cache/huggingface/datasets` (`HF_DATASETS_CACHE`), hub and models in `$SCRATCH/huggingface` (`HF_HOME`, which a caller may set). A dataset is therefore downloaded once for all of them, and a job in the prebuilt image needs only the scratch mount. The same file puts `XDG_CACHE_HOME` (`$SCRATCH/.cache`) and `XDG_DATA_HOME` (`$SCRATCH/.local/share`) on scratch: Inspect writes its trace log and dataset downloads there, and in the prebuilt image `$HOME` is on the container's `fuse-overlayfs` root, where Inspect jobs hung forever ([#158](https://github.com/swiss-ai/evals-post-train/issues/158)). The pinned artifacts (environments, tokenizers) are separate, under `$EVAL_ENV_CACHE_ROOT` below.
 
-Evaluation dependencies use a shared two-tier cache under `${EVAL_ENV_CACHE_ROOT:-$SCRATCH/eval-envs}`:
+Evaluation dependencies use a shared two-tier cache under `${EVAL_ENV_CACHE_ROOT:-$SCRATCH/evals-post-train/eval-envs}`:
 
-1. A base virtual environment is keyed by backend, Python/container configuration, and its requirements: `requirements/lm-eval-runtime.lock` for the `openai` backend, `requirements/lm-eval-runtime.txt` for in-job backends, which take `torch` and their server from the container.
+1. A base virtual environment is keyed by Python/container configuration and its requirements (`requirements/lm-eval-runtime.lock`).
 2. A lightweight harness overlay is keyed by the base environment, harness repository, and resolved commit SHA.
 
-`prepare_eval_env.sbatch` first verifies that the cache and per-run manifest
-directories are visible from both the host job and the selected container. It
-then builds missing tiers on a CPU node. Each base and overlay fingerprint has
-its own `flock`: simultaneous launches with the same fingerprint wait for the
-first builder, re-check the completed environment, and reuse it; unrelated
-fingerprints can build concurrently. Packages are published only after import
-validation, and manifests are replaced atomically. The builder also creates one
-uncompressed tar archive per immutable harness overlay. At evaluation startup,
-each chunk reads that single archive from the shared filesystem and extracts it
-under `$SLURM_TMPDIR` (or container-local `/tmp`), then prepends the local copy
-to `PYTHONPATH`. If staging fails, the job logs a warning and safely falls back
-to the shared overlay. This avoids thousands of small-file operations against
-`/iopsstor`, including Python imports and the harness's task discovery fallback.
+`prepare_eval_env.sbatch` first verifies that the cache and per-run manifest directories are visible from both the host job and the selected container. It then builds missing tiers on a CPU node. Each base and overlay fingerprint has its own `flock`: simultaneous launches with the same fingerprint wait for the first builder, re-check the completed environment, and reuse it; unrelated fingerprints can build concurrently. Packages are published only after import validation, and manifests are replaced atomically. The builder also creates one uncompressed tar archive per immutable harness overlay. At evaluation startup, each chunk reads that archive from the shared filesystem, extracts it under `$SLURM_TMPDIR` (or container-local `/tmp`), and prepends the local copy to `PYTHONPATH`. If staging fails, the job logs a warning and falls back to the shared overlay. This avoids thousands of small-file operations against `/iopsstor`, including Python imports and the harness's task discovery fallback.
 
-Recent harness commits also ship a persistent task index keyed implicitly by
-the resolved commit. `TaskManager` reads that one JSON file for bundled tasks
-and lazily opens only selected task YAMLs; explicit `--include_path`
-directories remain dynamically scanned. Missing or invalid indexes retain the
-old full-scan behavior, which remains reasonably fast because the overlay has
-already been staged locally. A moving branch is therefore resolved once per
-model run: pushed changes propagate on the next launch, while all chunks and
-repairs in one run use exactly the same commit.
+Recent harness commits also ship a persistent task index keyed implicitly by the resolved commit. `TaskManager` reads that one JSON file for bundled tasks and lazily opens only selected task YAMLs; explicit `--include_path` directories remain dynamically scanned. Missing or invalid indexes retain the old full-scan behavior, which stays reasonably fast because the overlay is already staged locally. A moving branch is therefore resolved once per model run: pushed changes propagate on the next launch, while all chunks and repairs in one run use exactly the same commit.
 
-The cache is disposable. If `$SCRATCH` retention removes either tier, the next
-launch rebuilds it automatically. Cache hits validate the environment rather
-than trusting the completion marker alone. Evaluation jobs use a fast
-in-container structural preflight (completion markers, Python executable, and
-harness package) and perform a last-resort rebuild if retention removes those
-paths between the CPU preparation job and GPU-job startup. They do not repeat
-the expensive Python import validation by default; set
-`EVAL_VERIFY_ENV_IMPORTS=true` to enable it for diagnosis. Set
-`EVAL_ENV_CACHE_ROOT` to a longer-lived shared filesystem if retaining
-environments beyond the cluster's scratch window is preferable. Successful
-cache use refreshes the completion-marker and archive timestamps so recently
-used entries remain active under age-based scratch retention policies.
+The cache is disposable. If `$SCRATCH` retention removes either tier, the next launch rebuilds it automatically. Cache hits validate the environment rather than trusting the completion marker alone. Evaluation jobs use a fast in-container structural preflight (completion markers, Python executable, and harness package) and perform a last-resort rebuild if retention removes those paths between the CPU preparation job and GPU-job startup. They do not repeat the expensive Python import validation by default; set `EVAL_VERIFY_ENV_IMPORTS=true` to enable it for diagnosis. Set `EVAL_ENV_CACHE_ROOT` to a longer-lived shared filesystem to retain environments beyond the cluster's scratch window. Successful cache use refreshes the completion-marker and archive timestamps so recently used entries stay active under age-based scratch retention.
 
 ### Prebuilt evaluation image (no installs at run time)
 
-`containers/Dockerfile.eval` bakes everything an OpenAI-compatible-backend run
+`containers/Dockerfile.eval` bakes the packages an OpenAI-compatible-backend run
 needs into one image: one environment per framework, each installed from its
-`requirements/*.lock`, and each lm-evaluation-harness fork at the commit pinned
-in `requirements/lm-eval-harness.txt` (as `--no-deps` overlays under
-`/opt/lm-eval-harness/<owner>/<repo>`, the same layout `build_eval_env.sh`
-produces). lm-eval's own packages live in `/opt/lm-eval-venv` (`LM_EVAL_VENV`),
+`requirements/*.lock`. lm-evaluation-harness and `apertus-common` are not in the image: each lm-eval job
+fetches the commit pinned in `requirements/lm-eval-harness.txt` (or `--harness-branch`), and a `--chat-format apertus2` job also
+the one in `requirements/apertus2.txt`, installed
+`--no-deps`, through `scripts/common/pinned_repo.sh`. The first job on a commit fetches it into
+`$EVAL_ENV_CACHE_ROOT/pinned/<owner>/<repo>/<commit>/` (default
+`$SCRATCH/evals-post-train/eval-envs`), kept there as one tar; every job unpacks that tar on its
+node (`$SLURM_TMPDIR`, else `/tmp`) and imports from there. Bumping either therefore
+needs no new image. lm-eval's own packages live in `/opt/lm-eval-venv` (`LM_EVAL_VENV`),
 which comes first on `PATH`, so the image's `python` is that venv's (Python 3.13, as
 `apertus-common` requires). CI (`.github/workflows/eval-image.yml`) publishes it as
 `ghcr.io/swiss-ai/evals-post-train-eval:<commit>` for every pushed commit that changes what it is built from
-(`containers/Dockerfile.eval`, `requirements/`, the workflow). A commit that changes none of them runs in the image of the
-last one that did: `git log -1 --format=%H -- containers/Dockerfile.eval requirements .github/workflows/eval-image.yml`.
+(`containers/Dockerfile.eval`, `containers/eval-image-inputs.txt`, `requirements/` but not `requirements/lm-eval-harness.txt` or `requirements/apertus2.txt`, `scripts/harbor/fetch_chisel.sh`, the workflow). A commit that changes none of them runs in the image of the
+last one that did: `git log -1 --format=%H -- containers/Dockerfile.eval containers/eval-image-inputs.txt requirements ':(exclude)requirements/lm-eval-harness.txt' ':(exclude)requirements/apertus2.txt' scripts/harbor/fetch_chisel.sh .github/workflows/eval-image.yml`.
+Each image is also tagged `inputs-<hash>` after the files listed in `containers/eval-image-inputs.txt`, so any checkout can name
+its image without the git history: `scripts/common/eval_image_inputs_tag.sh`. A file the Dockerfile newly copies goes in that list.
 
 On a Slurm cluster, `EVAL_PREBUILT_ENV=1` also needs the EDF that starts that image: set
 `EVAL_PREBUILT_CONTAINER_CONFIG` to a file with `image = "ghcr.io#swiss-ai/evals-post-train-eval:<commit>"`
 and the `mounts` the jobs read (the repository checkout, `EVAL_ENV_CACHE_ROOT`, the logs and tokenizer
-directories);
-the jobs that need no model server then use it in place of `containers/env.toml`, `run_inspect_eval.sbatch` included. Use the
-image of the commit you launch from: the job refuses a harness other than the pinned one. On Beverin,
+directories); the jobs that need no model server then use it in place of `containers/env.toml`, `run_inspect_eval.sbatch` included. Use the
+image of the commit you launch from. On Beverin,
 whose x86 nodes do not start the NGC image, this is the way to run lm-eval in a container.
 
 The locks pin every package and dependency, so two builds get the same versions
@@ -748,18 +692,16 @@ unless a lock changed. To change a version, edit the matching
 `requirements/*.txt`, run `scripts/common/lock_requirements.sh` and commit both;
 CI fails if they don't match. A harness bump can need new dependencies that the
 locks don't see, because the harness is installed `--no-deps`: review
-`requirements/lm-eval-runtime.txt` when bumping it. In-job backends are the one
-exception to the locks: they take `torch` and their server from the container, so
-they install `requirements/lm-eval-runtime.txt`.
+`requirements/lm-eval-runtime.txt` when bumping it. The Megatron checkpoint
+converter is the one exception to the locks: it takes `torch` from its container, so
+it installs `requirements/lm-eval-runtime.txt`.
 
 The image sets `EVAL_PREBUILT_ENV=1`. With it, the launcher submits no
-`prepare_eval_env.sbatch` job and writes the manifest itself;
-`run_lm_eval.sbatch` checks that the container's harness commit matches the pin
-in the checkout and that the packages import, then runs, never installing
-anything. `run_inspect_eval.sh` skips its install the same way. A mismatch
-(the scripts come from a different commit than the image) fails the job with
-a message naming both commits, so run the image with the scripts from the
-commit it was built from. This repo's own scripts don't start the image: its
+`prepare_eval_env.sbatch` job and writes the manifest itself, with the harness commit;
+`run_lm_eval.sbatch` fetches that commit (or reuses it) and checks that the packages import, then runs,
+installing nothing else. `run_inspect_eval.sh` skips its install the same way. A harness commit
+that needs new dependencies fails in the job (at that import check, or later when a task first imports
+the missing package): add them to `requirements/lm-eval-runtime.txt` and relock, which builds a new image. This repo's own scripts don't start the image: its
 launcher has to already be running inside it. Runs started on Clariden use the
 environment-building path, with the same locks, unless you point
 `EVAL_PREBUILT_CONTAINER_CONFIG` at an EDF for the image (above) and set `EVAL_PREBUILT_ENV=1`:
@@ -767,8 +709,8 @@ the launcher then runs on the login node from a checkout of the image's commit a
 the image (`--chat-format apertus2` on the API endpoint, highprio: tested with `ifbench`, 2026-11-18).
 
 To ship a newer harness, bump its commit in `requirements/lm-eval-harness.txt`:
-all runs use that commit. `--harness-branch`/`LM_EVAL_HARNESS_BRANCH` overrides it
-for one run, and is refused with `EVAL_PREBUILT_ENV=1`.
+all runs use that commit, from the next launch on, without a new image. `--harness-branch`/`LM_EVAL_HARNESS_BRANCH`
+overrides it for one run, in the image too.
 
 ```bash
 docker build -f containers/Dockerfile.eval -t evals-post-train-eval .
@@ -778,24 +720,12 @@ docker build -f containers/Dockerfile.eval -t evals-post-train-eval .
 
 ## Notes
 
-> [!NOTE]
-> **vLLM vs HF inference**: Generation task results (gsm8k, squadv2) may differ slightly between backends (for instruction-tuned models). Only compare results across models using the same backend. We recommend performing all evaluations with the `vllm` backend (default) to ensure reproducibility.
-- **OpenAI-compatible API backend (`--backend openai`)**: evaluates against an already-running endpoint (e.g. `vllm serve`, the CSCS serving platform) instead of loading the model inside the job. It uses lm-eval's `local-completions` against `/v1/completions`, which serves **both** generative and loglikelihood/MC tasks (mixed suites work) *provided* the server returns prompt logprobs with echo (vLLM does; most commercial APIs do not). With the chat template on, the harness renders the model's template client-side via the HF tokenizer — so the tokenizer must be resolvable (use `--tokenizer` when the served model name is not a pullable HF repo). `--api-endpoint chat-completions` (or `API_CHAT_ENDPOINT=true`) switches to `/v1/chat/completions` (server-side template; generative tasks ONLY, so not with `--no-chat-template`/`--chat-template-by-type`; required by FC tasks such as `bfcl_v3_fc`, which send the functions in the request's `tools` field). The run records it as `api_chat_endpoint`. Auth uses `OPENAI_API_KEY` (defaults to the CSCS serving key). Use `--api-requests-per-minute 30` when the endpoint is rate limited; all chunks in the launch coordinate that budget. The launcher automatically submits this backend through the CPU-only `run_lm_eval_api.sbatch` wrapper.
-- **Megatron-LM**: To run Megatron-LM models natively, clone the [NVIDIA Megatron-LM repository](https://github.com/NVIDIA/Megatron-LM) into the evals-post-train directory (or change the location via the launch script).
+- **Endpoint**: the job evaluates an already-running endpoint (e.g. `vllm serve`, the CSCS serving platform) and never loads the model. By default (`--api-endpoint auto`, [above](#options--key-hyperparameters)) generative tasks go to `/v1/chat/completions` and log-likelihood ones to lm-eval's `local-completions` on `/v1/completions`, which needs the server to return prompt logprobs with echo (vLLM does; most commercial APIs do not). With the chat template on, the harness renders it client-side there via the HF tokenizer, so the tokenizer must be resolvable (use `--tokenizer` when the served model name is not a pullable HF repo). `--api-endpoint completions` or `chat-completions` (`API_CHAT_ENDPOINT=false`/`true`) sends every task to one of the two. The run records it as `api_chat_endpoint`. Auth uses `OPENAI_API_KEY` (defaults to the CSCS serving key). Use `--api-requests-per-minute 30` when the endpoint is rate limited; all chunks in the launch coordinate that budget.
 - **Time limits**: The default 11h59m SLURM limit applies to each chunk. Adjust `--chunk-size` to keep individual jobs below it and `--max-parallel` to control concurrent nodes.
 
 ---
 
 ## Extending the Pipeline
-
-### Adding a New Inference Backend
-
-The sbatch scripts support `hf`, `vllm`, `sglang`, `megatron_lm`, and `openai` backends. To add a new one:
-
-1. Add a new `elif` block in `run_lm_eval.sbatch` at the `LM_EVAL_BACKEND` dispatch section
-2. Set appropriate `COMMON_MODEL_ARGS` for the new backend
-3. Add backend-independent Python dependencies to `requirements/lm-eval-runtime.txt` (then run `scripts/common/lock_requirements.sh`); provide backend runtimes through the corresponding container configuration
-4. Include the new backend/container identity in `scripts/lm_eval_harness/build_eval_env.sh` fingerprinting if it needs distinct cached environments
 
 ### Adding a New Task
 
@@ -807,8 +737,8 @@ If you need a custom task:
 1. Create a YAML task config in `lm_eval/tasks/your_task/` in the selected harness repository
 2. Register it following the [lm-eval-harness task guide](https://github.com/EleutherAI/lm-evaluation-harness/blob/main/docs/task_guide.md)
 
-If lm-eval-harness (YAML config) isn't a fit -- e.g. the benchmark needs its own scorer/grading
-model, like an LLM-as-judge, rather than a built-in metric -- use Inspect AI instead. If
+If lm-eval-harness (YAML config) isn't a fit, e.g. the benchmark needs its own scorer/grading
+model, like an LLM-as-judge, rather than a built-in metric, use Inspect AI instead. If
 inspect_evals has it, pass its name (`--task <name>`); otherwise write a `@task`-decorated Python
 file and pass its path (`--task path/to/your_task.py`). `scripts/aaii/aa_omniscience.py` and
 `scripts/aaii/aa_lcr.py` are from-scratch examples with a judge-model scorer. See

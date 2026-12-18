@@ -92,8 +92,11 @@ jobs:
           cache-to: type=gha,mode=max,scope=gaia2-oracle
 
       - name: Check the images start their adapter's runtime
+        # The OpenClaw image locks its PATH down to /home/agent/bin (the agent's); its entrypoint
+        # (/opt/gaia2-init-entrypoint.sh) sets the system PATH before it runs gaia2-init and
+        # gaia2-eventd, so the check looks them up the same way.
         run: |
           for image in gaia2-oc gaia2-oracle; do
             docker run --rm --platform linux/amd64 --entrypoint bash "$REGISTRY/$image:$ARE_COMMIT" \
-              -c 'test -x /opt/gaia2-init-entrypoint.sh || test -f /opt/gaia2-init-entrypoint.sh; command -v gaia2-init gaia2-eventd curl tar'
+              -c 'export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin; test -x /opt/gaia2-init-entrypoint.sh && command -v gaia2-init gaia2-eventd curl tar'
           done

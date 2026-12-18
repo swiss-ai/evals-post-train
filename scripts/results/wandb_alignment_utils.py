@@ -8,10 +8,11 @@ import logging
 import random
 from collections import defaultdict
 from pathlib import Path
-from typing import List
+from typing import Any, Dict, List, Optional
 
 import wandb
 
+from scripts.common import checkpoint_metadata as ckpt_meta
 from .data_structures import Sample, Metric, Task, ModelEvaluation
 from .repeat_metrics import mean_key
 from .wandb_names import make_sample_table_key, make_wandb_run_id
@@ -190,7 +191,14 @@ def find_all_eval_dirs(logs_root: Path, model_name: str) -> List[Path]:
     return sorted(harness_dirs, key=lambda x: x.name)
 
 
-def upload_multi_model_results(entity: str, project: str, model_evaluations: List[ModelEvaluation], main_metrics: List[str], eval_duration: int):
+def upload_multi_model_results(
+    entity: str,
+    project: str,
+    model_evaluations: List[ModelEvaluation],
+    main_metrics: List[str],
+    eval_duration: int = 0,
+    checkpoint_metadata: Optional[Dict[str, Any]] = None,
+):
     """Upload results from ModelEvaluation data structures to W&B, each as a separate run."""
     model_count = len(model_evaluations)
     print(f"Uploading {model_count} model(s) to W&B")
@@ -201,13 +209,28 @@ def upload_multi_model_results(entity: str, project: str, model_evaluations: Lis
         print(f"  - {model_eval.total_samples_count} samples")
         
         # Upload to W&B with structured samples
-        _upload_to_wandb_with_model_eval(entity, project, model_eval, main_metrics, eval_duration)
+        _upload_to_wandb_with_model_eval(
+            entity,
+            project,
+            model_eval,
+            main_metrics,
+            eval_duration,
+            checkpoint_metadata=checkpoint_metadata,
+        )
     
     print(f"\nSuccessfully uploaded {model_count} model(s) to W&B project {project}")
 
 
-def _upload_to_wandb_with_model_eval(entity: str, project: str, model_eval: ModelEvaluation, main_metrics: List[str], eval_duration: int):
+def _upload_to_wandb_with_model_eval(
+    entity: str,
+    project: str,
+    model_eval: ModelEvaluation,
+    main_metrics: List[str],
+    eval_duration: int,
+    checkpoint_metadata: Optional[Dict[str, Any]] = None,
+):
     """Upload ModelEvaluation data to W&B with structured samples."""
+    merged_metadata = ckpt_meta.merge(model_eval.checkpoint_metadata, checkpoint_metadata)
     # Get flattened metrics for W&B logging
     log_data = model_eval.get_flattened_metrics()
     
@@ -229,8 +252,11 @@ def _upload_to_wandb_with_model_eval(entity: str, project: str, model_eval: Mode
         name=model_eval.model_name,
         notes=f"Evaluation duration: {eval_duration} seconds"
     ) as run:
+        ckpt_meta.apply_to_wandb_run(run, merged_metadata, log=False)
         run.log({"main_results": create_wandb_table(model_eval.model_name, main_log_data)})
-        run.log(log_data)
+        # Log numeric checkpoint metadata alongside task metrics in the same W&B history step so
+        # line plots can use any numeric metadata field as the X-axis.
+        run.log({**log_data, **ckpt_meta.numeric_fields(merged_metadata)})
         # Always written: a rerun without repeats must clear the previous protocols.
         run.summary["repeat_protocols"] = model_eval.repeat_protocols
         run.log({"eval_duration": eval_duration})

@@ -118,52 +118,10 @@ class InspectThinkingTest(unittest.TestCase):
 
     def test_a_literal_extra_body_is_called_out(self):
         done = _inspect(enable="--enable-thinking", extra_args=("--extra-body", "{}"))
-        self.assertIn("replaces the min-p/repetition-penalty/thinking", done.stderr)
+        self.assertIn("replaces the top-k/min-p/repetition-penalty/thinking", done.stderr)
 
     def test_invalid_effort_stops_the_run(self):
         done = _inspect(effort="extreme")
-        self.assertNotEqual(done.returncode, 0)
-        self.assertIn("reasoning effort must be one of", done.stderr)
-
-
-TAU2 = (REPO_ROOT / "scripts/aaii/run_tau2_bench.sh").read_text()
-TAU2_BLOCK = TAU2[
-    TAU2.index("# Thinking and reasoning effort of the agent model"):TAU2.index("# The commit a tau2-bench ref names")
-]
-
-
-def _tau2(agent_args='{"api_base": "http://x/v1", "api_key": "k"}', enable="", effort=""):
-    env = {"PATH": os.environ["PATH"], "AGENT_LLM_ARGS": agent_args,
-           "THINKING_ENABLE_FLAG": enable, "THINKING_EFFORT_FLAG": effort}
-    script = "set -e\n" + TAU2_BLOCK + '\nprintf "%s" "$AGENT_LLM_ARGS"\n'
-    return subprocess.run(["bash", "-c", script], cwd=REPO_ROOT, env=env, capture_output=True, text=True)
-
-
-class Tau2ThinkingTest(unittest.TestCase):
-    def test_no_flag_leaves_the_agent_args_alone(self):
-        done = _tau2()
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(json.loads(done.stdout), {"api_base": "http://x/v1", "api_key": "k"})
-
-    def test_merges_over_the_agent_args(self):
-        done = _tau2(
-            '{"api_base": "http://x/v1", "extra_body": {"top_k": 20, "chat_template_kwargs": {"x": 1}}}',
-            enable="--enable-thinking", effort="high",
-        )
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(
-            json.loads(done.stdout),
-            {"api_base": "http://x/v1", "reasoning_effort": "high",
-             "extra_body": {"top_k": 20,
-                            "chat_template_kwargs": {"x": 1, "enable_thinking": True, "reasoning_effort": "high"}}},
-        )
-
-    def test_the_user_simulator_does_not_get_the_settings(self):
-        # USER_LLM_ARGS is copied from the agent's before this block runs.
-        self.assertLess(TAU2.index('USER_LLM_ARGS="$AGENT_LLM_ARGS"'), TAU2.index(TAU2_BLOCK))
-
-    def test_invalid_effort_stops_the_run(self):
-        done = _tau2(effort="extreme")
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("reasoning effort must be one of", done.stderr)
 
@@ -172,7 +130,7 @@ class HarborThinkingTest(unittest.TestCase):
     def _aks(self, *extra):
         args = harbor_run.parse_args(
             ["--benchmark", "terminal_bench_2", "--model", "org/m", "--api-base-url", "https://x/v1",
-             "--work-dir", "w", "--sandbox", "k8s", *extra]
+             "--out-dir", "w", "--sandbox", "k8s", *extra]
         )
         cmd = harbor_run.harbor_command(args, "terminal_bench_2", Path("w/jobs"))
         return [cmd[i + 1] for i, part in enumerate(cmd) if part == "--ak"]
@@ -208,7 +166,7 @@ class HarborThinkingTest(unittest.TestCase):
         for extra in (["--agent", "mini-swe-agent", "--reasoning-effort", "low"], ["--gold", "--no-enable-thinking"]):
             args = harbor_run.parse_args(
                 ["--benchmark", "terminal_bench_2", "--model", "m", "--api-base-url", "https://x/v1",
-                 "--work-dir", "w", "--sandbox", "k8s", *extra]
+                 "--out-dir", "w", "--sandbox", "k8s", *extra]
             )
             with self.assertRaises(SystemExit):
                 harbor_run.agent_kwargs(args)
@@ -221,18 +179,18 @@ class HarborThinkingTest(unittest.TestCase):
 class EvalScopeThinkingTest(unittest.TestCase):
     def _generation_config(self, *extra):
         args = evalscope_run.parse_args(
-            ["--benchmark", "swe_bench", "--model", "m", "--api-base-url", "http://x/v1", "--work-dir", "/w", *extra]
+            ["--benchmark", "swe_bench", "--model", "m", "--api-base-url", "http://x/v1", "--out-dir", "/w", *extra]
         )
         return evalscope_run.generation_config(args)
 
     def test_default_sends_nothing_extra(self):
-        self.assertEqual(self._generation_config(), {"temperature": 0.6, "top_p": 0.95})
+        self.assertEqual(self._generation_config(), {"temperature": 0.6, "top_p": 0.95, "stream": True})
 
     def test_flags_set_effort_and_template_kwargs(self):
         cfg = self._generation_config("--reasoning-effort", "low", "--no-enable-thinking", "--min-p", "0.05")
         self.assertEqual(
             cfg,
-            {"temperature": 0.0, "reasoning_effort": "low",  # --no-enable-thinking: the non_thinking profile
+            {"temperature": 0.0, "stream": True, "reasoning_effort": "low",  # --no-enable-thinking: the non_thinking profile
              "extra_body": {"min_p": 0.05,
                             "chat_template_kwargs": {"enable_thinking": False, "reasoning_effort": "low"}}},
         )

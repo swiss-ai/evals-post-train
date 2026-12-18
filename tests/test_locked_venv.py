@@ -46,6 +46,25 @@ class LockedVenvTest(unittest.TestCase):
         self.assertEqual(self._locked_venv(), str(venv))
         self.assertTrue(sentinel.exists())
 
+    def test_python_request_given_to_uv(self) -> None:
+        asked = self.tmp / "asked"
+        uv = self.bin / "uv"
+        # Answers "python find" with nothing, so the helper stops there; records what it was asked.
+        uv.write_text(f'#!/bin/sh\necho "$*" >> "{asked}"\nexit 1\n')
+        uv.chmod(0o755)
+        for python, request in (("3.11", ">=3.11"), ("3.11.*", "==3.11.*")):
+            asked.unlink(missing_ok=True)
+            subprocess.run(
+                ["/bin/bash", "-c", f'source "{HELPER}"; locked_venv "{self.lock}" "{python}"'],
+                env={"PATH": str(self.bin), "EVAL_ENV_CACHE_ROOT": str(self.cache), "HOME": str(self.tmp)},
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(
+                asked.read_text().splitlines(),
+                [f"python find {request}", "python install --quiet 3.11"],
+            )
+
     def test_a_changed_lock_gets_its_own_venv(self) -> None:
         first = self._locked_venv()
         self.lock.write_text("# no packages, still\n")

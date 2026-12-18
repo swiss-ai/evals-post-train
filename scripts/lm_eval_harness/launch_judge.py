@@ -10,7 +10,7 @@ Usage:
     python3 scripts/lm_eval_harness/launch_judge.py --preset qwen3.5-27b
 
     # Auto-detect from task list
-    python3 scripts/lm_eval_harness/launch_judge.py --detect-from-tasks configs/archive/apertus/tasks_default.txt
+    python3 scripts/lm_eval_harness/launch_judge.py --detect-from-tasks tasks.txt
 
     # Cancel a running judge
     python3 scripts/lm_eval_harness/launch_judge.py --cancel-job-id 12345
@@ -99,6 +99,20 @@ JUDGE_PRESETS = {
             "--tensor-parallel-size 4 --max-model-len 2048"
         ),
     },
+    "gpt-oss-120b": {
+        "served_model_name": "openai/gpt-oss-120b",
+        "framework": "vllm",
+        "nodes": 1,
+        "time": "04:00:00",
+        "account": "infra01",
+        "partition": "normal",
+        "framework_args": (
+            f"--model {MODEL_REGISTRY / 'openai/gpt-oss-120b'} "
+            "--host 0.0.0.0 "
+            "--served-model-name openai/gpt-oss-120b "
+            "--tensor-parallel-size 4 --max-model-len 32768"
+        ),
+    },
     "llama-guard": {
         "served_model_name": "meta-llama/Llama-Guard-4-12B",
         "framework": "vllm",
@@ -117,7 +131,8 @@ JUDGE_PRESETS = {
 
 # ── Health check ──────────────────────────────────────────────────────
 
-HEALTH_CHECK_URL = "https://api.swissai.svc.cscs.ch/v1/models"
+ENDPOINTS_FILE = Path(__file__).resolve().parents[2] / "configs" / "endpoints.json"
+HEALTH_CHECK_URL = json.loads(ENDPOINTS_FILE.read_text())["swissai_gateway"]["base_url"] + "/models"
 TERMINAL_JOB_STATUSES = {
     JobStatus.COMPLETED,
     JobStatus.CANCELLED,

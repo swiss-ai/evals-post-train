@@ -10,9 +10,12 @@
   },
   "frameworks": {
     "lm_eval": "thinking",
+    "lmms_eval": "greedy",
     "inspect": "thinking",
     "evalscope": "thinking",
     "harbor": "thinking",
-    "tau2": null
+    "tau2": null,
+    "bfcl": null,
+    "automation_bench": null
   }
 }

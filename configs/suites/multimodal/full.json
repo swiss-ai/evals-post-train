@@ -1,0 +1,47 @@
+{
+  "name": "multimodal",
+  "title": "Multimodal",
+  "description": "MMStar, MMMU val and ChartQA in full against a served endpoint (lmms-eval --model openai): temperature 0, 16384 new tokens, seed 1234.",
+  "benchmarks": [
+    {
+      "label": "MMStar",
+      "task": "mmstar",
+      "framework": "lmms_eval",
+      "repeats": {
+        "n": 1,
+        "via": "task"
+      },
+      "metric": {
+        "label": "average",
+        "key": "average,none"
+      }
+    },
+    {
+      "label": "MMMU (val)",
+      "task": "mmmu_val",
+      "framework": "lmms_eval",
+      "repeats": {
+        "n": 1,
+        "via": "task"
+      },
+      "metric": {
+        "label": "mmmu_acc",
+        "key": "mmmu_acc,none"
+      }
+    },
+    {
+      "label": "ChartQA",
+      "task": "chartqa",
+      "framework": "lmms_eval",
+      "repeats": {
+        "n": 1,
+        "via": "task"
+      },
+      "metric": {
+        "label": "relaxed_overall",
+        "key": "relaxed_overall,none"
+      }
+    }
+  ],
+  "setups": "models_serving.json"
+}

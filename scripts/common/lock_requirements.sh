@@ -21,17 +21,22 @@ lock() {
         --custom-compile-command scripts/common/lock_requirements.sh "$@"
 }
 
-# lm-eval-runtime.txt also feeds in-job backends, which take torch from their own images and so install
-# the .txt (build_eval_env.sh). This lock is for the openai backend: no model is loaded, so CPU torch.
+# lm-eval-runtime.txt is installed as is only by the Megatron checkpoint converter, which takes torch from
+# its container. This lock is for the evaluation job: no model is loaded, so CPU torch.
 lock lm-eval-runtime 3.11 --generate-hashes --torch-backend cpu "$@"
 lock inspect-runtime 3.11 --generate-hashes "$@"
-# CPU torch for BFCL v4's memory_vector embeddings (sentence-transformers); no model runs in this venv.
-lock evalscope-runtime 3.11 --generate-hashes --torch-backend cpu "$@"
+lock evalscope-runtime 3.11 --generate-hashes "$@"
 lock harbor-runtime 3.12 --generate-hashes "$@"
+# bfcl-eval (scripts/custom/run_bfcl.sh): CPU torch for memory_vector's embeddings.
+lock bfcl-runtime 3.11 --generate-hashes --torch-backend cpu "$@"
 # No hashes: the adapter is a git install, which cannot be hashed. The lock pins its commit instead.
 lock harbor-adapters 3.12 "$@"
-# No hashes either: tau2-bench is a git install (not on PyPI); the lock pins its commit.
-lock tau2-runtime 3.12 "$@"
 lock gdpval-runtime 3.12 --generate-hashes "$@"
 # No hashes: gaia2-runner, gaia2-cli and gaia2-core are git installs; the lock pins their commit.
 lock gaia2-runtime 3.12 "$@"
+# The Kimina Lean Server of the miniF2F tasks (scripts/kimina/run_kimina.sbatch), without the server itself.
+lock kimina-runtime 3.11 --generate-hashes "$@"
+# No hashes either: model-launch is a git install (not on PyPI); the lock pins its commit.
+lock direct-serving 3.11 "$@"
+# Official Every Eval Ever validator (every_eval_ever validate; Python >= 3.12).
+lock eee-runtime 3.12 --generate-hashes "$@"

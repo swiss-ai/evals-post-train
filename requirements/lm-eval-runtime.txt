@@ -1,7 +1,7 @@
-# Stable evaluation dependencies. Backend runtimes (torch, vLLM, SGLang) come
-# from the selected container and are exposed through --system-site-packages.
-# Installed as is by build_eval_env.sh, and as lm-eval-runtime.lock by the prebuilt
-# image: after a change, run scripts/common/lock_requirements.sh.
+# Stable evaluation dependencies, locked as lm-eval-runtime.lock (the built environment and the
+# prebuilt image): after a change, run scripts/common/lock_requirements.sh. Installed as is
+# only by the Megatron checkpoint converter (scripts/megatron_convert), whose container
+# provides torch through --system-site-packages.
 datasets==4.0.0
 hf-transfer>=0.1.9
 numpy
@@ -10,7 +10,11 @@ jinja2
 jsonlines
 pytablewriter
 rouge-score>=0.0.4
-sacrebleu>=1.5.0
+# [ja]: mecab-python3 + ipadic, for WMT24++ Japanese BLEU (ja-mecab tokenizer, harness wmt24pp_chrf)
+sacrebleu[ja]>=2.0
+# HarmBench's judge tokenizer (cais/HarmBench-Llama-2-13b-cls, a SentencePiece tokenizer.model): without it
+# transformers 5 reads the file as tiktoken and harmbench fails at import ("Error parsing line")
+sentencepiece>=0.2.0
 scikit-learn>=0.24.1
 sqlitedict
 zstandard
@@ -25,10 +29,6 @@ filelock<3.30
 transformers==5.16.0
 accelerate>=1.1.0
 antlr4-python3-runtime==4.11
-# bfcl_v3 Java/JavaScript scoring (the harness's [bfcl] extra; the harness itself is installed --no-deps)
-tree_sitter==0.21.3
-tree-sitter-java==0.21.0
-tree-sitter-javascript==0.21.4
 datasketch<2.0
 segtok
 tokenizers>=0.23.2,<0.24.0

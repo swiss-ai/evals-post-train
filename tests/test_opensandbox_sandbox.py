@@ -1,4 +1,5 @@
 import asyncio
+import getpass
 import importlib.util
 import os
 import tempfile
@@ -57,9 +58,9 @@ class RunnerTest(unittest.TestCase):
 
     def test_opensandbox_needs_a_key(self):
         with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit):
-            run.parse_args(["--benchmark", "swe_bench", "--gold", "--work-dir", "w", "--sandbox", "opensandbox"])
+            run.parse_args(["--benchmark", "swe_bench", "--gold", "--out-dir", "w", "--sandbox", "opensandbox"])
         with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}, clear=True):
-            args = run.parse_args(["--benchmark", "swe_bench", "--gold", "--work-dir", "w", "--sandbox", "opensandbox"])
+            args = run.parse_args(["--benchmark", "swe_bench", "--gold", "--out-dir", "w", "--sandbox", "opensandbox"])
         self.assertEqual(args.sandbox, "opensandbox")
 
     def test_opensandbox_sandboxes_get_8g_unless_given(self):
@@ -262,6 +263,7 @@ class CreateSandboxTest(unittest.TestCase):
         self.assertEqual(calls[2][1], "/")
         self.assertTrue(created["secure_access"])
         self.assertEqual(created["metadata"]["sandbox-run"], "run1")
+        self.assertEqual(created["metadata"]["created-by"], getpass.getuser())
         self.assertEqual(created["resource"], {"cpu": "2.0", "memory": "8Gi"})
         self.assertEqual(created["network_policy"].default_action, "allow")
 
@@ -301,16 +303,18 @@ class AgentNetworkTest(unittest.TestCase):
         self.assertEqual(self._created({})["network_policy"].default_action, "allow")
 
     def test_the_runner_allows_package_indexes_and_the_model_endpoint(self):
-        from scripts.common.swe_bench_egress import AGENT_ALLOWED_HOSTS
+        from scripts.common.agent_egress import allowed_hosts
+
+        hosts = allowed_hosts("swe_bench")
 
         def args(*extra):
-            return run.parse_args(["--benchmark", "swe_bench", "--work-dir", "w", "--model", "m",
+            return run.parse_args(["--benchmark", "swe_bench", "--out-dir", "w", "--model", "m",
                                    "--api-base-url", "https://api.example.ch/v1", *extra])
 
-        self.assertEqual(run.agent_allowed_hosts(args()), AGENT_ALLOWED_HOSTS + ("api.example.ch",))
+        self.assertEqual(run.agent_allowed_hosts(args()), hosts + ("api.example.ch",))
         self.assertIsNone(run.agent_allowed_hosts(args("--agent-network", "public")))
-        gold = run.parse_args(["--benchmark", "swe_bench", "--work-dir", "w", "--gold"])
-        self.assertEqual(run.agent_allowed_hosts(gold), AGENT_ALLOWED_HOSTS)
+        gold = run.parse_args(["--benchmark", "swe_bench", "--out-dir", "w", "--gold"])
+        self.assertEqual(run.agent_allowed_hosts(gold), hosts)
 
     def test_public_without_an_allowlist(self):
         created = self._created({opensandbox_sandbox.AGENT_ROLE_ENV: "agent"})

@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Slurm orchestration for resumable task chunks. The file is sourced by
-# scripts/lm_eval_harness/runners/hf_base_runner.sh and executed by evaluation_controller.sbatch.
+# scripts/lm_eval_harness/launch_evaluations.sh and executed by evaluation_controller.sbatch.
 
 _eval_repo_root() {
     cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd
@@ -36,21 +36,22 @@ _eval_prepend_modern_python_path() {
 }
 _eval_prepend_modern_python_path
 
-_eval_container_for_backend() {
-    case "${LM_EVAL_BACKEND:-vllm}" in
-        vllm|megatron_lm) echo "./containers/env_vllm.toml" ;;
-        sglang) echo "./containers/env_sglang.toml" ;;
-        hf|openai) echo "./containers/env.toml" ;;
-        *) echo "Unsupported LM_EVAL_BACKEND: ${LM_EVAL_BACKEND:-}" >&2; return 1 ;;
-    esac
+# The run folder of the model (launch_evaluations.sh exports both).
+_eval_run_dir() {
+    printf '%s/%s' "${ARTIFACTS_DIR:?ARTIFACTS_DIR is required}" "${MODEL_SERVE_ID:?MODEL_SERVE_ID is required}"
+}
+
+# EVAL_SLURM_LOGS: the sbatch flags that put a job's Slurm output in the run folder's logs/<job id>/.
+_eval_set_slurm_logs() {
+    local logs
+    logs="$(_eval_run_dir)/logs/%j"
+    EVAL_SLURM_LOGS=(--output="$logs/%x.out" --error="$logs/%x.err")
 }
 
 _eval_prestart_dependency() {
-    # Jobs the first eval wave must wait on: an optional Megatron->HF conversion
-    # (--convert-to-hf) and the environment-preparation job. Both are one-time
-    # setup, so only the attempt==0 / fail-fast submissions need this.
+    # Jobs the first eval wave must wait on: the environment-preparation job. It is
+    # one-time setup, so only the attempt==0 / fail-fast submissions need this.
     local -a jobs=()
-    [[ -n "${EVAL_CONVERT_JOB_ID:-}" ]] && jobs+=("$EVAL_CONVERT_JOB_ID")
     [[ -n "${EVAL_PREP_JOB_ID:-}" ]] && jobs+=("$EVAL_PREP_JOB_ID")
     (( ${#jobs[@]} > 0 )) || return 0
     local IFS=:
@@ -59,11 +60,10 @@ _eval_prestart_dependency() {
 
 _eval_submit_aggregator() {
     local model="$1" name="$2" eval_dirs_file="$3" incomplete_file="${4:-}"
-    local -a command=(sbatch --parsable --export="ALL,EVAL_DIRS_FILE=$eval_dirs_file")
-    if [[ -n "$incomplete_file" ]]; then
-        command[2]="--export=ALL,EVAL_DIRS_FILE=$eval_dirs_file,EVAL_INCOMPLETE_TASKS_FILE=$incomplete_file"
-    fi
-    command+=(scripts/lm_eval_harness/aggregate_chunks.sbatch "$model" "$name")
+    local exports="ALL,EVAL_DIRS_FILE=$eval_dirs_file"
+    [[ -z "$incomplete_file" ]] || exports+=",EVAL_INCOMPLETE_TASKS_FILE=$incomplete_file"
+    local -a command=(sbatch "${EVAL_SLURM_LOGS[@]}" --parsable --export="$exports"
+        scripts/lm_eval_harness/aggregate_chunks.sbatch "$model" "$name")
 
     if [[ "${EVAL_DRY_RUN:-false}" == "true" ]]; then
         echo "[DRY RUN] ${command[*]}" >&2
@@ -104,8 +104,7 @@ _eval_resolved_bos_by_client() {
         echo false
         return
     fi
-    if [[ "$requested" != "true" ]] && ! [[ "${LM_EVAL_BACKEND:-vllm}" == "openai" && "${CHAT_FORMAT:-}" != "apertus2" \
-            && "${API_CHAT_ENDPOINT:-false}" != "true" ]]; then
+    if [[ "$requested" != "true" ]] && ! [[ "${CHAT_FORMAT:-}" != "apertus2" && "${API_CHAT_ENDPOINT:-false}" != "true" ]]; then
         echo false
     elif [[ "${APPLY_CHAT_TEMPLATE:-true}" == "by-type" ]]; then
         echo "chat=true,raw=false"
@@ -116,15 +115,14 @@ _eval_resolved_bos_by_client() {
 
 _eval_create_run_config() {
     local model="$1" repo="$2" state_dir="$3"
-    # vllm used to pin an unset enable_thinking to False; it now leaves the template default.
-    # Record that distinctly so an unset vllm run never resumes results rendered under False.
     local enable_thinking="${ENABLE_THINKING:-}"
-    [[ -z "$enable_thinking" && "${LM_EVAL_BACKEND:-vllm}" == "vllm" ]] && enable_thinking="template-default"
+    # backend, checkpoint_iteration, revision and megatron_micro_batch_size are constants, kept so that results
+    # recorded before the backends were removed still match the run config and resume.
     local -a fields=(
         --field "model=$model"
-        --field "backend=${LM_EVAL_BACKEND:-vllm}"
-        --field "checkpoint_iteration=${CKPT_ITER:-latest}"
-        --field "revision=${REVISION:-}"
+        --field "backend=openai"
+        --field "checkpoint_iteration=latest"
+        --field "revision="
         --field "tokenizer=${TOKENIZER:-}"
         --field "harness_repo=$repo"
         --field "harness_ref=${LM_EVAL_HARNESS_BRANCH:-$(_eval_pinned_harness_commit "$repo")}"
@@ -148,15 +146,13 @@ _eval_create_run_config() {
         --field "think_repetition_penalty=${THINK_REPETITION_PENALTY:-}"
         --field "nothink_temperature=${NOTHINK_TEMPERATURE:-}"
         --field "nothink_top_p=${NOTHINK_TOP_P:-}"
-        --field "vllm_tp_size=${VLLM_TP_SIZE:-}"
-        --field "vllm_dp_size=${VLLM_DP_SIZE:-}"
-        --field "megatron_micro_batch_size=${MEGATRON_MICRO_BATCH_SIZE:-}"
+        --field "megatron_micro_batch_size="
         --field "api_base_url=${API_BASE_URL:-}"
         --field "api_model_name=${API_MODEL_NAME:-}"
         --field "api_chat_endpoint=${API_CHAT_ENDPOINT:-false}"
         --field "judge_mode=${JUDGE_MODE:-none}"
         --field "judge_args=${JUDGE_EXTRA_ARGS:-}"
-        --field "judge_model_prefix=${JUDGE_MODEL_PREFIX:-}"
+        --field "judge_model_prefix=${JUDGE_MODEL_PREFIX:-${USER:-}}"
     )
     # Only when set: run_config_matches() compares exactly, so an always-present field
     # would make every earlier result look foreign and rerun it.
@@ -164,6 +160,7 @@ _eval_create_run_config() {
     if [[ "${CHAT_FORMAT:-template}" == "apertus2" ]]; then
         fields+=(--field "chat_format=apertus2" --field "prefill_mode=${PREFILL_MODE:-after_think}"
                  --field "apertus_common=$(grep -oE '[0-9a-f]{40}' requirements/apertus2.txt)")
+        [[ "${ANSWER_FRAME:-reply}" == "claim" ]] && fields+=(--field "answer_frame=claim")
     fi
     [[ -n "${THINK_TOP_K:-}" ]] && fields+=(--field "think_top_k=$THINK_TOP_K")
     [[ -n "${THINK_MIN_P:-}" ]] && fields+=(--field "think_min_p=$THINK_MIN_P")
@@ -229,7 +226,7 @@ _eval_schedule_judge_cleanup() {
 
     local dependency=""
     [[ -n "$dependency_job" ]] && dependency="--dependency=afterany:$dependency_job"
-    local -a command=(sbatch --parsable --account="${SBATCH_ACCOUNT:-infra01}" --partition="${SBATCH_PARTITION:-normal}"
+    local -a command=(sbatch "${EVAL_SLURM_LOGS[@]}" --parsable --account="${SBATCH_ACCOUNT:-infra01}" --partition="${SBATCH_PARTITION:-normal}"
         --job-name judge-cleanup --time=00:05:00)
     [[ -n "$dependency" ]] && command+=("$dependency")
     command+=(--wrap="scancel $JUDGE_JOB_IDS")
@@ -247,9 +244,6 @@ _eval_scan() {
     local -a harness_args=(--harness-dir "$EVAL_HARNESS_DIR")
     local pattern
     shift 2
-    if [[ -n "${EVAL_LEGACY_HARNESS_DIR:-}" && "$EVAL_LEGACY_HARNESS_DIR" != "$EVAL_HARNESS_DIR" ]]; then
-        harness_args+=(--harness-dir "$EVAL_LEGACY_HARNESS_DIR")
-    fi
     if [[ -s "$state_dir/force_patterns.txt" ]]; then
         while IFS= read -r pattern; do
             [[ -n "$pattern" ]] && harness_args+=(--force-pattern "$pattern")
@@ -285,14 +279,14 @@ _eval_submit_wave() {
     # evaluation run. The attempt suffix distinguishes retry-wave controllers.
     controller_name="eval-ctrl-${safe_name:0:80}-a${attempt}"
 
-    local -a eval_command=(sbatch --parsable --array="$array_spec"
+    local -a eval_command=(sbatch "${EVAL_SLURM_LOGS[@]}" --parsable --array="$array_spec"
         --job-name="eval-${safe_name}"
         --export="ALL,EVAL_CHUNKS_FILE=$chunks_file,EVAL_ENV_MANIFEST=$EVAL_ENV_MANIFEST,EVAL_CHUNKED=true,WANDB_MODE=disabled"
         "$SBATCH_SCRIPT" "$model" "$name")
     local dependency
     dependency=$(_eval_prestart_dependency)
     if (( attempt == 0 )) && [[ -n "$dependency" ]]; then
-        eval_command=(sbatch --parsable --array="$array_spec"
+        eval_command=(sbatch "${EVAL_SLURM_LOGS[@]}" --parsable --array="$array_spec"
             --job-name="eval-${safe_name}"
             --dependency="$dependency"
             --export="ALL,EVAL_CHUNKS_FILE=$chunks_file,EVAL_ENV_MANIFEST=$EVAL_ENV_MANIFEST,EVAL_CHUNKED=true,WANDB_MODE=disabled"
@@ -306,7 +300,7 @@ _eval_submit_wave() {
         echo "[DRY RUN] sbatch --parsable --job-name=$controller_name --dependency=afterany:$array_job scripts/lm_eval_harness/evaluation_controller.sbatch" >&2
     else
         array_job=$("${eval_command[@]}")
-        controller_job=$(sbatch --parsable --job-name="$controller_name" \
+        controller_job=$(sbatch "${EVAL_SLURM_LOGS[@]}" --parsable --job-name="$controller_name" \
             --dependency="afterany:$array_job" \
             --export=ALL scripts/lm_eval_harness/evaluation_controller.sbatch \
             "$model" "$name" "$state_dir" "$attempt" "$chunk_size")
@@ -333,50 +327,12 @@ _eval_resolve_harness_ref() {
     git ls-remote "$url" "$ref" "refs/heads/$ref" "refs/tags/$ref^{}" | awk 'NR == 1 {print $1}'
 }
 
-_eval_prebuilt_harness_overlay() {
-    # Another harness than the image's, for one run (e.g. an unmerged PR): the
-    # image already has every dependency, so install just the harness itself
-    # --no-deps, the same overlay layout as the image's /opt/lm-eval-harness,
-    # into a shared cache keyed by commit. Takes seconds; runs here, inside
-    # the prebuilt container, so the overlay matches its Python. A harness
-    # that needs new dependencies still needs a new image.
-    local repo="$1" commit="$2" overlay tmp
-    overlay="${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-/tmp}/eval-envs}/prebuilt-harness/$repo/$commit"
-    if [[ -f "$overlay/.complete" ]]; then
-        printf '%s\n' "$overlay"
-        return
-    fi
-    if [[ "${EVAL_DRY_RUN:-false}" == "true" ]]; then
-        echo "[DRY RUN] pip install --no-deps --target $overlay git+https://github.com/$repo.git@$commit" >&2
-        printf '%s\n' "$overlay"
-        return
-    fi
-    tmp="$overlay.tmp.$$"
-    rm -rf "$tmp"
-    mkdir -p "$(dirname "$overlay")"
-    echo "Installing $repo@$commit as a --no-deps overlay in $overlay" >&2
-    if ! pip install --quiet --no-cache-dir --no-deps --target "$tmp" \
-            "git+https://github.com/$repo.git@$commit" >&2 \
-        || ! PYTHONPATH="$tmp" python -c "import lm_eval" >&2; then
-        rm -rf "$tmp"
-        echo "Error: could not install $repo@$commit over the prebuilt image" >&2
-        return 1
-    fi
-    printf '%s\n' "$commit" > "$tmp/.commit"
-    touch "$tmp/.complete"
-    # Two launches racing on one commit build the same thing: the loser drops its copy.
-    mv -T "$tmp" "$overlay" 2>/dev/null || rm -rf "$tmp"
-    printf '%s\n' "$overlay"
-}
-
 _eval_use_prebuilt_environment() {
-    # EVAL_PREBUILT_ENV=1: the container already holds every package and the
-    # pinned harness (containers/Dockerfile.eval), so there is nothing to
-    # prepare. Write the manifest directly; run_lm_eval.sbatch checks it against
-    # the container instead of building anything. With --harness-branch (and/or
-    # --harness-repo) only the harness is swapped, see _eval_prebuilt_harness_overlay.
-    local repo="$1" commit overlay
-    overlay="${EVAL_PREBUILT_HARNESS_ROOT:-/opt/lm-eval-harness}/$repo"
+    # EVAL_PREBUILT_ENV=1: the container holds every package (containers/Dockerfile.eval), so there
+    # is nothing to prepare. The harness is not in the image: each job fetches the commit resolved
+    # here (the pin, or --harness-branch) through scripts/common/pinned_repo.sh, once per commit.
+    # Write the manifest directly; run_lm_eval.sbatch reads the commit from it.
+    local repo="$1" commit
     if [[ -n "${LM_EVAL_HARNESS_BRANCH:-}" ]]; then
         commit=$(_eval_resolve_harness_ref "$repo" "$LM_EVAL_HARNESS_BRANCH")
         if [[ ! "$commit" =~ ^[0-9a-fA-F]{40}$ ]]; then
@@ -384,7 +340,6 @@ _eval_use_prebuilt_environment() {
                 "(a commit needs all 40 hex digits)" >&2
             return 1
         fi
-        overlay=$(_eval_prebuilt_harness_overlay "$repo" "${commit,,}") || return 1
     else
         commit=$(_eval_pinned_harness_commit "$repo")
     fi
@@ -395,13 +350,12 @@ _eval_use_prebuilt_environment() {
     fi
     {
         printf 'EVAL_ENV_KIND=prebuilt\n'
-        printf 'EVAL_HARNESS_OVERLAY=%q\n' "$overlay"
         printf 'EVAL_RESOLVED_HARNESS_REPO=%q\n' "$repo"
         printf 'EVAL_RESOLVED_HARNESS_COMMIT=%q\n' "${commit,,}"
     } > "$EVAL_ENV_MANIFEST"
     EVAL_PREP_JOB_ID=""
     export EVAL_PREP_JOB_ID
-    echo "Prebuilt evaluation environment: $repo@${commit,,} (no preparation job)"
+    echo "Prebuilt evaluation environment: $repo@${commit,,} (no preparation job); each job fetches the harness"
 }
 
 _eval_prepare_environment() {
@@ -423,16 +377,10 @@ _eval_prepare_environment() {
         return
     fi
     export EVAL_HARNESS_REF="${LM_EVAL_HARNESS_BRANCH:-$(_eval_pinned_harness_commit "$repo")}"
-    EVAL_CONTAINER_CONFIG=$(_eval_container_for_backend)
-    EVAL_CONTAINER_CONFIG=$(realpath "$EVAL_CONTAINER_CONFIG")
+    EVAL_CONTAINER_CONFIG=$(realpath ./containers/env.toml)
     export EVAL_CONTAINER_CONFIG EVAL_REPO_ROOT="$PWD"
-    # The openai backend loads no model, so it gets the same locked packages as the prebuilt
-    # image; in-job backends take torch and their server from the container.
-    if [[ "${LM_EVAL_BACKEND:-vllm}" == "openai" ]]; then
-        export EVAL_RUNTIME_REQUIREMENTS="$PWD/requirements/lm-eval-runtime.lock"
-    else
-        export EVAL_RUNTIME_REQUIREMENTS="$PWD/requirements/lm-eval-runtime.txt"
-    fi
+    # No model is loaded, so the job gets the same locked packages as the prebuilt image.
+    export EVAL_RUNTIME_REQUIREMENTS="$PWD/requirements/lm-eval-runtime.lock"
     [[ "${CHAT_FORMAT:-template}" == "apertus2" ]] \
         && export EVAL_APERTUS2_REQUIREMENTS="$PWD/requirements/apertus2.txt"
 
@@ -442,7 +390,7 @@ _eval_prepare_environment() {
     else
         # The caller runs this under `|| return 1`, which turns set -e off in here: check
         # by hand. An empty ID would drop the eval array's dependency on this job.
-        if ! EVAL_PREP_JOB_ID=$(sbatch --parsable --export=ALL scripts/lm_eval_harness/prepare_eval_env.sbatch) \
+        if ! EVAL_PREP_JOB_ID=$(sbatch "${EVAL_SLURM_LOGS[@]}" --parsable --export=ALL scripts/lm_eval_harness/prepare_eval_env.sbatch) \
             || [[ -z "$EVAL_PREP_JOB_ID" ]]; then
             echo "Error: could not submit the environment preparation job (scripts/lm_eval_harness/prepare_eval_env.sbatch); see the sbatch error above" >&2
             return 1
@@ -454,18 +402,14 @@ _eval_prepare_environment() {
 
 submit_evaluation() {
     local model="$1" name="$2"
-    local repo_root logs_root run_root state_dir missing_count repo legacy_project
+    local repo_root run_root state_dir missing_count repo
     local -a force_patterns=()
     repo_root=$(_eval_repo_root)
     cd "$repo_root"
 
-    logs_root=${LOGS_ROOT:-${SCRATCH:-/tmp}/eval_logs_start}
-    run_root="$logs_root/${WANDB_ENTITY:-apertus}/${WANDB_PROJECT:-swissai-evals-test}/$name"
-    EVAL_HARNESS_DIR="$run_root/harness"
-    legacy_project="${WANDB_PROJECT:-swissai-evals-test}"
-    [[ "$legacy_project" == *-single ]] || legacy_project="${legacy_project}-single"
-    EVAL_LEGACY_HARNESS_DIR="$logs_root/${WANDB_ENTITY:-apertus}/$legacy_project/$name/harness"
-    export EVAL_HARNESS_DIR EVAL_LEGACY_HARNESS_DIR
+    _eval_set_slurm_logs
+    run_root="$(_eval_run_dir)/results/lm_eval/${WANDB_ENTITY:-apertus}/${WANDB_PROJECT:-swissai-evals-test}/$name"
+    export EVAL_HARNESS_DIR="$run_root/harness"
     state_dir="$EVAL_HARNESS_DIR/controller/run_$(date +%Y%m%d_%H%M%S)_$$"
     mkdir -p "$state_dir"
     # All array elements in this launch coordinate request slots through this
@@ -475,6 +419,19 @@ submit_evaluation() {
     fi
     python3 -m scripts.lm_eval_harness.eval_state normalize --tasks "$TASKS" \
         --output "$state_dir/expected_tasks.txt"
+    # What launch_evaluations.sh was given (its LAUNCH_ARGV), saved with the results (scripts/common/launch_settings.py).
+    # The jobs inherit the environment: the aggregation job exports this launch's results (scripts/common/eee_export.sh).
+    if [[ "${EVAL_DRY_RUN:-false}" != "true" ]]; then
+        LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$run_root" --framework lm_eval \
+            --task-file "$state_dir/expected_tasks.txt" --launcher scripts/lm_eval_harness/launch_evaluations.sh \
+            -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || return 1
+        export LAUNCH_SETTINGS
+        if [[ -n "${CHECKPOINT_METADATA_JSON:-}" ]]; then
+            CHECKPOINT_METADATA_FILE=$(python3 -m scripts.common.checkpoint_metadata \
+                --from-json "$CHECKPOINT_METADATA_JSON" --out-dir "$run_root" --format path) || return 1
+            export CHECKPOINT_METADATA_FILE
+        fi
+    fi
 
     # --harness-repo: a fork of the harness (with --harness-branch, or pinned
     # in requirements/lm-eval-harness.txt).
@@ -523,7 +480,7 @@ submit_evaluation() {
             echo "[DRY RUN] sbatch evaluate (fail-fast)" >&2
             job_id="dry-evaluation"
         else
-            job_id=$(sbatch --parsable --job-name="eval-${safe_name}" \
+            job_id=$(sbatch "${EVAL_SLURM_LOGS[@]}" --parsable --job-name="eval-${safe_name}" \
                 "${dependency_args[@]}" \
                 --export="ALL,EVAL_ENV_MANIFEST=$EVAL_ENV_MANIFEST,EVAL_CHUNKED=false" \
                 "$SBATCH_SCRIPT" "$model" "$name")
@@ -539,13 +496,11 @@ submit_evaluation() {
 
 evaluation_controller() {
     local model="$1" name="$2" state_dir="$3" attempt="$4" chunk_size="$5"
-    local missing_count completed_count next_attempt next_chunk aggregate_job legacy_project
+    local missing_count completed_count next_attempt next_chunk aggregate_job
     cd "$(_eval_repo_root)"
-    EVAL_HARNESS_DIR="${LOGS_ROOT:-${SCRATCH:-/tmp}/eval_logs_start}/${WANDB_ENTITY:-apertus}/${WANDB_PROJECT:-swissai-evals-test}/$name/harness"
-    legacy_project="${WANDB_PROJECT:-swissai-evals-test}"
-    [[ "$legacy_project" == *-single ]] || legacy_project="${legacy_project}-single"
-    EVAL_LEGACY_HARNESS_DIR="${LOGS_ROOT:-${SCRATCH:-/tmp}/eval_logs_start}/${WANDB_ENTITY:-apertus}/$legacy_project/$name/harness"
-    export EVAL_HARNESS_DIR EVAL_LEGACY_HARNESS_DIR EVAL_ENV_MANIFEST="$state_dir/environment.sh"
+    _eval_set_slurm_logs
+    EVAL_HARNESS_DIR="$(_eval_run_dir)/results/lm_eval/${WANDB_ENTITY:-apertus}/${WANDB_PROJECT:-swissai-evals-test}/$name/harness"
+    export EVAL_HARNESS_DIR EVAL_ENV_MANIFEST="$state_dir/environment.sh"
     export EVAL_RUN_CONFIG="$state_dir/run_config.json"
 
     _eval_scan "$state_dir" "$((attempt + 1))"

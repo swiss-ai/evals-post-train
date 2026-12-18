@@ -1,0 +1,4 @@
+# The AutomationBench that the prebuilt image (containers/Dockerfile.eval) bakes in for
+# scripts/custom/run_automation_bench.sh: "<ref> <commit>", the ref being the name --git-ref may give.
+# Upstream's own uv.lock pins its dependencies (Python >= 3.13). A bump is a deliberate change of this file.
+1.5.0.1 e1d85becb7390225abee492e154712c9a2566098

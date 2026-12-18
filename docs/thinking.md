@@ -21,6 +21,7 @@ graders or user simulators.
 | EvalScope | `reasoning_effort` and `chat_template_kwargs` in `extra_body` of the generation config; they win over `--generation-config`. Not with `--completions` |
 | Harbor | terminus-2 only: its `reasoning_effort` kwarg and `chat_template_kwargs` in `llm_kwargs.extra_body`; they win over your `--agent-kwarg` |
 | tau2 | The agent model's litellm args (`reasoning_effort`, `extra_body`), merged over `--agent-llm-args`; the user simulator never gets them |
+| AutomationBench | `--reasoning-effort` natively to `auto-bench`, plus `chat_template_kwargs` in `--extra-body` when `--api-base-url` is set |
 | GDPval | The client's `reasoning_effort` and `extra_body` for the model under test; the judges never get them |
 
 The effort is sent twice, as the request's `reasoning_effort` and as the template kwarg, because
@@ -28,35 +29,37 @@ servers differ in which one they read. The on/off switch is a template kwarg onl
 
 ## Apertus 2 on `/v1/chat/completions` (temporary)
 
-lm-eval renders Apertus 2 itself (`--chat-format apertus2`). The other frameworks send ordinary chat
-requests, so for them the **server** has to render the Apertus 2 format and split the reasoning from
-the reply. That is the vLLM plugin of `apertus-common` (PRs #5 and #7, merged), the same commit
+Every framework sends chat requests (lm-eval for its generative tasks, under `--chat-format apertus2`
+with the default `--api-endpoint auto`; [its other tasks](lm-eval-harness.md#apertus-2-native-format) it
+renders itself), so the **server** has to render the Apertus 2 format and split the reasoning from
+the reply. That is the vLLM plugin of `apertus-common` (PRs #5, #7, #9 and #11, merged), the same commit
 `requirements/apertus2.txt` pins for lm-eval. Drop this section if the server image ships the plugin.
 
 1. **Serve the model with the plugin.** The `vllm-apertus2-cuda` image does not contain it, so every
    node installs the pinned commit (`requirements/apertus2.txt`) from GitHub before `vllm serve`
    (compute nodes reach it), and the server gets the four `apertus2` options.
+   A suite setup (`--suite`/`--setup` of `scripts/direct_serving/job.py`) does this itself through its launch block's `install`.
    With model-launch's `sml advanced`, for a launch like `examples/clariden/cli/swiss-ai/apertus2/chonk/`:
 
    ```bash
    sml advanced ... \
-     --pre-launch-cmds "pip install -q --no-deps --force-reinstall --ignore-requires-python 'git+https://github.com/swiss-ai/apertus-common.git@fa5f4568515bf237885472bbfa6dff98682e135b'" \
+     --pre-launch-cmds "pip install -q --no-deps --force-reinstall --ignore-requires-python 'git+https://github.com/swiss-ai/apertus-common.git@c09824256f59ddd73fbad44a4a05395530c09eea'" \
      --framework-args "--model <checkpoint> ... --tokenizer-mode apertus2 --reasoning-parser apertus2 \
        --enable-auto-tool-choice --tool-call-parser apertus2"
    ```
 
-   Without the install the server exits
-   at startup with `invalid tool call parser: apertus2`. `sml advanced` does not set a QoS: for
-   `highprio`, render the job with `--output-script`, add the `#SBATCH --qos` line, and `sbatch` it.
+   Without the install the server exits at startup with `invalid tool call parser: apertus2`.
+   `sml advanced` does not set a QoS: for `highprio`, render the job with `--output-script`, add
+   the `#SBATCH --qos` line, and `sbatch` it.
 2. **Point the framework at it** like any served model: `--model <served name> --api-base-url ...`.
 
 The server answers with the reasoning in a separate `reasoning` field. Notes:
 
-- Apertus 2 always reasons: `--no-enable-thinking` did not change the output length, so the thinking
-  flags only pick the sampling profile ([sampling](sampling.md)) for this model.
+- Apertus 2 always reasons: `--no-enable-thinking` did not change the output length, so for this
+  model the thinking flags only pick the sampling profile ([sampling](sampling.md)).
 - It thinks a lot even on trivial prompts, so give a large token budget. The Chonk launch has a
-  context of 16384; an empty `content` with `finish_reason: length` means the budget ran out while
-  it was still thinking.
+  context of 16384; an empty `content` with `finish_reason: length` means the budget ran out
+  mid-thought.
 - Harbor's terminus-2 agent assumes a very large context window. On a server with a smaller one it
   hits "Context length exceeded" and keeps falling back to summaries. Tell it the real limit:
   `--agent-kwarg 'model_info={"max_input_tokens": 16384}'` (the Chonk launch's context).

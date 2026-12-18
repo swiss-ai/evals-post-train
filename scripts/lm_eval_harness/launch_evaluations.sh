@@ -10,49 +10,39 @@
 #   custom           - Run a task list (requires --task-file <path>, optional --table-metrics <path>)
 
 #
-# Model selection (pick one):
-#   --model <path>            - Single HF model or local checkpoint path. Required unless
-#                               --script is given, or --backend openai is used with
-#                               --api-model-name (which then also fills --model's slot).
-#   --script <path>           - Run a model-list script (e.g. scripts/lm_eval_harness/runners/example_models.sh)
-#   --megatron-iter <iter>    - For Megatron models, specify the iteration number to evaluate
-#                               (e.g. 8926), defaults to "latest"
-#   --convert-to-hf           - Convert the Megatron checkpoint at --model to a Hugging Face
-#                               checkpoint before evaluating (via swiss-ai/Megatron-LM's
-#                               tools/checkpoint/convert.py, loader=core saver=swissai_hf).
-#                               Requires --megatron-iter <int> (no "latest": the source tree
-#                               has no latest_checkpointed_iteration.txt). Runs as its own
-#                               sbatch job that the eval job depends on; use --backend
-#                               vllm/sglang/hf afterwards, not megatron_lm.
-#   --hf-output-dir <path>    - Destination for the converted checkpoint (only with
-#                               --convert-to-hf). Default:
-#                               /capstor/store/cscs/swissai/infra01/hf_models/models/swiss-ai/<name>-iter<N>
-#                               Conversion is skipped if this already has a config.json.
+# Model:
+#   --model <name>            - The model's name (names the run and, unless --tokenizer is given,
+#                               its tokenizer). Optional: --api-model-name fills its slot.
 #
 # Options:
 #   --name <name>        - Override the eval run name (default: auto-derived from model path)
+#   --model-id <owner/model> - Write Every Eval Ever records of the complete results in the job that ends
+#                          the run (docs/results.md); without it, a notice and no records.
 #   --task <task>         - Task name for 'single' mode (e.g. hellaswag, gsm8k_cot)
 #   --wandb-project <name> - Override the W&B project name (default: e-p-t-pool)
 #   --no-wandb           - Don't upload the results to W&B (exports WANDB_MODE=disabled)
+#   --meta <key=value>, --checkpoint-metadata <file>
+#                        - Optional arbitrary checkpoint metadata (repeatable --meta; numeric/bool/JSON
+#                          values keep their types): persisted to checkpoint_metadata.json in the run
+#                          output directory and logged to W&B (scripts/common/checkpoint_metadata.py)
 #   --chat-template      - Apply the chat template to every task (the default)
 #   --no-chat-template   - Apply it to none (base models)
 #   --chat-template-by-type - Generative tasks with the chat template, log-likelihood ones
 #                          (multiple_choice/loglikelihood output_type) without it: two lm-eval
 #                          passes per job, merged into one result (scripts/lm_eval_harness/task_output_types.py)
 #   --tokenizer <tok>    - Custom tokenizer (default: same as model)
-#   --trust-remote-code  - Load the tokenizer (and, for hf/vllm, the model) with
-#                          trust_remote_code=True: for models whose tokenizer is custom
-#                          code in the repo (e.g. Kimi-K2's tokenization_kimi.py).
-#                          hf, vllm and openai backends.
+#   --trust-remote-code  - Load the tokenizer with trust_remote_code=True: for models whose
+#                          tokenizer is custom code in the repo (e.g. Kimi-K2's
+#                          tokenization_kimi.py).
 #   --bos                - Prepend BOS token (default: Gemma 4, and without a chat template
 #                          every tokenizer that defines a BOS token; see bos_default.py)
 #   --no-bos             - Never prepend it beyond what the tokenizer does (turns that default off)
-#   --bos-by-client      - On by default for runs with a chat template on the openai backend on /v1/completions: the
+#   --bos-by-client      - On by default for runs with a chat template on /v1/completions: the
 #                          server is told to add no special tokens to the rendered template, so the model gets exactly
 #                          the BOS the template wrote (one: the server's own BOS would make two after a template that
 #                          starts with <s>). Ignored without a chat template. Needs a harness with bos_by_client; the
 #                          BOS probe verifies it on the server. Given explicitly it is refused where it cannot apply
-#                          (chat-completions endpoint, --chat-format apertus2, other backends).
+#                          (chat-completions endpoint, --chat-format apertus2).
 #   --no-bos-by-client   - The server adds its own BOS to the template as before (the previous behaviour)
 #   --repeat-config <json> - Repeat policy: repeats, repeat_scoring, task_overrides.
 #   --repeats N          - Sample every repeat-capable task N times and report mean@N. Overrides the
@@ -62,24 +52,31 @@
 #   --num-fewshot N      - Override num_fewshot for all tasks (default: use task YAML defaults)
 #                          Note: tasks with num_fewshot=0 in YAML are never overridden.
 #                          OLMo3 uses 5-shot for most MC tasks; pass --num-fewshot 5 to match.
-#   --max-length N       - Backend context limit in tokens (exports MAX_LENGTH: vLLM/SGLang
-#                          max_model_len, Megatron seq_length, hf/openai max_length).
-#                          Default: the backend's own. loglikelihood_rolling tasks (e.g.
+#   --max-length N       - Context limit in tokens (exports MAX_LENGTH: the served window).
+#                          Default: the model's own. loglikelihood_rolling tasks (e.g.
 #                          uncheatable_eval) cut documents into windows of this size.
-#   --backend <backend>  - lm-eval backend: hf, vllm, sglang, megatron_lm, openai (default: from sbatch script)
-#   --api-base-url <url> - OpenAI-compatible endpoint for the 'openai' backend (required with it,
-#                          unless API_BASE_URL is exported). Bare host, /v1 root, or full endpoint URL.
+#   --api-base-url <url> - OpenAI-compatible endpoint to evaluate (required, unless API_BASE_URL
+#                          is exported). Bare host, /v1 root, or full endpoint URL.
 #   --api-model-name <n> - 'model' field sent in API requests (default: the --model value)
 #   --api-requests-per-minute N - Endpoint-wide request limit for the benchmarked API model
-#   --api-max-retries N  - 'openai' backend: retries per failed request (default 3; a rate-limited
+#   --api-max-retries N  - retries per failed request (default 3; a rate-limited
 #                          endpoint can exhaust 3 and fail the run)
-#   --api-num-concurrent N - 'openai' backend: concurrent requests (default 8)
-#   --api-endpoint <e>   - 'completions' (default) or 'chat-completions' for the 'openai' backend.
-#                          chat-completions lets the server render the chat template (generative
-#                          tasks only; required by FC tasks such as bfcl_v3_fc).
+#   --api-num-concurrent N - concurrent requests (default 8)
+#   --api-request-timeout S - seconds of silence before a request is retried (default 3600).
+#                          Generations are streamed, so a long reply that keeps coming is not cut; once the
+#                          retries are used up the run fails and its results are lost
+#   --api-server-timeout S - ask the serving platform to allow S seconds for one request (header
+#                          X-Request-Timeout). Unset: the platform's own limit (15 min)
+#   --api-endpoint <e>   - 'auto' (default): generative tasks on /v1/chat/completions (the server
+#                          renders and parses), log-likelihood tasks on /v1/completions, and so tasks with an
+#                          answer prefill unless the server takes the reasoning back (see the docs);
+#                          without a chat template every task goes to completions.
+#                          'completions' or 'chat-completions' send every task to that one.
 #   --chat-format <f>    - 'template' (default) or 'apertus2' (Apertus 2 native format, a thinking
-#                          run; needs --backend openai, --tokenizer, --max-length; see the docs)
+#                          run; needs --tokenizer, --max-length; see the docs)
 #   --prefill-mode <m>   - apertus2 answer prefills: 'after_think' (default) or 'empty_think'
+#   --answer-frame <f>   - apertus2: score the 'reply' (default) or the 'claim', the frame the
+#                          Apertus 2 RL math reward grades (needs a harness with answer_frame)
 #   --temperature V, --top-p V, --top-k V, --min-p V, --repetition-penalty V
 #                        - Sampling of thinking/apertus2 runs (defaults: configs/sampling_defaults.json,
 #                          0.6 / 0.95); 'none' leaves one out. On other runs, --temperature turns sampling on.
@@ -88,7 +85,7 @@
 #   --chunk-size N       - Tasks per resumable job chunk (default: 8)
 #   --max-parallel N     - Cap concurrent chunks (default: all generated chunks)
 #   --max-retries N      - Retry waves for missing tasks; chunks halve each wave (default: 1)
-#   --failure-policy P   - resume (default) or fail-fast
+#   --failure-policy P   - resume (default) or fail-fast (the default, and the only one that runs, in a direct-serving job)
 #   --task-file <path>   - Task list for custom mode
 #   --table-metrics <p>  - Main-metrics list for custom mode
 #   --force-tasks <csv>  - Re-run completed tasks matching these substrings
@@ -111,7 +108,7 @@
 #   --judge-requests-per-minute N - Per-judge-model endpoint-wide request limit
 #   --keep-judge         - Do not auto-cancel judge model after evaluation finishes
 #
-# Thinking / reasoning metrics (hf, vllm, sglang and openai backends; on openai the chat template
+# Thinking / reasoning metrics (the chat template
 # is rendered client-side and the reasoning stripped from the API response, and there
 # --enable-thinking on its own only switches the template):
 #   --thinking           - Umbrella flag: make the model reason AND record the thinking metrics.
@@ -131,8 +128,7 @@
 #   --log-length-metrics - Aggregate response_length_* / thinking_length_* into results and W&B.
 #                          thinking_format_* is aggregated regardless.
 #   --reasoning-effort <level> - Chat-template argument reasoning_effort (e.g. low, medium, high)
-#                          for models whose template reads it (gpt-oss). hf, vllm, sglang and
-#                          openai backends; forces the chat template on. Letters, digits, '_' and '-'.
+#                          for models whose template reads it (gpt-oss). Forces the chat template on. Letters, digits, '_' and '-'.
 #                          Other templates ignore it. For gpt-oss, combine with --thinking and
 #                          --think-start-token '<|channel|>analysis<|message|>'
 #                          --think-end-token '<|channel|>final<|message|>' (not auto-detected).
@@ -142,21 +138,14 @@
 #   bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot --model meta-llama/Llama-3.1-8B-Instruct
 #
 #   # Single model in resumable chunks
-#   bash scripts/lm_eval_harness/launch_evaluations.sh custom --task-file configs/archive/olmo/olmo3_main.txt --table-metrics configs/archive/olmo/olmo3_main_main_table.txt --model allenai/OLMo-2-1124-7B --chunk-size 8
+#   bash scripts/lm_eval_harness/launch_evaluations.sh custom --task-file tasks.txt --table-metrics tasks_main_table.txt --model allenai/OLMo-2-1124-7B --chunk-size 8
 #
 #   # Base model, explicit no chat template
-#   bash scripts/lm_eval_harness/launch_evaluations.sh custom --task-file configs/archive/olmo/olmo3_easy.txt --table-metrics configs/archive/olmo/olmo3_easy_main_table.txt --model Qwen/Qwen2.5-7B --no-chat-template
-#
-#   # Run a multi-model script
-#   bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot --script scripts/lm_eval_harness/runners/example_models.sh
+#   bash scripts/lm_eval_harness/launch_evaluations.sh custom --task-file tasks.txt --table-metrics tasks_main_table.txt --model Qwen/Qwen2.5-7B --no-chat-template
 #
 #   # Run a single task
 #   bash scripts/lm_eval_harness/launch_evaluations.sh single --task hellaswag --model meta-llama/Llama-3.1-8B-Instruct
 #
-#   # Convert a Megatron checkpoint to HF, then evaluate it with vLLM
-#   bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k \
-#     --model /capstor/store/cscs/swissai/infra01/apertus_checkpoints/v1p5/megatron/8B/pretraining \
-#     --backend vllm --convert-to-hf --megatron-iter 430000
 
 set -euo pipefail
 mkdir -p logs
@@ -168,6 +157,11 @@ source scripts/common/secrets.sh
 [[ -n "${CSCS_SERVING_API:-}" ]] && export CSCS_SERVING_API
 
 # --- Argument parsing ---
+LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
+# Only this launch's: its jobs inherit both (scripts/common/eee_export.sh), so none may come from the caller's shell.
+export EEE_MODEL_ID=""
+unset LAUNCH_SETTINGS CHECKPOINT_METADATA_JSON CHECKPOINT_METADATA_FILE
+CHECKPOINT_META_ARGS=()
 EVAL_MODE=""
 if (( $# > 0 )) && [[ "$1" != --* ]]; then
     EVAL_MODE=$1
@@ -177,31 +171,31 @@ fi
 EVAL_CHUNK_SIZE=8
 EVAL_MAX_PARALLEL=""
 EVAL_MAX_RETRIES=1
-EVAL_FAILURE_POLICY="resume"
+EVAL_FAILURE_POLICY=""  # resume, or fail-fast inside a direct-serving job (below)
 MODEL_PATH=""
 MODEL_NAME=""
-SCRIPT_PATH=""
 CHAT_TEMPLATE_OVERRIDE=""  # "", "true", "false", "by-type"
 CUSTOM_TOKENIZER=""
 BOS_FLAG=""
 BOS_BY_CLIENT_FLAG=""
 TRUST_REMOTE_CODE_FLAG=""
-BACKEND_FLAG=""
 API_BASE_URL_FLAG=""
 API_MODEL_NAME_FLAG=""
 API_REQUESTS_PER_MINUTE_FLAG=""
 API_MAX_RETRIES_FLAG=""
 API_NUM_CONCURRENT_FLAG=""
+API_REQUEST_TIMEOUT_FLAG=""
+API_SERVER_TIMEOUT_FLAG=""
 API_ENDPOINT_FLAG=""
 CHAT_FORMAT_FLAG="${CHAT_FORMAT:-}"
 PREFILL_MODE_FLAG=""
+ANSWER_FRAME_FLAG=""
 FEWSHOT_FLAG=""
 # Keep an ambient HARNESS_LIMIT (the graceful launcher has no --limit flag, so callers export
 # it); blanking it here would ship the cleared value into the job. --limit still overrides.
 HARNESS_LIMIT="${HARNESS_LIMIT:-}"
 # Same for an ambient MAX_LENGTH; --max-length overrides it.
 MAX_LENGTH="${MAX_LENGTH:-}"
-MEGATRON_ITER=""
 SINGLE_TASK=""
 HARNESS_BRANCH=""
 HARNESS_REPO=""
@@ -226,21 +220,18 @@ SAMPLING_PROFILE_FLAG=""; SAMPLING_CONFIG_FLAG=""
 REPEATS_FLAG=""; REPEAT_METRIC_FLAG=""
 TASK_FILE_OVERRIDE=""
 TABLE_METRICS_OVERRIDE=""
-LOGS_ROOT_FLAG=""
 WANDB_ENTITY_FLAG=""
 WANDB_PROJECT_FLAG=""
 SBATCH_ACCOUNT_FLAG=""
 FORCE_TASKS=""
 EVAL_MERGE_ONLY="false"
 EVAL_DRY_RUN="false"
-CONVERT_TO_HF="false"
-HF_OUTPUT_DIR_FLAG=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --model)        MODEL_PATH="$2";              shift 2 ;;
         --name)         MODEL_NAME="$2";              shift 2 ;;
-        --script)       SCRIPT_PATH="$2";             shift 2 ;;
+        --model-id)     EEE_MODEL_ID="$2";            shift 2 ;;
         --chunk-size)   EVAL_CHUNK_SIZE="$2";         shift 2 ;;
         --max-parallel) EVAL_MAX_PARALLEL="$2";       shift 2 ;;
         --max-retries)  EVAL_MAX_RETRIES="$2";        shift 2 ;;
@@ -256,16 +247,17 @@ while [[ $# -gt 0 ]]; do
         --bos-by-client) BOS_BY_CLIENT_FLAG="true";   shift ;;
         --no-bos-by-client) BOS_BY_CLIENT_FLAG="false"; shift ;;
         --trust-remote-code) TRUST_REMOTE_CODE_FLAG="true"; shift ;;
-        --backend)      BACKEND_FLAG="$2";            shift 2 ;;
         --api-base-url) API_BASE_URL_FLAG="$2";       shift 2 ;;
         --api-model-name) API_MODEL_NAME_FLAG="$2";   shift 2 ;;
         --api-requests-per-minute) API_REQUESTS_PER_MINUTE_FLAG="$2"; shift 2 ;;
         --api-max-retries) API_MAX_RETRIES_FLAG="$2"; shift 2 ;;
         --api-num-concurrent) API_NUM_CONCURRENT_FLAG="$2"; shift 2 ;;
+        --api-request-timeout) API_REQUEST_TIMEOUT_FLAG="$2"; shift 2 ;;
+        --api-server-timeout) API_SERVER_TIMEOUT_FLAG="$2"; shift 2 ;;
         --api-endpoint) API_ENDPOINT_FLAG="$2";       shift 2 ;;
         --chat-format)  CHAT_FORMAT_FLAG="$2";        shift 2 ;;
         --prefill-mode) PREFILL_MODE_FLAG="$2";       shift 2 ;;
-        --megatron-iter) MEGATRON_ITER="$2";            shift 2 ;;
+        --answer-frame) ANSWER_FRAME_FLAG="$2";       shift 2 ;;
         --limit) HARNESS_LIMIT="$2";            shift 2 ;;
         --max-length) MAX_LENGTH="$2";          shift 2 ;;
         --harness-branch) HARNESS_BRANCH="$2";        shift 2 ;;
@@ -279,10 +271,13 @@ while [[ $# -gt 0 ]]; do
         --keep-judge)    KEEP_JUDGE="true";            shift ;;
         --task-file)     TASK_FILE_OVERRIDE="$2";       shift 2 ;;
         --table-metrics) TABLE_METRICS_OVERRIDE="$2";   shift 2 ;;
-        --logs-root)     LOGS_ROOT_FLAG="$2";           shift 2 ;;
+        --artifacts-dir) export ARTIFACTS_DIR="$2";     shift 2 ;;
+        --model-serve-id) export MODEL_SERVE_ID="$2";   shift 2 ;;
+        --logs-root)     echo "Error: --logs-root is gone: use --artifacts-dir (docs/lm-eval-harness.md)" >&2; exit 1 ;;
         --wandb-entity)  WANDB_ENTITY_FLAG="$2";        shift 2 ;;
         --wandb-project) WANDB_PROJECT_FLAG="$2";       shift 2 ;;
         --no-wandb)      export WANDB_MODE=disabled;    shift ;;
+        --meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         --account)       SBATCH_ACCOUNT_FLAG="$2";      shift 2 ;;
         --repeat-config) export EVAL_REPEAT_CONFIG="$2"; shift 2 ;;
         --repeats)       REPEATS_FLAG="$2"; shift 2 ;;
@@ -307,8 +302,6 @@ while [[ $# -gt 0 ]]; do
         --sampling-profile)          SAMPLING_PROFILE_FLAG="$2";            shift 2 ;;
         --sampling-config)           SAMPLING_CONFIG_FLAG="$2";             shift 2 ;;
         --log-length-metrics)        LOG_LENGTH_METRICS="true";         shift ;;
-        --convert-to-hf) CONVERT_TO_HF="true";           shift ;;
-        --hf-output-dir) HF_OUTPUT_DIR_FLAG="$2";         shift 2 ;;
         *)
             echo "Error: Unknown option '$1'"
             echo "Run with no arguments for usage."
@@ -358,382 +351,34 @@ if [[ ! "$EVAL_MAX_RETRIES" =~ ^[0-9]+$ ]]; then
     echo "Error: --max-retries must be >= 0"
     exit 1
 fi
+# A direct-serving job (scripts/direct_serving/job.py) runs sbatch in place, so there are no array jobs to resume:
+# one evaluation job, fail-fast, is the only policy that runs there.
+if [[ -n "${EVAL_INLINE_SLURM:-}" ]]; then
+    EVAL_FAILURE_POLICY=${EVAL_FAILURE_POLICY:-fail-fast}
+fi
+EVAL_FAILURE_POLICY=${EVAL_FAILURE_POLICY:-resume}
 if [[ "$EVAL_FAILURE_POLICY" != "resume" && "$EVAL_FAILURE_POLICY" != "fail-fast" ]]; then
     echo "Error: --failure-policy must be 'resume' or 'fail-fast'"
     exit 1
 fi
-
-if [[ -n "$MEGATRON_ITER" ]] && [[ "$MEGATRON_ITER" != "latest" ]] && [[ ! "$MEGATRON_ITER" =~ ^[0-9]+$ ]]; then
-    echo "Error: --megatron-iter must be an integer or 'latest' (got '$MEGATRON_ITER')"
+if [[ -n "${EVAL_INLINE_SLURM:-}" && "$EVAL_FAILURE_POLICY" != "fail-fast" ]]; then
+    echo "Error: --failure-policy $EVAL_FAILURE_POLICY submits Slurm array jobs, which a direct-serving job runs in place; use fail-fast"
     exit 1
 fi
-
-if [[ "$CONVERT_TO_HF" == "true" ]]; then
-    if [[ ! "$MEGATRON_ITER" =~ ^[0-9]+$ ]]; then
-        echo "Error: --convert-to-hf requires --megatron-iter <integer> (the checkpoint tree" \
-             "has no latest_checkpointed_iteration.txt, so 'latest' can't be resolved automatically)."
-        if [[ -n "$MODEL_PATH" && -d "$MODEL_PATH" ]]; then
-            echo "Available iter_* snapshots under $MODEL_PATH:"
-            find "$MODEL_PATH" -maxdepth 1 -type d -name 'iter_*' -printf '  %f\n' 2>/dev/null
-        fi
-        exit 1
-    fi
-elif [[ -n "$HF_OUTPUT_DIR_FLAG" ]]; then
-    echo "Error: --hf-output-dir requires --convert-to-hf"
-    exit 1
+if (( ${#CHECKPOINT_META_ARGS[@]} > 0 )); then
+    CHECKPOINT_METADATA_JSON=$(python3 -m scripts.common.checkpoint_metadata --format json "${CHECKPOINT_META_ARGS[@]}") || exit 1
+    export CHECKPOINT_METADATA_JSON
 fi
 
-# Can't specify both --model and --script
-if [[ -n "$MODEL_PATH" && -n "$SCRIPT_PATH" ]]; then
-    echo "Error: --model and --script are mutually exclusive"
-    exit 1
-fi
-
-if [[ "$CONVERT_TO_HF" == "true" && -z "$MODEL_PATH" ]]; then
-    echo "Error: --convert-to-hf requires --model <megatron_checkpoint_dir> (not --script)"
-    exit 1
-fi
-
-# --- Resolve thinking / reasoning configuration ---
-# Must run before dispatch so the forced chat template reaches all model-selection modes.
-if [[ -n "$TRACK_THINKING_METRICS" && "$TRACK_THINKING_METRICS" != "true" && "$TRACK_THINKING_METRICS" != "false" ]]; then
-    echo "Error: --track-thinking-metrics expects 'true' or 'false' (got '$TRACK_THINKING_METRICS')"
-    exit 1
-fi
-# lm_eval splits --model_args on commas, so a comma in a token would inject an extra key.
-for _tok_var in THINK_END_TOKEN THINK_START_TOKEN; do
-    if [[ "${!_tok_var}" == *,* ]]; then
-        echo "Error: ${_tok_var} must not contain a comma (got '${!_tok_var}')"
-        exit 1
-    fi
-done
-
-if [[ "$THINKING_UMBRELLA" == "true" ]]; then
-    [[ -z "$ENABLE_THINKING_OVERRIDE" ]] && ENABLE_THINKING_OVERRIDE="true"
-    [[ -z "$TRACK_THINKING_METRICS"   ]] && TRACK_THINKING_METRICS="true"
-    [[ -z "$LOG_LENGTH_METRICS"       ]] && LOG_LENGTH_METRICS="true"
-    # A close token must come from somewhere; prefer the user's if they named one.
-    [[ -z "$THINK_END_TOKEN" && -z "$AUTODETECT_THINK_TOKENS" ]] && AUTODETECT_THINK_TOKENS="true"
-fi
-
-# Two distinct questions (conflating them rejected every "off" switch):
-#   THINKING_TOUCHED       - any thinking/length flag was passed; drives the megatron guard.
-#   THINKING_METRICS_ASKED - the user asked to RECORD metrics; needs a close token + chat template.
-# --log-length-metrics alone is neither: response_length_* is recorded for any generative response.
-THINKING_TOUCHED="false"
-if [[ "$THINKING_UMBRELLA" == "true" || -n "$ENABLE_THINKING_OVERRIDE" \
-      || -n "$THINK_END_TOKEN" || -n "$THINK_START_TOKEN" \
-      || "$AUTODETECT_THINK_TOKENS" == "true" \
-      || -n "$TRACK_THINKING_METRICS" || "$LOG_LENGTH_METRICS" == "true" ]]; then
-    THINKING_TOUCHED="true"
-fi
-
-# Resolve the backend as run_lm_eval.sbatch will, so an ambient LM_EVAL_BACKEND fails here,
-# not after scheduling.
-EFFECTIVE_BACKEND="${BACKEND_FLAG:-${LM_EVAL_BACKEND:-}}"
-
-# Only the harness's API models send every attempt with its own seed.
-if [[ -n "${EVAL_REPEAT_CONFIG:-}$REPEATS_FLAG$REPEAT_METRIC_FLAG" && "$EFFECTIVE_BACKEND" != "openai" ]]; then
-    echo "Error: --repeat-config, --repeats and --repeat-metric need --backend openai (repeat scoring supports API models only)"
-    exit 1
-fi
-
-# --repeats / --repeat-metric: layered over --repeat-config (flags win) into one policy file.
-_pass_at=""
-if [[ -n "$REPEATS_FLAG" && ! "$REPEATS_FLAG" =~ ^[1-9][0-9]*$ ]]; then
-    echo "Error: --repeats takes a positive integer (got '$REPEATS_FLAG')"
-    exit 1
-fi
-if [[ -n "$REPEAT_METRIC_FLAG" ]]; then
-    if [[ ! "$REPEAT_METRIC_FLAG" =~ ^pass@[0-9]+(,[0-9]+)*$ ]]; then
-        echo "Error: --repeat-metric takes pass@K or pass@K1,K2 (got '$REPEAT_METRIC_FLAG'); the mean@N is always reported"
-        exit 1
-    fi
-    _pass_at="${REPEAT_METRIC_FLAG#pass@}"
-fi
-if [[ -n "$REPEATS_FLAG$_pass_at" ]]; then
-    _repeat_args=(--output "$(mktemp -d)/repeat_flags.json")
-    [[ -n "${EVAL_REPEAT_CONFIG:-}" ]] && _repeat_args+=(--policy "$EVAL_REPEAT_CONFIG")
-    [[ -n "$REPEATS_FLAG"           ]] && _repeat_args+=(--repeats "$REPEATS_FLAG")
-    [[ -n "$_pass_at"               ]] && _repeat_args+=(--pass-at "$_pass_at")
-    python3 -m scripts.lm_eval_harness.repeat_config "${_repeat_args[@]}" > /dev/null || exit 1
-    export EVAL_REPEAT_CONFIG="${_repeat_args[1]}"
-fi
-
-# apertus2: the harness renders and parses the native format and always reasons, so the
-# template's thinking switches do not apply; the effort sets the thinking level.
-case "${CHAT_FORMAT_FLAG:-template}" in
-    template)
-        if [[ -n "$PREFILL_MODE_FLAG" ]]; then
-            echo "Error: --prefill-mode only applies with --chat-format apertus2"
-            exit 1
-        fi
-        unset CHAT_FORMAT PREFILL_MODE
-        ;;
-    apertus2)
-        if [[ "$EFFECTIVE_BACKEND" != "openai" || -z "${CUSTOM_TOKENIZER:-${TOKENIZER:-}}" || -z "$MAX_LENGTH" ]]; then
-            echo "Error: --chat-format apertus2 needs --backend openai, --tokenizer <the checkpoint's tokenizer> and --max-length <the server's --max-model-len>"
-            exit 1
-        fi
-        if [[ "$BOS_FLAG" == "true" || "${BOS:-}" == "true" ]]; then
-            echo "Error: --chat-format apertus2 renders the BOS token itself; drop --bos (or BOS=true)"
-            exit 1
-        fi
-        if [[ "$CONVERT_TO_HF" == "true" ]]; then
-            echo "Error: --chat-format apertus2 evaluates a served model; convert and serve the checkpoint separately (drop --convert-to-hf)"
-            exit 1
-        fi
-        if [[ "$CHAT_TEMPLATE_OVERRIDE" == "false" || "$CHAT_TEMPLATE_OVERRIDE" == "by-type" \
-              || "${API_ENDPOINT_FLAG:-}" == "chat-completions" \
-              || ( -z "$API_ENDPOINT_FLAG" && "${API_CHAT_ENDPOINT:-false}" == "true" ) ]]; then
-            echo "Error: --chat-format apertus2 renders every task as chat over /v1/completions; drop --no-chat-template, --chat-template-by-type and --api-endpoint chat-completions (or API_CHAT_ENDPOINT=true)"
-            exit 1
-        fi
-        if [[ "$THINKING_UMBRELLA" == "true" || -n "$ENABLE_THINKING_OVERRIDE" || -n "${ENABLE_THINKING:-}" \
-              || -n "$THINK_END_TOKEN" || -n "$THINK_START_TOKEN" \
-              || "$AUTODETECT_THINK_TOKENS" == "true" || -n "$TRACK_THINKING_METRICS" ]]; then
-            echo "Error: --chat-format apertus2 always reasons and separates the reasoning itself; drop --thinking, --enable-thinking/--no-enable-thinking (or ENABLE_THINKING), the think tokens and --track-thinking-metrics"
-            exit 1
-        fi
-        PREFILL_MODE_FLAG="${PREFILL_MODE_FLAG:-${PREFILL_MODE:-after_think}}"
-        if [[ "$PREFILL_MODE_FLAG" != "after_think" && "$PREFILL_MODE_FLAG" != "empty_think" ]]; then
-            echo "Error: --prefill-mode must be 'after_think' or 'empty_think' (got '$PREFILL_MODE_FLAG')"
-            exit 1
-        fi
-        REASONING_EFFORT="${REASONING_EFFORT:-medium}"
-        if [[ ! "$REASONING_EFFORT" =~ ^(low|medium|high)$ ]]; then
-            echo "Error: --chat-format apertus2 takes --reasoning-effort low, medium or high (got '$REASONING_EFFORT')"
-            exit 1
-        fi
-        LOG_LENGTH_METRICS="true"
-        export CHAT_FORMAT=apertus2 PREFILL_MODE="$PREFILL_MODE_FLAG"
-        ;;
-    *)
-        echo "Error: --chat-format must be 'template' or 'apertus2' (got '$CHAT_FORMAT_FLAG')"
-        exit 1
-        ;;
-esac
-
-THINKING_METRICS_ASKED="false"
-if [[ "$THINKING_UMBRELLA" == "true" || "$ENABLE_THINKING_OVERRIDE" == "true" \
-      || "$TRACK_THINKING_METRICS" == "true" \
-      || -n "$THINK_END_TOKEN" || -n "$THINK_START_TOKEN" \
-      || "$AUTODETECT_THINK_TOKENS" == "true" ]]; then
-    THINKING_METRICS_ASKED="true"
-fi
-
-# Length/reasoning producers exist only for hf/vllm/sglang.
-if [[ "$THINKING_TOUCHED" == "true" && "$EFFECTIVE_BACKEND" == "megatron_lm" ]]; then
-    echo "Error: thinking and length metrics are not supported with the $EFFECTIVE_BACKEND backend"
-    exit 1
-fi
-# The openai backend renders the chat template client-side, so its switches reach the model;
-# but nothing splits the reasoning off an API response, so there is nothing to measure.
-if [[ "$EFFECTIVE_BACKEND" == "openai" ]]; then
-    # --enable-thinking on its own only switches the template here (as since it came to this
-    # backend); with --thinking or a think token the reasoning is stripped and measured, as on
-    # the other backends.
-    if [[ "$THINKING_UMBRELLA" != "true" && -z "$THINK_END_TOKEN" && -z "$THINK_START_TOKEN" \
-          && "$AUTODETECT_THINK_TOKENS" != "true" && -z "$TRACK_THINKING_METRICS" ]]; then
-        THINKING_METRICS_ASKED="false"
-    fi
-    if [[ -n "$ENABLE_THINKING_OVERRIDE" ]]; then
-        if [[ "$CHAT_TEMPLATE_OVERRIDE" == "false" ]]; then
-            echo "Error: --enable-thinking/--no-enable-thinking are chat-template arguments; drop --no-chat-template"
-            exit 1
-        fi
-        # by-type keeps the template on the generative tasks, the only ones these affect.
-        [[ "$CHAT_TEMPLATE_OVERRIDE" == "by-type" ]] || CHAT_TEMPLATE_OVERRIDE="true"
-    fi
-fi
-
-# reasoning_effort is a chat-template argument: only backends that render the template
-# with extra arguments (hf, vllm, sglang in-job; openai client-side; the default is vllm)
-# can pass it on.
-if [[ -n "$REASONING_EFFORT" ]]; then
-    if [[ ! "$REASONING_EFFORT" =~ ^[A-Za-z0-9_-]+$ ]]; then
-        echo "Error: --reasoning-effort expects a level like low, medium or high (got '$REASONING_EFFORT')"
-        exit 1
-    fi
-    if [[ -n "$EFFECTIVE_BACKEND" && "$EFFECTIVE_BACKEND" != "vllm" && "$EFFECTIVE_BACKEND" != "hf" \
-          && "$EFFECTIVE_BACKEND" != "sglang" && "$EFFECTIVE_BACKEND" != "openai" ]]; then
-        echo "Error: --reasoning-effort is not supported with the $EFFECTIVE_BACKEND backend (hf, vllm, sglang and openai only)"
-        exit 1
-    fi
-    if [[ "$CHAT_TEMPLATE_OVERRIDE" == "false" ]]; then
-        echo "Error: --reasoning-effort is a chat-template argument; drop --no-chat-template"
-        exit 1
-    fi
-    [[ "$CHAT_TEMPLATE_OVERRIDE" == "by-type" ]] || CHAT_TEMPLATE_OVERRIDE="true"
-fi
-
-# The openai backend needs an endpoint; fail here, not after scheduling.
-if [[ "$EFFECTIVE_BACKEND" == "openai" && -z "${API_BASE_URL_FLAG:-${API_BASE_URL:-}}" ]]; then
-    echo "Error: --backend openai requires --api-base-url <url> (or an exported API_BASE_URL)"
-    exit 1
-fi
-# --model defaults API_MODEL_NAME (run_lm_eval.sbatch) to its own, possibly catalog-prefixed
-# value, which the gateway may not recognize -- require the caller to say explicitly what
-# the server should see rather than relying on that default.
-if [[ "$EFFECTIVE_BACKEND" == "openai" && -z "${API_MODEL_NAME_FLAG:-${API_MODEL_NAME:-}}" ]]; then
-    echo "Error: --backend openai requires --api-model-name <name> (or an exported API_MODEL_NAME)"
-    exit 1
-fi
-if [[ -n "$API_BASE_URL_FLAG" || -n "$API_MODEL_NAME_FLAG" ]] && [[ "$EFFECTIVE_BACKEND" != "openai" ]]; then
-    echo "Error: --api-base-url/--api-model-name only apply with --backend openai"
-    exit 1
-fi
-if [[ -n "$API_REQUESTS_PER_MINUTE_FLAG" && "$EFFECTIVE_BACKEND" != "openai" ]]; then
-    echo "Error: --api-requests-per-minute only applies with --backend openai"
-    exit 1
-fi
-for _flag_pair in "--api-max-retries:$API_MAX_RETRIES_FLAG" "--api-num-concurrent:$API_NUM_CONCURRENT_FLAG"; do
-    _flag_name="${_flag_pair%%:*}"; _flag_value="${_flag_pair#*:}"
-    if [[ -n "$_flag_value" && "$EFFECTIVE_BACKEND" != "openai" ]]; then
-        echo "Error: $_flag_name only applies with --backend openai"
-        exit 1
-    fi
-    if [[ -n "$_flag_value" && ! "$_flag_value" =~ ^[1-9][0-9]*$ ]]; then
-        echo "Error: $_flag_name must be a positive integer (got '$_flag_value')"
-        exit 1
-    fi
-done
-if [[ -n "$API_ENDPOINT_FLAG" ]]; then
-    if [[ "$EFFECTIVE_BACKEND" != "openai" ]]; then
-        echo "Error: --api-endpoint only applies with --backend openai"
-        exit 1
-    fi
-    case "$API_ENDPOINT_FLAG" in
-        completions)      export API_CHAT_ENDPOINT=false ;;
-        chat-completions) export API_CHAT_ENDPOINT=true ;;
-        *) echo "Error: --api-endpoint must be 'completions' or 'chat-completions' (got '$API_ENDPOINT_FLAG')"
-           exit 1 ;;
-    esac
-fi
-# chat/completions only generates: log-likelihood tasks (and their template-free pass)
-# need the completions endpoint.
-if [[ "${API_CHAT_ENDPOINT:-false}" == "true" ]] \
-        && [[ "$CHAT_TEMPLATE_OVERRIDE" == "false" || "$CHAT_TEMPLATE_OVERRIDE" == "by-type" ]]; then
-    echo "Error: --api-endpoint chat-completions needs the chat template on every task (generative tasks only); drop --no-chat-template/--chat-template-by-type or use --api-endpoint completions"
-    exit 1
-fi
-
-API_REQUESTS_PER_MINUTE="${API_REQUESTS_PER_MINUTE_FLAG:-${API_REQUESTS_PER_MINUTE:-}}"
-API_MAX_RETRIES="${API_MAX_RETRIES_FLAG:-${API_MAX_RETRIES:-}}"
-API_NUM_CONCURRENT="${API_NUM_CONCURRENT_FLAG:-${API_NUM_CONCURRENT:-}}"
-JUDGE_REQUESTS_PER_MINUTE="${JUDGE_REQUESTS_PER_MINUTE_FLAG:-${JUDGE_REQUESTS_PER_MINUTE:-}}"
-JUDGE_MODEL_PREFIX="${JUDGE_MODEL_PREFIX:-${USER:-}}"
-
-# Non-openai backends load a checkpoint in-job, so identify it with either --model for a
-# single checkpoint or --script for a model list.
-if [[ "$EFFECTIVE_BACKEND" != "openai" && -z "$MODEL_PATH" && -z "$SCRIPT_PATH" ]]; then
-    echo "Error: --model or --script is required (unless --backend openai is used with --api-model-name)"
-    exit 1
-fi
-[[ -n "$API_BASE_URL_FLAG"   ]] && export API_BASE_URL="$API_BASE_URL_FLAG"
-[[ -n "$API_MODEL_NAME_FLAG" ]] && export API_MODEL_NAME="$API_MODEL_NAME_FLAG"
-[[ -n "$API_REQUESTS_PER_MINUTE" ]] && export API_REQUESTS_PER_MINUTE
-[[ -n "$API_MAX_RETRIES" ]] && export API_MAX_RETRIES
-[[ -n "$API_NUM_CONCURRENT" ]] && export API_NUM_CONCURRENT
-[[ -n "$JUDGE_REQUESTS_PER_MINUTE" ]] && export JUDGE_REQUESTS_PER_MINUTE
-[[ -n "$JUDGE_MODEL_PREFIX" ]] && export JUDGE_MODEL_PREFIX
-
-# The openai backend loads no local checkpoint, so --api-model-name (flag or ambient
-# API_MODEL_NAME, same fallback the requiredness check above used) alone identifies the
-# model. Default --model from it so single-model dispatch (MODE 1 below) still triggers
-# when the caller only passed --api-model-name.
-if [[ -z "$MODEL_PATH" && -z "$SCRIPT_PATH" && "$EFFECTIVE_BACKEND" == "openai" ]]; then
-    MODEL_PATH="${API_MODEL_NAME_FLAG:-$API_MODEL_NAME}"
-fi
-
-if [[ "$THINKING_METRICS_ASKED" == "true" ]]; then
-    # The reasoning tokens live in the chat template, so it has to be rendered.
-    if [[ "$CHAT_TEMPLATE_OVERRIDE" == "false" ]]; then
-        echo "Error: thinking metrics require the chat template; drop --no-chat-template"
-        exit 1
-    fi
-    [[ "$CHAT_TEMPLATE_OVERRIDE" == "by-type" ]] || CHAT_TEMPLATE_OVERRIDE="true"
-
-    # Without a close token nothing is stripped or recorded -- the run silently produces nothing.
-    if [[ -z "$THINK_END_TOKEN" && "$AUTODETECT_THINK_TOKENS" != "true" ]]; then
-        echo "Error: thinking metrics requested but no reasoning close token is known."
-        echo "       Pass --think-end-token '</think>', --autodetect-think-tokens, or use --thinking."
-        exit 1
-    fi
-
-    if [[ -z "$THINK_START_TOKEN" && "$AUTODETECT_THINK_TOKENS" != "true" ]]; then
-        echo "WARNING: no reasoning open token (--think-start-token). thinking_format_has_open"
-        echo "         will not be recorded and thinking_format_correct degrades to == has_close."
-    fi
-fi
-
-if [[ "$TRACK_THINKING_METRICS" == "false" && "$LOG_LENGTH_METRICS" == "true" ]]; then
-    echo "WARNING: --track-thinking-metrics false drops thinking_length_*;"
-    echo "         --log-length-metrics will only aggregate response_length_*."
-fi
-
-# --- Sampling flags (scripts/common/sampling.py) ---
-# Thinking and apertus2 runs sample (run_lm_eval.sbatch reads the defaults from the sampling config
-# and THINK_*); a flag, profile or config given here is resolved now and exported explicitly, so the
-# run configuration (and its resume signature) records it. Without any, nothing is exported and an
-# earlier run's signature is unchanged. Other runs stay greedy unless --temperature is given.
-if [[ -n "$SAMPLING_TEMPERATURE_FLAG$SAMPLING_TOP_P_FLAG$SAMPLING_TOP_K_FLAG$SAMPLING_MIN_P_FLAG$SAMPLING_REPETITION_PENALTY_FLAG$SAMPLING_PROFILE_FLAG$SAMPLING_CONFIG_FLAG" ]]; then
-    _sampling_thinking="false"
-    [[ "$ENABLE_THINKING_OVERRIDE" == "true" || "${CHAT_FORMAT:-template}" == "apertus2" ]] && _sampling_thinking="true"
-    _sampling_args=(--framework lm_eval --format shell)
-    [[ -n "$SAMPLING_CONFIG_FLAG"             ]] && _sampling_args+=(--config "$SAMPLING_CONFIG_FLAG")
-    [[ -n "$SAMPLING_PROFILE_FLAG"            ]] && _sampling_args+=(--profile "$SAMPLING_PROFILE_FLAG")
-    [[ -n "$SAMPLING_TEMPERATURE_FLAG"        ]] && _sampling_args+=(--temperature "$SAMPLING_TEMPERATURE_FLAG")
-    [[ -n "$SAMPLING_TOP_P_FLAG"              ]] && _sampling_args+=(--top-p "$SAMPLING_TOP_P_FLAG")
-    [[ -n "$SAMPLING_TOP_K_FLAG"              ]] && _sampling_args+=(--top-k "$SAMPLING_TOP_K_FLAG")
-    [[ -n "$SAMPLING_MIN_P_FLAG"              ]] && _sampling_args+=(--min-p "$SAMPLING_MIN_P_FLAG")
-    [[ -n "$SAMPLING_REPETITION_PENALTY_FLAG" ]] && _sampling_args+=(--repetition-penalty "$SAMPLING_REPETITION_PENALTY_FLAG")
-    if [[ "$_sampling_thinking" == "true" ]]; then
-        _sampling_args+=(--warn-greedy)
-    else
-        _sampling_args+=(--no-default)
-    fi
-    _sampling_out=$(python3 -m scripts.common.sampling "${_sampling_args[@]}") || exit 1
-    eval "$_sampling_out"
-    if [[ "$_sampling_thinking" == "true" ]]; then
-        export THINK_TEMPERATURE="${SAMPLING_TEMPERATURE:-none}" THINK_TOP_P="${SAMPLING_TOP_P:-none}"
-        export THINK_TOP_K="${SAMPLING_TOP_K:-none}" THINK_MIN_P="${SAMPLING_MIN_P:-none}"
-        export THINK_REPETITION_PENALTY="${SAMPLING_REPETITION_PENALTY:-none}"
-    else
-        if [[ -z "$SAMPLING_TEMPERATURE" ]]; then
-            echo "Error: sampling flags on a run that does not think need --temperature (without it the run is greedy)."
-            exit 1
-        fi
-        export NOTHINK_TEMPERATURE="$SAMPLING_TEMPERATURE" NOTHINK_TOP_P="${SAMPLING_TOP_P:-none}"
-        [[ -n "$SAMPLING_TOP_K" ]] && export THINK_TOP_K="$SAMPLING_TOP_K"
-        [[ -n "$SAMPLING_MIN_P" ]] && export THINK_MIN_P="$SAMPLING_MIN_P"
-        [[ -n "$SAMPLING_REPETITION_PENALTY" ]] && export THINK_REPETITION_PENALTY="$SAMPLING_REPETITION_PENALTY"
-    fi
-fi
-
-# Repeats of a greedy run are identical. Greedy = temperature 0, or no sampling on a run that does not think.
-if [[ -n "$REPEATS_FLAG" && "$REPEATS_FLAG" -gt 1 ]]; then
-    if [[ "$ENABLE_THINKING_OVERRIDE" == "true" || "${CHAT_FORMAT:-template}" == "apertus2" ]]; then
-        _greedy=$([[ "${SAMPLING_TEMPERATURE:-}" =~ ^0(\.0*)?$ ]] && echo true || echo false)
-    else
-        _greedy=$([[ -n "${SAMPLING_TEMPERATURE:-}" && ! "$SAMPLING_TEMPERATURE" =~ ^0(\.0*)?$ ]] && echo false || echo true)
-    fi
-    if [[ "$_greedy" == "true" ]]; then
-        echo "Error: --repeats $REPEATS_FLAG on a greedy run gives $REPEATS_FLAG identical samples. Sample: --enable-thinking (profile thinking) or --temperature."
-        exit 1
-    fi
-fi
-
-# Export only what was set: unset ENABLE_THINKING keeps the hf template default; unset
-# TRACK_THINKING_METRICS lets the harness derive it.
-[[ -n "$ENABLE_THINKING_OVERRIDE"       ]] && export ENABLE_THINKING="$ENABLE_THINKING_OVERRIDE"
-[[ -n "$THINK_END_TOKEN"                ]] && export THINK_END_TOKEN
-[[ -n "$THINK_START_TOKEN"              ]] && export THINK_START_TOKEN
-[[ "$AUTODETECT_THINK_TOKENS" == "true" ]] && export AUTODETECT_THINK_TOKENS="true"
-[[ -n "$TRACK_THINKING_METRICS"         ]] && export TRACK_THINKING_METRICS
-[[ "$LOG_LENGTH_METRICS" == "true"      ]] && export LOG_LENGTH_METRICS="true"
-[[ -n "$REASONING_EFFORT"               ]] && export REASONING_EFFORT
-[[ "$TRUST_REMOTE_CODE_FLAG" == "true"  ]] && export TRUST_REMOTE_CODE="true"
+# --- Resolve the flags together ---
+# What the thinking, repeats, chat-format, effort, endpoint and sampling flags mean together is resolved and checked by
+# scripts/lm_eval_harness/launch_args.py: it reads the flags (handed over for this one command, so they do not reach the
+# jobs) and the ambient variables they fall back to, and prints the shell statements that set what is used below and
+# export what the jobs read. Captured first, so a refused combination stops the launcher: `eval "$(...)"` would hide
+# the exit code. It must run before dispatch so the forced chat template reaches the run.
+LAUNCH_OUT=$(THINKING_UMBRELLA="$THINKING_UMBRELLA" ENABLE_THINKING_OVERRIDE="$ENABLE_THINKING_OVERRIDE" THINK_END_TOKEN="$THINK_END_TOKEN" THINK_START_TOKEN="$THINK_START_TOKEN" AUTODETECT_THINK_TOKENS="$AUTODETECT_THINK_TOKENS" TRACK_THINKING_METRICS="$TRACK_THINKING_METRICS" LOG_LENGTH_METRICS="$LOG_LENGTH_METRICS" REASONING_EFFORT="$REASONING_EFFORT" REPEATS_FLAG="$REPEATS_FLAG" REPEAT_METRIC_FLAG="$REPEAT_METRIC_FLAG" CHAT_FORMAT_FLAG="$CHAT_FORMAT_FLAG" PREFILL_MODE_FLAG="$PREFILL_MODE_FLAG" ANSWER_FRAME_FLAG="$ANSWER_FRAME_FLAG" CUSTOM_TOKENIZER="$CUSTOM_TOKENIZER" MAX_LENGTH="$MAX_LENGTH" BOS_FLAG="$BOS_FLAG" CHAT_TEMPLATE_OVERRIDE="$CHAT_TEMPLATE_OVERRIDE" API_ENDPOINT_FLAG="$API_ENDPOINT_FLAG" API_BASE_URL_FLAG="$API_BASE_URL_FLAG" API_MODEL_NAME_FLAG="$API_MODEL_NAME_FLAG" API_MAX_RETRIES_FLAG="$API_MAX_RETRIES_FLAG" API_NUM_CONCURRENT_FLAG="$API_NUM_CONCURRENT_FLAG" API_REQUEST_TIMEOUT_FLAG="$API_REQUEST_TIMEOUT_FLAG" API_SERVER_TIMEOUT_FLAG="$API_SERVER_TIMEOUT_FLAG" API_REQUESTS_PER_MINUTE_FLAG="$API_REQUESTS_PER_MINUTE_FLAG" JUDGE_REQUESTS_PER_MINUTE_FLAG="$JUDGE_REQUESTS_PER_MINUTE_FLAG" SAMPLING_TEMPERATURE_FLAG="$SAMPLING_TEMPERATURE_FLAG" SAMPLING_TOP_P_FLAG="$SAMPLING_TOP_P_FLAG" SAMPLING_TOP_K_FLAG="$SAMPLING_TOP_K_FLAG" SAMPLING_MIN_P_FLAG="$SAMPLING_MIN_P_FLAG" SAMPLING_REPETITION_PENALTY_FLAG="$SAMPLING_REPETITION_PENALTY_FLAG" SAMPLING_PROFILE_FLAG="$SAMPLING_PROFILE_FLAG" SAMPLING_CONFIG_FLAG="$SAMPLING_CONFIG_FLAG" TRUST_REMOTE_CODE_FLAG="$TRUST_REMOTE_CODE_FLAG" MODEL_PATH="$MODEL_PATH" \
+    python3 -m scripts.lm_eval_harness.launch_args) || exit 1
+eval "$LAUNCH_OUT"
 
 # --- Environment defaults ---
 # sbatch reads SBATCH_RESERVATION, SBATCH_QOS and SBATCH_PARTITION natively
@@ -743,25 +388,13 @@ fi
 [[ -n "$PARTITION_FLAG" ]] && export SBATCH_PARTITION="$PARTITION_FLAG"
 export WANDB_ENTITY=${WANDB_ENTITY:-apertus}
 export WANDB_PROJECT=${WANDB_PROJECT:-e-p-t-pool}
-export LOGS_ROOT=${LOGS_ROOT:-${SCRATCH:-/tmp}/eval_logs_start}
 [[ -n "$WANDB_ENTITY_FLAG" ]] && export WANDB_ENTITY="$WANDB_ENTITY_FLAG"
 [[ -n "$WANDB_PROJECT_FLAG" ]] && export WANDB_PROJECT="$WANDB_PROJECT_FLAG"
-[[ -n "$LOGS_ROOT_FLAG" ]] && export LOGS_ROOT="$LOGS_ROOT_FLAG"
 [[ -n "$SBATCH_ACCOUNT_FLAG" ]] && export SBATCH_ACCOUNT="$SBATCH_ACCOUNT_FLAG"
 export EVAL_CHUNK_SIZE EVAL_MAX_PARALLEL EVAL_MAX_RETRIES EVAL_FAILURE_POLICY
 export EVAL_FORCE_TASKS="$FORCE_TASKS" EVAL_MERGE_ONLY EVAL_DRY_RUN KEEP_JUDGE
 export JUDGE_MODE JUDGE_EXTRA_ARGS
-if [[ -z "${SBATCH_SCRIPT:-}" ]]; then
-    if [[ "$EFFECTIVE_BACKEND" == "openai" ]]; then
-        SBATCH_SCRIPT=scripts/lm_eval_harness/run_lm_eval_api.sbatch
-    else
-        SBATCH_SCRIPT=scripts/lm_eval_harness/run_lm_eval.sbatch
-    fi
-fi
-export SBATCH_SCRIPT
-# Global checkpoint iteration override for Megatron checkpoints.
-# Consumed by the runner and forwarded to run_lm_eval.sbatch as CKPT_ITER.
-[[ -n "$MEGATRON_ITER" ]] && export CKPT_ITERATION="$MEGATRON_ITER"
+export SBATCH_SCRIPT="${SBATCH_SCRIPT:-scripts/lm_eval_harness/run_lm_eval.sbatch}"
 
 # --- Configure task suite ---
 case "$EVAL_MODE" in
@@ -833,20 +466,21 @@ if [[ "$THINKING_TOUCHED" == "true" ]]; then
     [[ -n "$THINK_START_TOKEN" || -n "$THINK_END_TOKEN" ]] && echo "  Think tokens: start='${THINK_START_TOKEN:-<none>}' end='${THINK_END_TOKEN:-<none>}'"
 fi
 [[ -n "$REASONING_EFFORT" ]] && echo "  Reasoning effort: $REASONING_EFFORT"
-if [[ "$EFFECTIVE_BACKEND" == "openai" ]]; then
-    echo "  API:    ${API_BASE_URL} (model=${API_MODEL_NAME:-<from --model>})"
-    echo "  API RPM: ${API_REQUESTS_PER_MINUTE:-unlimited}"
-    echo "  API max retries: ${API_MAX_RETRIES:-3 (default)}, concurrent requests: ${API_NUM_CONCURRENT:-8 (default)}"
-    if [[ "${API_CHAT_ENDPOINT:-false}" == "true" ]]; then
-        echo "  API endpoint: chat-completions"
-    else
-        echo "  API endpoint: completions"
-    fi
-    [[ "${CHAT_FORMAT:-}" == "apertus2" ]] && echo "  Chat format: apertus2 (prefill=$PREFILL_MODE)"
-fi
+echo "  API:    ${API_BASE_URL} (model=${API_MODEL_NAME:-<from --model>})"
+echo "  API RPM: ${API_REQUESTS_PER_MINUTE:-unlimited}"
+echo "  API max retries: ${API_MAX_RETRIES:-3 (default)}, concurrent requests: ${API_NUM_CONCURRENT:-8 (default)}"
+echo "  API request timeout: ${API_REQUEST_TIMEOUT:-3600 (default)} s"
+echo "  API server timeout: ${API_SERVER_TIMEOUT:-unset}"
+case "$API_CHAT_ENDPOINT" in
+    true) echo "  API endpoint: chat-completions" ;;
+    false) echo "  API endpoint: completions" ;;
+    *) echo "  API endpoint: auto (generative tasks on chat-completions, the others on completions)" ;;
+esac
+[[ "${CHAT_FORMAT:-}" == "apertus2" ]] && echo "  Chat format: apertus2 (prefill=$PREFILL_MODE)"
+[[ "${ANSWER_FRAME:-reply}" == "claim" ]] && echo "  Answer frame: claim (scored as by the Apertus 2 RL math reward)"
 echo "  Slurm:  partition=${SBATCH_PARTITION:-normal} qos=${SBATCH_QOS:-<default>}${SBATCH_RESERVATION:+ reservation=$SBATCH_RESERVATION}"
 echo "  Judge RPM: ${JUDGE_REQUESTS_PER_MINUTE:-unlimited}"
-echo "  Judge model prefix: ${JUDGE_MODEL_PREFIX:-<none>}"
+echo "  Judge model prefix: ${JUDGE_MODEL_PREFIX:-<default: \$USER on a CSCS gateway>}"
 
 # --- Few-shot override ---
 [[ -n "$FEWSHOT_FLAG" ]] && export NUM_FEWSHOT="$FEWSHOT_FLAG"
@@ -881,97 +515,67 @@ if [[ "$JUDGE_MODE" == "none" ]]; then
     fi
 fi
 
-# --- Dispatch based on model selection mode ---
+# A W&B upload asked for with --wandb-entity/--wandb-project needs the key, as in the other runners (the
+# sbatch job only warns and skips the upload), so a missing one stops here.
+# (secrets.sh only sets shell variables, so the key is passed on.)
+WANDB_ENTITY=$WANDB_ENTITY_FLAG WANDB_PROJECT=$WANDB_PROJECT_FLAG WANDB_API_KEY=${WANDB_API_KEY:-} \
+    bash -c 'source scripts/common/wandb.sh && wandb_setup > /dev/null' || exit 1
+# The datasets of these tasks are gated on Hugging Face (the terms are accepted once, then a token reads them).
+# Without HF_TOKEN (environment or scripts/secrets.env) or a logged-in token file the run fails when it loads
+# the dataset, after the model has loaded: stop here (unless the run is offline, from the cache). Add a task when
+# its dataset is gated.
+GATED_TASKS_PATTERN='(^|[[:space:],])(gpqa|flores_plus|bouquet|harmbench)'
+if [[ -f "${TASKS:-}" ]]; then GATED_CHECK_TASKS=$(<"$TASKS"); else GATED_CHECK_TASKS=${TASKS:-}; fi
+if [[ -z "${HF_TOKEN:-}" && ! -s "${HF_HOME:-$HOME/.cache/huggingface}/token" && "${HF_HUB_OFFLINE:-0}" != 1 \
+      && "${HF_DATASETS_OFFLINE:-0}" != 1 && "$GATED_CHECK_TASKS" =~ $GATED_TASKS_PATTERN ]]; then
+    echo "Error: ${BASH_REMATCH[2]}* loads a gated Hugging Face dataset: set HF_TOKEN (environment or scripts/secrets.env)," \
+         "or log in with huggingface-cli, and accept the dataset's terms." >&2
+    exit 1
+fi
+# The run folder of the model (named as served: --api-model-name); every job this launch submits gets it
+# through the environment.
+ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "$API_MODEL_NAME") || exit 1
+eval "$ARTIFACTS_OUT"
+# shellcheck source=scripts/common/preflight.sh
+source scripts/common/preflight.sh
+preflight_done
+
+# --- Submit ---
 EVAL_JOB_IDS=()
 
-if [[ -n "$MODEL_PATH" ]]; then
-    # ===== MODE 1: Single model =====
-    if [[ -z "$MODEL_NAME" ]]; then
-        MODEL_NAME=$(auto_derive_name "$MODEL_PATH")
-        if [[ "$THINKING_UMBRELLA" == "true" || "$ENABLE_THINKING_OVERRIDE" == "true" ]]; then
-            MODEL_NAME="${MODEL_NAME}-think"
-        fi
-        [[ "${CHAT_FORMAT:-}" == "apertus2" ]] && MODEL_NAME="${MODEL_NAME}-apertus2-${PREFILL_MODE}"
-        [[ -n "$REASONING_EFFORT" ]] && MODEL_NAME="${MODEL_NAME}-effort-${REASONING_EFFORT}"
+if [[ -z "$MODEL_NAME" ]]; then
+    MODEL_NAME=$(auto_derive_name "$MODEL_PATH")
+    if [[ "$THINKING_UMBRELLA" == "true" || "$ENABLE_THINKING_OVERRIDE" == "true" ]]; then
+        MODEL_NAME="${MODEL_NAME}-think"
     fi
-
-    # --- Convert a Megatron checkpoint to HF before evaluating it ---
-    # Submitted as its own sbatch job; the eval job(s) below depend on it (afterok),
-    # and MODEL_PATH is rewritten to the (not-yet-populated) destination now, since
-    # that's what the conversion job will have produced by the time the dependent
-    # eval job actually runs.
-    EVAL_CONVERT_JOB_ID=""
-    if [[ "$CONVERT_TO_HF" == "true" ]]; then
-        MEGATRON_LOAD_DIR="$MODEL_PATH/iter_$(printf '%07d' "$MEGATRON_ITER")"
-        if [[ ! -d "$MEGATRON_LOAD_DIR" ]]; then
-            echo "Error: Megatron checkpoint directory not found: $MEGATRON_LOAD_DIR"
-            echo "Available iter_* snapshots under $MODEL_PATH:"
-            find "$MODEL_PATH" -maxdepth 1 -type d -name 'iter_*' -printf '  %f\n' 2>/dev/null
-            exit 1
-        fi
-        HF_SAVE_DIR="${HF_OUTPUT_DIR_FLAG:-/capstor/store/cscs/swissai/infra01/hf_models/models/swiss-ai/${MODEL_NAME}-iter${MEGATRON_ITER}}"
-        echo "  Convert: $MEGATRON_LOAD_DIR -> $HF_SAVE_DIR"
-        if [[ "$EVAL_DRY_RUN" == "true" ]]; then
-            echo "[DRY RUN] sbatch scripts/lm_eval_harness/convert_megatron_checkpoint.sbatch $MEGATRON_LOAD_DIR $HF_SAVE_DIR" >&2
-            EVAL_CONVERT_JOB_ID="dry-convert"
-        else
-            EVAL_CONVERT_JOB_ID=$(HF_TOKENIZER="${CUSTOM_TOKENIZER:-alehc/swissai-tokenizer}" \
-                sbatch --parsable scripts/lm_eval_harness/convert_megatron_checkpoint.sbatch "$MEGATRON_LOAD_DIR" "$HF_SAVE_DIR")
-            echo "  Conversion job: $EVAL_CONVERT_JOB_ID"
-        fi
-        MODEL_PATH="$HF_SAVE_DIR"
-    fi
-    export EVAL_CONVERT_JOB_ID
-
-    export APPLY_CHAT_TEMPLATE="${CHAT_TEMPLATE_OVERRIDE:-true}"
-
-    [[ -n "$CUSTOM_TOKENIZER" ]] && export TOKENIZER="$CUSTOM_TOKENIZER"
-    [[ -n "$BOS_FLAG" ]] && export BOS="$BOS_FLAG"
-    [[ -n "$BOS_BY_CLIENT_FLAG" ]] && export BOS_BY_CLIENT="$BOS_BY_CLIENT_FLAG"
-    [[ -n "$BACKEND_FLAG" ]] && export LM_EVAL_BACKEND="$BACKEND_FLAG"
-
-    echo "  Model:  $MODEL_PATH"
-    echo "  Name:   $MODEL_NAME"
-    echo "  Checkpoint Iter: ${MEGATRON_ITER:-N/A} (only applies to local Megatron checkpoints)"
-    echo "  Chat:   $APPLY_CHAT_TEMPLATE"
-    [[ -n "$CUSTOM_TOKENIZER" ]] && echo "  Tok:    $CUSTOM_TOKENIZER"
-    [[ -n "$BOS_FLAG" ]] && echo "  BOS:    $BOS_FLAG"
-    [[ -n "$FEWSHOT_FLAG" ]] && echo "  Fewshot: $FEWSHOT_FLAG"
-    [[ -n "$MAX_LENGTH" ]] && echo "  Max length: $MAX_LENGTH"
-    [[ -n "$HARNESS_BRANCH" ]] && echo "  Harness branch: $HARNESS_BRANCH"
-    echo "  W&B:    $WANDB_ENTITY/$WANDB_PROJECT"
-    echo "======================================"
-
-    # A single model does not need the associative-array runner (and remains
-    # usable with the older Bash shipped by macOS for local --debug checks).
-    source scripts/lm_eval_harness/evaluation_orchestrator.sh
-    export CKPT_ITER="${CKPT_ITERATION:-latest}"
-    submit_evaluation "$MODEL_PATH" "$MODEL_NAME"
-    EVAL_JOB_IDS+=("$ORCHESTRATION_FINAL_JOB_ID")
-
-else
-    # ===== MODE 2: Run a model-list script =====
-    # SCRIPT_PATH is guaranteed non-empty here: the requiredness check above ensures
-    # --model or --script is always set (or --model is defaulted from --api-model-name),
-    # and --model/--script are mutually exclusive.
-    if [[ ! -f "$SCRIPT_PATH" ]]; then
-        echo "Error: Script not found: $SCRIPT_PATH"
-        exit 1
-    fi
-
-    [[ -n "$CHAT_TEMPLATE_OVERRIDE" ]] && export APPLY_CHAT_TEMPLATE="$CHAT_TEMPLATE_OVERRIDE"
-    [[ -n "$CUSTOM_TOKENIZER" ]] && export TOKENIZER="$CUSTOM_TOKENIZER"
-    [[ -n "$BOS_FLAG" ]] && export BOS="$BOS_FLAG"
-    [[ -n "$BOS_BY_CLIENT_FLAG" ]] && export BOS_BY_CLIENT="$BOS_BY_CLIENT_FLAG"
-    [[ -n "$BACKEND_FLAG" ]] && export LM_EVAL_BACKEND="$BACKEND_FLAG"
-
-    echo "  Script: $SCRIPT_PATH"
-    [[ -n "$HARNESS_BRANCH" ]] && echo "  Harness branch: $HARNESS_BRANCH"
-    echo "  W&B:    $WANDB_ENTITY/$WANDB_PROJECT"
-    echo "======================================"
-
-    bash "$SCRIPT_PATH"
+    [[ "${CHAT_FORMAT:-}" == "apertus2" ]] && MODEL_NAME="${MODEL_NAME}-apertus2-${PREFILL_MODE}"
+    [[ "${ANSWER_FRAME:-reply}" == "claim" ]] && MODEL_NAME="${MODEL_NAME}-claim"
+    [[ -n "$REASONING_EFFORT" ]] && MODEL_NAME="${MODEL_NAME}-effort-${REASONING_EFFORT}"
 fi
+
+export APPLY_CHAT_TEMPLATE="${CHAT_TEMPLATE_OVERRIDE:-true}"
+
+[[ -n "$CUSTOM_TOKENIZER" ]] && export TOKENIZER="$CUSTOM_TOKENIZER"
+[[ -n "$BOS_FLAG" ]] && export BOS="$BOS_FLAG"
+[[ -n "$BOS_BY_CLIENT_FLAG" ]] && export BOS_BY_CLIENT="$BOS_BY_CLIENT_FLAG"
+
+echo "  Model:  $MODEL_PATH"
+echo "  Name:   $MODEL_NAME"
+echo "  Chat:   $APPLY_CHAT_TEMPLATE"
+[[ -n "$CUSTOM_TOKENIZER" ]] && echo "  Tok:    $CUSTOM_TOKENIZER"
+[[ -n "$BOS_FLAG" ]] && echo "  BOS:    $BOS_FLAG"
+[[ -n "$FEWSHOT_FLAG" ]] && echo "  Fewshot: $FEWSHOT_FLAG"
+[[ -n "$MAX_LENGTH" ]] && echo "  Max length: $MAX_LENGTH"
+[[ -n "$HARNESS_BRANCH" ]] && echo "  Harness branch: $HARNESS_BRANCH"
+echo "  W&B:    $WANDB_ENTITY/$WANDB_PROJECT"
+if [[ -n "${CHECKPOINT_METADATA_JSON:-}" ]]; then
+    echo "  Meta:   $(python3 -m scripts.common.checkpoint_metadata --from-json "$CHECKPOINT_METADATA_JSON" --format summary)"
+fi
+echo "======================================"
+
+source scripts/lm_eval_harness/evaluation_orchestrator.sh
+submit_evaluation "$MODEL_PATH" "$MODEL_NAME"
+EVAL_JOB_IDS+=("$ORCHESTRATION_FINAL_JOB_ID")
 
 # --- Judge cleanup job ---
 # After all eval jobs are submitted, schedule a cleanup job that cancels judge

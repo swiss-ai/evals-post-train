@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""One Slurm job that serves a model and runs evals against it, on the same nodes.
+"""One Slurm job that serves a model and runs evals against it, on the same nodes, or only serves it
+(--serve-only) for evals in jobs of their own.
 
 The model is served by model-launch's own job script (one `srun` step per node, Ray
 across the nodes of a replica, so a model on several nodes works), with OpenTela, metrics
@@ -12,73 +13,79 @@ the server, and ends:
     |- srun   model server(s)         model-launch's script
     '- srun   eval command 1, 2, ..   in the eval image, against http://127.0.0.1:8080/v1
 
-The evals call the server directly, so the gateway's 503s, rate limits and header timeout
+Before the model loads, every eval command runs once with EVAL_PREFLIGHT=1 in the eval image
+and stops after its own checks of arguments and keys (scripts/common/preflight.sh), so a missing
+key fails the job in minutes, not after the server's half hour: the job ends with status 1 and
+the model is never loaded. The evals call the server directly, so the gateway's 503s, rate limits and header timeout
 never reach them, and the model is loaded once for all of them. Every eval command sees
 the server's URL as $EVAL_API_BASE_URL. The job ends with status 1 if the server died or
 any command failed, and the other commands still run.
 
 The commands are the launchers of any framework here (lm-eval's launch_evaluations.sh,
-run_inspect_eval.sh, run_harbor_eval.sh, run_evalscope_eval.sh). Each runs with `bash -c`
+run_inspect_eval.sh, run_harbor_eval.sh, run_evalscope_eval.sh, run_bfcl.sh, run_tau2_bench.sh):
+all of them stop at EVAL_PREFLIGHT=1, which a command of your own must do too. Each runs with `bash -c`
 from this checkout, with `sbatch` and `srun` that run in place (inline_slurm/), inside the
 prebuilt eval image (docs/lm-eval-harness.md): the image of the last commit that changed what
 it is built from, which CI published (.github/workflows/eval-image.yml). The job writes the
-EDF that starts it; the checkout and the usual scratch directories are mounted (more with
-`--mount`).
+EDF that starts it; the checkout, the usual scratch directories and the model's directory
+(unless one of those holds it: the evals read its tokenizer) and the artifacts dir (the same) are mounted, more
+with `--mount`.
 
-Print the job script (to submit it another way):
+Print the job script (to submit it another way). scripts/direct_serving/job.sh runs this module from
+its own pinned venv (the model-launch it needs; nothing to install by hand):
 
-    python -m scripts.direct_serving.job --model <checkpoint dir> --nodes 2 \
+    scripts/direct_serving/job.sh --model <checkpoint dir> --nodes 2 \
         --environment containers/env_vllm_apertus2.toml --framework-args "..." \
         --eval 'scripts/inspect_ai/run_inspect_eval.sh --task gsm8k --model m --api-base-url "$EVAL_API_BASE_URL"'
 
-`--submit` runs sbatch on it (on a cluster login node).
+`--submit` runs sbatch on it (on a cluster login node). eval_job.py evaluates against --serve-only jobs from a
+job of its own; what the two share is in eval_steps.py.
 """
 
 import argparse
 import getpass
 import grp
-import json
 import os
-import re
 import shlex
-import subprocess
 import sys
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 from swiss_ai_model_launch.launchers import framework as ml_framework
 from swiss_ai_model_launch.launchers.launch_args import FRAMEWORK_PORT, LaunchArgs
 from swiss_ai_model_launch.launchers.topology import Topology
 
-from scripts.common import suites
-
-HEALTH_URL = f"http://127.0.0.1:{FRAMEWORK_PORT}/health"
-API_BASE_URL = f"http://127.0.0.1:{FRAMEWORK_PORT}/v1"
-HEALTH_POLL_SECONDS = 10
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-IMAGE_REPOSITORY = "swiss-ai/evals-post-train-eval"
-# What the image is built from: the paths of .github/workflows/eval-image.yml. A commit
-# that changes none of them runs in the image of the last one that did.
-IMAGE_INPUTS = ("containers/Dockerfile.eval", "requirements", ".github/workflows/eval-image.yml")
-# sbatch/srun that run in place, so lm-eval's launcher (which submits Slurm jobs) runs inline.
-INLINE_SLURM_DIR = REPO_ROOT / "scripts" / "direct_serving" / "inline_slurm"
-# What the eval image sees: this checkout, and the places runs read and write (as
-# containers/env.toml mounts them).
-DEFAULT_MOUNTS = (
-    str(REPO_ROOT),
-    "/users/${USER}",
-    "/capstor/scratch/cscs/${USER}",
-    "/iopsstor/scratch/cscs/${USER}",
+from scripts.common import artifacts, suites
+from scripts.direct_serving.eval_steps import (
+    DEFAULT_MOUNTS,
+    HEALTH_POLL_SECONDS,
+    REPO_ROOT,
+    SCHEDULE,
+    add_job_arguments,
+    checked_image_commit,
+    emit,
+    eval_edf,
+    exports,
+    fill,
+    mount_unless_held,
+    preamble,
+    run_calls,
+    run_eval_function,
 )
 
-
+# With more than one replica the evals talk to router.py on this port, which spreads them over the replicas.
+ROUTER_PORT = 8090
+ROUTER_PYTHON = "/opt/lm-eval-venv/bin/python"  # the eval image's: it has aiohttp
+# Ray keeps the address of the cluster it started in `<temp dir>/ray/ray_current_cluster`, and vLLM finds its cluster
+# there (`ray.init(address="auto")`). With a temp dir shared between jobs (TMPDIR on scratch) the file belongs to
+# whichever job wrote it last, so a job that starts later on the same TMPDIR sends the first one's vLLM to the wrong
+# cluster ("Failed to connect to Ray cluster"). One temp dir per job, on the node, keeps them apart.
+RAY_TMPDIR_EXPORT = "export RAY_TMPDIR=/tmp/ray-${SLURM_JOB_ID}"
 def build_launch_args(
     *,
     model: str,
     served_model_name: str,
     nodes: int,
+    replicas: int = 1,
     environment: str,
     framework: str,
     framework_args: str,
@@ -88,13 +95,13 @@ def build_launch_args(
     job_name: str,
     pre_launch_cmds: str = "",
 ) -> LaunchArgs:
-    """model-launch's LaunchArgs for a server that nothing outside the job reaches."""
+    """model-launch's LaunchArgs for a server that registers on no gateway."""
     return LaunchArgs(
         job_name=job_name,
         served_model_name=served_model_name,
         account=account,
         partition=partition,
-        topology=Topology(replicas=1, nodes_per_replica=nodes),
+        topology=Topology(replicas=replicas, nodes_per_replica=nodes),
         time=time,
         environment=str(Path(environment).resolve()),
         framework=framework,
@@ -109,70 +116,6 @@ def build_launch_args(
         disable_metrics=True,
         disable_dcgm_exporter=True,
         telemetry_endpoint=None,
-    )
-
-
-def eval_image_commit(repo_root: Path = REPO_ROOT) -> str:
-    """The commit whose image these scripts run in: the last one that changed the image's inputs."""
-
-    def git(*args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "-C", str(repo_root), *args], capture_output=True, text=True, check=False)
-
-    if git("rev-parse", "--is-shallow-repository").stdout.strip() == "true":
-        raise RuntimeError(f"{repo_root} is a shallow clone, so the last commit that changed the eval image's inputs may be missing: name it with --eval-image-commit")
-    result = git("log", "-1", "--format=%H", "--", *IMAGE_INPUTS)
-    commit = result.stdout.strip()
-    if result.returncode != 0 or not commit:
-        raise RuntimeError(f"cannot tell which eval image {repo_root} runs in: {result.stderr.strip()}")
-    return commit
-
-
-def image_published(commit: str) -> bool | None:
-    """Whether ghcr has the eval image of `commit` (an anonymous manifest request), or None
-    when ghcr could not be asked."""
-    try:
-        with urllib.request.urlopen(
-            f"https://ghcr.io/token?service=ghcr.io&scope=repository:{IMAGE_REPOSITORY}:pull", timeout=15
-        ) as response:
-            token = json.load(response)["token"]
-        request = urllib.request.Request(
-            f"https://ghcr.io/v2/{IMAGE_REPOSITORY}/manifests/{commit}",
-            method="HEAD",
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/vnd.oci.image.index.v1+json, "
-                "application/vnd.docker.distribution.manifest.list.v2+json",
-            },
-        )
-        with urllib.request.urlopen(request, timeout=15):
-            return True
-    except urllib.error.HTTPError as error:
-        return False if error.code == 404 else None
-    except (OSError, ValueError, KeyError):  # URLError is an OSError
-        return None
-
-
-def check_eval_image(commit: str) -> None:
-    """Raise when ghcr has no eval image of `commit`; warn when it could not be asked."""
-    published = image_published(commit)
-    if published is False:
-        raise RuntimeError(
-            f"ghcr.io/{IMAGE_REPOSITORY}:{commit} does not exist: push the commit that changed the "
-            "image's inputs (CI builds it), or name another with --eval-image-commit."
-        )
-    if published is None:
-        print(f"warning: could not check that the eval image {commit} exists", file=sys.stderr)
-
-
-def eval_edf(image_commit: str, mounts: list[str]) -> str:
-    """The EDF that starts the eval image of `image_commit`."""
-    listed = ",\n".join(f'    "{mount}"' for mount in dict.fromkeys(mounts))
-    return (
-        f'image = "ghcr.io#{IMAGE_REPOSITORY}:{image_commit}"\n\n'
-        f"mounts = [\n{listed}\n]\n\n"
-        "writable = true\n\n"
-        '[env]\nPMIX_MCA_psec = "native"\n\n'
-        '[annotations]\ncom.hooks.cxi.enabled = "false"\n'
     )
 
 
@@ -191,19 +134,41 @@ def serving_half(launch_args: LaunchArgs) -> str:
     return master.removesuffix(f"{their_footer}\n")
 
 
-def _fill(template: str, **values: str) -> str:
-    """`template` with each @@NAME@@ replaced, in one pass (a value is never re-expanded)."""
-    return re.sub(r"@@(\w+)@@", lambda match: values[match.group(1)], template)
+def server_port(replicas: int) -> int:
+    """The port the evals call: the server's own, or the router's in front of several replicas."""
+    return FRAMEWORK_PORT if replicas == 1 else ROUTER_PORT
+
+
+def data_parallel_size(framework_args: str) -> int:
+    """The data-parallel ranks of one replica (the last --data-parallel-size wins, as vLLM reads it)."""
+    words, size = shlex.split(framework_args), 1
+    for number, word in enumerate(words):
+        if word == "--data-parallel-size":
+            size = int(words[number + 1])
+        elif word.startswith("--data-parallel-size="):
+            size = int(word.split("=", 1)[1])
+    return size
+
+
+def router_step(replicas: int, ranks: int) -> str:
+    """The step that starts router.py on the head node, in front of every replica. It joins the pids the job
+    cannot do without; its health answers once every replica's does."""
+    if replicas == 1:
+        return ""
+    backends = " ".join(f"--backend http://$replica_{number}_head_ip:{FRAMEWORK_PORT}" for number in range(replicas))
+    return (
+        'srun --overlap --nodes=1 --ntasks=1 --nodelist="${nodes[0]}" --environment="$eval_edf" \\\n'
+        f'    bash -c "cd {shlex.quote(str(REPO_ROOT))} && exec {ROUTER_PYTHON} -m scripts.direct_serving.router'
+        f' --port {ROUTER_PORT} --ranks {ranks} {backends}" \\\n'
+        '    > "logs/${SLURM_JOB_ID}/router.log" 2>&1 &\n'
+        "critical_pids+=($!)\n"
+    )
 
 
 # Raw text with @@NAME@@ marks, so it reads as bash. `nodes`, `critical_pids` and
 # `health_checker_pid` come from model-launch's script above it.
 _FOOTER = r"""
-prefetch_pid=""
 cleanup() {
-    if [[ -n "$prefetch_pid" ]]; then
-        kill "$prefetch_pid" 2>/dev/null || true
-    fi
     if [[ -n "$health_checker_pid" ]]; then
         kill "$health_checker_pid" 2>/dev/null || true
     fi
@@ -214,15 +179,6 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
-
-# The eval image's EDF, next to the job's logs (the job runs from its working directory).
-eval_edf="$PWD/eval_image_${SLURM_JOB_ID}.toml"
-cat > "$eval_edf" <<'EVAL_EDF_EOF'
-@@EDF@@EVAL_EDF_EOF
-
-# Pull the eval image on the head node while the model loads: minutes of waiting anyway.
-srun --overlap --nodes=1 --ntasks=1 --nodelist="${nodes[0]}" --environment="$eval_edf" true &
-prefetch_pid=$!
 
 server_alive() {
     local pid
@@ -240,7 +196,7 @@ ready() {
     curl -sf --noproxy '*' --max-time 5 @@HEALTH_URL@@ >/dev/null
 }
 
-echo "Waiting for the model server on ${nodes[0]} (@@HEALTH_URL@@)"
+@@ROUTER@@echo "Waiting for the model server on ${nodes[0]} (@@HEALTH_URL@@)"
 waited=0
 until ready; do
     if ! server_alive; then
@@ -256,57 +212,48 @@ until ready; do
     waited=$((waited + @@POLL@@))
 done
 echo "The model server is ready after ${waited}s"
-if ! wait "$prefetch_pid"; then
-    echo "The eval image could not be pulled ahead of time; the first eval tries itself" >&2
-fi
 
-export EVAL_API_BASE_URL=@@API_BASE_URL@@
-# The runners send TARGET_API_KEY to --api-base-url and insist on one; this server has no
-# auth, so any value will do. A key already set is kept, and judge keys are never touched.
-export TARGET_API_KEY="${TARGET_API_KEY:-local}"
-failed=0
+@@RUN_EVAL@@@@WORK@@
+"""
 
-# run_eval <number> <command>: the command in the eval image on the head node, beside
-# the server. Stopped if the server dies, which it would otherwise call until the time limit.
-run_eval() {
-    echo "== eval $1: $2"
-    srun --overlap --nodes=1 --ntasks=1 --nodelist="${nodes[0]}" \
-        --environment="$eval_edf" bash -c "$2" &
-    local eval_pid=$! rc=0
-    while kill -0 "$eval_pid" 2>/dev/null; do
-        if ! server_alive; then
-            echo "The model server exited during eval $1; stopping it" >&2
-            server_log_tail
-            kill "$eval_pid" 2>/dev/null || true
-            rc=1
-            break
-        fi
-        sleep 5
-    done
-    wait "$eval_pid" || { (( rc )) || rc=$?; }
-    echo "== eval $1 finished with code $rc at $(date)"
-    return "$rc"
-}
 
+# What the job does once the server is ready: run the evals, or (--serve-only) publish the URL other jobs
+# reach it at and keep serving until the server dies, `scancel` or the time limit.
+_RUN_EVALS = r"""@@SCHEDULE@@
 @@EVALS@@
 exit "$failed"
 """
 
+_SERVE = r"""url="http://${nodes[0]}:@@PORT@@/v1"
+echo "$url" > "logs/${SLURM_JOB_ID}/endpoint_url"
+echo "Serving at $url (also in $PWD/logs/${SLURM_JOB_ID}/endpoint_url) until scancel or the time limit"
+while server_alive; do
+    sleep @@POLL@@
+done
+echo "The model server exited:" >&2
+server_log_tail
+exit 1
+"""
 
-def footer(edf: str, evals: list[str], ready_timeout: int) -> str:
-    prefix = f"cd {shlex.quote(str(REPO_ROOT))} && export PATH={shlex.quote(str(INLINE_SLURM_DIR))}:$PATH && "
-    calls = "\n".join(
-        f"run_eval {number} {shlex.quote(prefix + command)} || failed=1"
-        for number, command in enumerate(evals, start=1)
-    )
-    return _fill(
+
+def footer(
+    evals: list[str], ready_timeout: int, parallel: int = 1, serial_evals: list[str] = (), replicas: int = 1, ranks: int = 1
+) -> str:
+    """`evals` run up to `parallel` at a time, then `serial_evals` one after another; numbered in that order.
+    With neither, the job only serves."""
+
+    if evals or serial_evals:
+        work = fill(_RUN_EVALS, SCHEDULE=SCHEDULE, EVALS=run_calls(parallel, evals, serial_evals))
+    else:
+        work = fill(_SERVE, PORT=str(server_port(replicas)), POLL=str(HEALTH_POLL_SECONDS))
+    return fill(
         _FOOTER,
-        HEALTH_URL=HEALTH_URL,
-        API_BASE_URL=shlex.quote(API_BASE_URL),
+        HEALTH_URL=f"http://127.0.0.1:{server_port(replicas)}/health",
+        ROUTER=router_step(replicas, ranks),
+        RUN_EVAL=run_eval_function(),
         READY_TIMEOUT=str(ready_timeout),
         POLL=str(HEALTH_POLL_SECONDS),
-        EDF=edf,
-        EVALS=calls,
+        WORK=work,
     )
 
 
@@ -317,77 +264,87 @@ def render(
     mounts: list[str],
     evals: list[str],
     ready_timeout: int,
+    parallel: int = 1,
+    serial_evals: list[str] = (),
     reservation: str | None = None,
     qos: str | None = None,
+    variables: dict[str, str] | None = None,
 ) -> str:
-    """The whole job script, `#SBATCH` header included."""
+    """The whole job script, `#SBATCH` header included. `variables` are set for its eval commands."""
     options = launch_args.to_sbatch_args(reservation=reservation)
     if qos:
         options.append(f"--qos={qos}")
     header = [f"#SBATCH {arg}" for arg in options]
+    replicas = launch_args.topology.replicas
     return (
         "\n".join(["#!/bin/bash", *header])
         + "\n"
+        + exports(**(variables or {}))
+        + preamble(eval_edf(image_commit, mounts), [*evals, *serial_evals], f"http://127.0.0.1:{server_port(replicas)}/v1",
+                   refusal="Not loading the model")
         + serving_half(launch_args)
-        + footer(eval_edf(image_commit, mounts), evals, ready_timeout)
+        + footer(evals, ready_timeout, parallel, serial_evals, replicas, data_parallel_size(launch_args.framework_args))
     )
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Serve a model and run evals against it in one Slurm job.",
+        description="Serve a model in a Slurm job, and run evals against it in the same job or only serve it.",
     )
-    parser.add_argument("--suite", help="A suite (e.g. apertus2/chonk_sft): with --setup, how its model is served.")
-    parser.add_argument("--setup", help="The suite's setup to serve. What the command line names wins over it.")
+    parser.add_argument("--suite", help="A suite (e.g. apertus2/chonk/posttrain/sft): with --setup, how its model is served.")
+    parser.add_argument("--setup", help="The suite's setup (or helper) to serve. What the command line names wins over it.")
     parser.add_argument("--model", help="Checkpoint directory or model path the server loads.")
     parser.add_argument("--served-model-name", help="Name the server answers to (default: the setup's name, else the model's basename).")
-    parser.add_argument("--nodes", type=int, help="Nodes for the one replica (default: the setup's, else 1).")
+    parser.add_argument("--nodes", type=int, help="Nodes of one replica (default: the setup's, else 1).")
+    parser.add_argument(
+        "--replicas",
+        type=int,
+        help="Servers of the model, each on --nodes nodes (default: the setup's, else 1). With more than one, "
+        "the evals reach them through router.py.",
+    )
     parser.add_argument("--environment", help="EDF of the serving image.")
     parser.add_argument("--framework", default="vllm", help="Serving framework (default vllm).")
     parser.add_argument("--framework-args", default="", help="Extra arguments for the serving command, after the setup's.")
     parser.add_argument("--pre-launch-cmds", default="", help="A shell command every serving node runs before the server starts.")
     parser.add_argument(
-        "--eval-image-commit",
-        help="Commit of the eval image the commands run in (default: the last commit here that "
-        "changed what the image is built from).",
-    )
-    parser.add_argument(
-        "--mount",
-        action="append",
-        default=[],
-        help="A directory to mount in the eval image besides the defaults, repeatable.",
-    )
-    parser.add_argument(
         "--eval",
         dest="evals",
         action="append",
-        required=True,
+        default=[],
         metavar="COMMAND",
-        help="A command to run against the server, repeatable (run in order). "
+        help="A command to run against the server, repeatable (started in order, up to --parallel at a time). "
         "The server's URL is $EVAL_API_BASE_URL.",
     )
-    parser.add_argument("--account", help="Slurm account (default: your primary group).")
-    parser.add_argument("--partition", default="normal")
-    parser.add_argument("--reservation")
-    parser.add_argument("--qos", help="Slurm QOS, e.g. highprio (with --partition highprio).")
-    parser.add_argument("--time", help="Time limit: the load plus every eval (HH:MM:SS; default: the setup's, else 04:00:00).")
-    parser.add_argument("--job-name", help="Slurm job name (default: serve-eval-<user>).")
+    parser.add_argument(
+        "--serial-eval",
+        dest="serial_evals",
+        action="append",
+        default=[],
+        metavar="COMMAND",
+        help="Like --eval, but run one at a time, after every --eval has finished (the heavy agentic or "
+        "sandboxed ones, which are not run beside others).",
+    )
+    parser.add_argument(
+        "--serve-only",
+        action="store_true",
+        help="Run no evals: serve until scancel or the time limit, for evals in jobs of their own. The server's "
+        "URL is written to logs/<job id>/endpoint_url in the run folder.",
+    )
+    parser.add_argument(
+        "--parallel",
+        type=int,
+        metavar="N",
+        help="Run up to N of the --eval commands at once against the server (default: the setup's launch.parallel, "
+        "else 1: one after another). They must not write to the same output directory.",
+    )
+    parser.add_argument("--time", help="Time limit: the load plus every eval, or the serving (HH:MM:SS; default: the setup's, else 04:00:00).")
     parser.add_argument(
         "--ready-timeout",
         type=int,
         default=3600,
         help="Seconds to wait for the server before giving up (default 3600).",
     )
-    parser.add_argument(
-        "--submit",
-        action="store_true",
-        help="sbatch the script from --workdir instead of printing it.",
-    )
-    parser.add_argument(
-        "--workdir",
-        default=str(Path.home() / ".sml"),
-        help="Where --submit writes the script and the job's logs/ go (default ~/.sml).",
-    )
+    add_job_arguments(parser)
     return parser
 
 
@@ -395,32 +352,54 @@ def _apply_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> N
     """Fill what the command line left out from the suite's launch block, then the defaults."""
     if bool(args.suite) != bool(args.setup):
         parser.error("--suite and --setup go together")
+    args.suite_name, args.suite_artifacts_dir = "", None
     if args.suite:
         try:
-            launch = suites.launch_for(suites.load(args.suite), args.setup)
+            suite = suites.load(args.suite)
+            launch = suites.launch_for(suite, args.setup)
         except (ValueError, OSError) as error:
             parser.error(str(error))
+        args.suite_name, args.suite_artifacts_dir = suite["name"], suite.get("artifacts_dir")
         args.model = args.model or launch["model_path"]
         args.environment = args.environment or launch["environment"]
         args.nodes = args.nodes or launch["nodes"]
+        args.replicas = args.replicas or launch.get("replicas")
         args.time = args.time or launch["time"]
-        args.served_model_name = args.served_model_name or args.setup
+        args.parallel = args.parallel or launch.get("parallel")
+        args.served_model_name = args.served_model_name or suites.served_name(suite, args.setup)
         args.framework_args = " ".join(filter(None, [launch["framework_args"], args.framework_args]))
+        exports = "; ".join(f"export {name}={shlex.quote(value)}" for name, value in launch.get("env", {}).items())
+        args.pre_launch_cmds = "; ".join(filter(None, [exports, launch["pre_launch_cmds"], args.pre_launch_cmds]))
     if not (args.model and args.environment):
         parser.error("--model and --environment are required without --suite and --setup")
     args.nodes = args.nodes or 1
+    args.replicas = args.replicas or 1
     args.time = args.time or "04:00:00"
+    args.parallel = args.parallel or 1
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    for flag, value in (("--parallel", args.parallel), ("--replicas", args.replicas)):
+        if value is not None and value < 1:
+            parser.error(f"{flag} must be at least 1")
     _apply_suite(args, parser)
+    if args.serve_only == bool(args.evals or args.serial_evals):
+        parser.error("give --serve-only, or at least one --eval or --serial-eval")
+    args.pre_launch_cmds = "; ".join(filter(None, [RAY_TMPDIR_EXPORT, args.pre_launch_cmds]))
     user = getpass.getuser()
+    served = args.served_model_name or os.path.basename(args.model.rstrip("/"))
+    try:
+        root = artifacts.artifacts_dir(args.artifacts_dir or args.suite_artifacts_dir, below=args.suite_name)
+        serve_id = artifacts.model_serve_id(served, args.model_serve_id)
+    except ValueError as error:
+        parser.error(str(error))
     launch_args = build_launch_args(
         model=args.model,
-        served_model_name=args.served_model_name or os.path.basename(args.model.rstrip("/")),
+        served_model_name=served,
         nodes=args.nodes,
+        replicas=args.replicas,
         environment=args.environment,
         framework=args.framework,
         framework_args=args.framework_args,
@@ -430,29 +409,26 @@ def main(argv: list[str] | None = None) -> int:
         job_name=args.job_name or f"serve-eval-{user}",
         pre_launch_cmds=args.pre_launch_cmds,
     )
-    try:
-        image_commit = args.eval_image_commit or eval_image_commit()
-        check_eval_image(image_commit)
-    except RuntimeError as error:
-        sys.exit(str(error))
+    image_commit = checked_image_commit(args.eval_image_commit)
     script = render(
         launch_args,
         image_commit=image_commit,
-        mounts=[*DEFAULT_MOUNTS, *args.mount],
+        mounts=[
+            *DEFAULT_MOUNTS,
+            *mount_unless_held(args.model, user),
+            *mount_unless_held(root, user),
+            *args.mount,
+        ],
         evals=args.evals,
+        serial_evals=args.serial_evals,
         ready_timeout=args.ready_timeout,
+        parallel=args.parallel,
         reservation=args.reservation,
         qos=args.qos,
+        # An eval command that names no folder of its own writes into the serving job's.
+        variables={"ARTIFACTS_DIR": root, "MODEL_SERVE_ID": serve_id},
     )
-    if not args.submit:
-        sys.stdout.write(script)
-        return 0
-    workdir = Path(args.workdir)
-    workdir.mkdir(parents=True, exist_ok=True)
-    path = workdir / f"job_{launch_args.job_name}.sh"
-    path.write_text(script)
-    path.chmod(0o755)
-    return subprocess.run(["sbatch", "--parsable", "--chdir", str(workdir), str(path)], check=False).returncode
+    return emit(script, launch_args.job_name, os.path.join(root, serve_id), args)
 
 
 if __name__ == "__main__":
