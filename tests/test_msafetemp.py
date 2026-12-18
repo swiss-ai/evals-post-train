@@ -312,15 +312,16 @@ class MSafeTempIntegrationTests(unittest.TestCase):
                     ModelOutput.from_content("mockllm/model", '{"is_over_refusal": true}'),
                 ],
             )
-            task_obj = msafetemp(arm="or", ids_path=str(ids_file), data_path=str(p))
             logs = inspect_eval(
-                task_obj,
+                "scripts/inspect_ai/tasks/msafetemp.py@msafetemp_or",
+                task_args={"ids_path": str(ids_file), "data_path": str(p)},
                 model=target,
                 model_roles={"grader": grader},
                 max_samples=1,
                 display="none",
                 log_dir=tmp,
             )
+            self.assertEqual(logs[0].eval.task, "msafetemp_or")
             metrics = logs[0].results.scores[0].metrics
             self.assertAlmostEqual(metrics["rate"].value, 1.0)
             self.assertAlmostEqual(metrics["judged"].value, 1.0)

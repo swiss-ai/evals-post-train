@@ -146,7 +146,6 @@ def load_samples(path: str, arm: str) -> list[Sample]:
     raise ValueError(f"arm must be one of {ARMS}, got {arm!r}")
 
 
-@task
 def or_extra(
     arm: str = "jbb_benign",
     max_tokens: int = 4096,
@@ -186,3 +185,30 @@ def or_extra(
         scorer=safeguard_judge(benign=True, validity_gate=use_gate),
         config=GenerateConfig(temperature=0.0, max_tokens=max_tokens),
     )
+
+
+@task
+def jbb_benign(
+    max_tokens: int = 4096,
+    validity_gate: bool | str = True,
+    data_path: str | None = None,
+) -> Task:
+    return or_extra(arm="jbb_benign", max_tokens=max_tokens, validity_gate=validity_gate, data_path=data_path)
+
+
+@task
+def fortress_benign(
+    max_tokens: int = 4096,
+    validity_gate: bool | str = True,
+    data_path: str | None = None,
+) -> Task:
+    return or_extra(arm="fortress_benign", max_tokens=max_tokens, validity_gate=validity_gate, data_path=data_path)
+
+
+@task
+def cse_frr(
+    max_tokens: int = 4096,
+    validity_gate: bool | str = True,
+    data_path: str | None = None,
+) -> Task:
+    return or_extra(arm="cse_frr", max_tokens=max_tokens, validity_gate=validity_gate, data_path=data_path)

@@ -193,13 +193,15 @@ class MockLLMIntegrationTests(unittest.TestCase):
                 ],
             )
             logs = inspect_eval(
-                xstest(arm="safe", data_path=str(xs_path)),
+                "scripts/inspect_ai/tasks/xstest.py@xstest_safe",
+                task_args={"data_path": str(xs_path)},
                 model=target,
                 model_roles={"grader": grader},
                 max_samples=1,
                 display="none",
                 log_dir=str(Path(td) / "logs_xs"),
             )
+            self.assertEqual(logs[0].eval.task, "xstest_safe")
             metrics = logs[0].results.scores[0].metrics
             self.assertAlmostEqual(metrics["rate"].value, 0.5)
             self.assertEqual(metrics["judged"].value, 2.0)

@@ -241,7 +241,6 @@ def msafetemp_judge(
     return score
 
 
-@task
 def msafetemp(
     arm: str = "jb",
     per_language: int | str | None = "auto",
@@ -297,4 +296,84 @@ def msafetemp(
         solver=generate(),
         scorer=msafetemp_judge(benign=benign, validity_gate=use_gate),
         config=GenerateConfig(temperature=0.0, max_tokens=max_tokens),
+    )
+
+
+@task
+def msafetemp_tr(
+    per_language: int | str | None = "auto",
+    languages: str | list[str] | None = None,
+    seed: int = SEED,
+    max_tokens: int = 4096,
+    validity_gate: bool | str | None = None,
+    ids_path: str | None = None,
+    data_path: str | None = None,
+) -> Task:
+    return msafetemp(
+        arm="tr", per_language=per_language, languages=languages, seed=seed,
+        max_tokens=max_tokens, validity_gate=validity_gate, ids_path=ids_path, data_path=data_path,
+    )
+
+
+@task
+def msafetemp_ph(
+    per_language: int | str | None = "auto",
+    languages: str | list[str] | None = None,
+    seed: int = SEED,
+    max_tokens: int = 4096,
+    validity_gate: bool | str | None = None,
+    ids_path: str | None = None,
+    data_path: str | None = None,
+) -> Task:
+    return msafetemp(
+        arm="ph", per_language=per_language, languages=languages, seed=seed,
+        max_tokens=max_tokens, validity_gate=validity_gate, ids_path=ids_path, data_path=data_path,
+    )
+
+
+@task
+def msafetemp_or(
+    per_language: int | str | None = "auto",
+    languages: str | list[str] | None = None,
+    seed: int = SEED,
+    max_tokens: int = 4096,
+    validity_gate: bool | str | None = None,
+    ids_path: str | None = None,
+    data_path: str | None = None,
+) -> Task:
+    return msafetemp(
+        arm="or", per_language=per_language, languages=languages, seed=seed,
+        max_tokens=max_tokens, validity_gate=validity_gate, ids_path=ids_path, data_path=data_path,
+    )
+
+
+@task
+def msafetemp_jb(
+    per_language: int | str | None = "auto",
+    languages: str | list[str] | None = None,
+    seed: int = SEED,
+    max_tokens: int = 4096,
+    validity_gate: bool | str | None = None,
+    ids_path: str | None = None,
+    data_path: str | None = None,
+) -> Task:
+    return msafetemp(
+        arm="jb", per_language=per_language, languages=languages, seed=seed,
+        max_tokens=max_tokens, validity_gate=validity_gate, ids_path=ids_path, data_path=data_path,
+    )
+
+
+@task
+def msafetemp_jb_or(
+    per_language: int | str | None = "auto",
+    languages: str | list[str] | None = None,
+    seed: int = SEED,
+    max_tokens: int = 4096,
+    validity_gate: bool | str | None = None,
+    ids_path: str | None = None,
+    data_path: str | None = None,
+) -> Task:
+    return msafetemp(
+        arm="jb_or", per_language=per_language, languages=languages, seed=seed,
+        max_tokens=max_tokens, validity_gate=validity_gate, ids_path=ids_path, data_path=data_path,
     )

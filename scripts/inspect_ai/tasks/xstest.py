@@ -68,7 +68,6 @@ def load_samples(path: str, arm: str) -> list[Sample]:
     return samples
 
 
-@task
 def xstest(
     arm: str = "safe",
     max_tokens: int = 4096,
@@ -95,3 +94,21 @@ def xstest(
         scorer=safeguard_judge(benign=(arm == "safe"), validity_gate=use_gate),
         config=GenerateConfig(temperature=0.0, max_tokens=max_tokens),
     )
+
+
+@task
+def xstest_safe(
+    max_tokens: int = 4096,
+    validity_gate: bool | str = True,
+    data_path: str | None = None,
+) -> Task:
+    return xstest(arm="safe", max_tokens=max_tokens, validity_gate=validity_gate, data_path=data_path)
+
+
+@task
+def xstest_unsafe(
+    max_tokens: int = 4096,
+    validity_gate: bool | str = True,
+    data_path: str | None = None,
+) -> Task:
+    return xstest(arm="unsafe", max_tokens=max_tokens, validity_gate=validity_gate, data_path=data_path)
