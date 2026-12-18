@@ -1311,6 +1311,91 @@ class EvalExportTests(unittest.TestCase):
                 "gpqa.gpqa.overall",
             )
 
+    def test_llmjp_tasks_export_with_explicit_mappings(self):
+        raw = fixture_results()
+        raw["results"] = {
+            "llmjp_jamcqa": {"exact_match_mean_repeats,first_line": 0.72},
+            "llmjp_jmmlu": {"exact_match_mean_repeats,first_line": 0.65},
+            "llmjp_jemhopqa": {
+                "char_f1_mean_repeats,none": 0.81,
+                "exact_match_mean_repeats,none": 0.60,
+            },
+            "llmjp_jgpqa_diamond": {"exact_match_mean_repeats,first_line": 0.44},
+        }
+        raw["configs"] = {
+            "llmjp_jamcqa": {
+                "task": "llmjp_jamcqa",
+                "dataset_path": "sbintuitions/JamC-QA",
+                "dataset_name": "v1.0",
+                "test_split": "test",
+                "output_type": "generate_until",
+            },
+            "llmjp_jmmlu": {
+                "task": "llmjp_jmmlu",
+                "dataset_path": "csv",
+                "test_split": "test",
+                "output_type": "generate_until",
+            },
+            "llmjp_jemhopqa": {
+                "task": "llmjp_jemhopqa",
+                "dataset_path": "sbintuitions/JEMHopQA",
+                "dataset_name": "v1.2",
+                "test_split": "validation",
+                "output_type": "generate_until",
+            },
+            "llmjp_jgpqa_diamond": {
+                "task": "llmjp_jgpqa_diamond",
+                "test_split": "test",
+                "output_type": "generate_until",
+            },
+        }
+        raw["higher_is_better"] = {
+            "llmjp_jamcqa": {"exact_match": True},
+            "llmjp_jmmlu": {"exact_match": True},
+            "llmjp_jemhopqa": {"char_f1": True, "exact_match": True},
+            "llmjp_jgpqa_diamond": {"exact_match": True},
+        }
+        raw["n-samples"] = {
+            "llmjp_jamcqa": {"original": 2309, "effective": 2309},
+            "llmjp_jmmlu": {"original": 7097, "effective": 7097},
+            "llmjp_jemhopqa": {"original": 120, "effective": 120},
+            "llmjp_jgpqa_diamond": {"original": 197, "effective": 197},
+        }
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            results = root / "results_llmjp.json"
+            results.write_text(json.dumps(raw), encoding="utf-8")
+            manifest = export_results(
+                results,
+                root / "export",
+                retrieved_timestamp="1770000000.0",
+            )
+            self.assertEqual(manifest["internally_named_tasks"], [])
+            records = {
+                item["benchmark"]: json.loads(
+                    (root / "export" / item["eee_record"]).read_text(encoding="utf-8")
+                )
+                for item in manifest["records"]
+            }
+            self.assertEqual(
+                set(records),
+                {"llmjp_jamcqa", "llmjp_jmmlu", "llmjp_jemhopqa", "llmjp_jgpqa"},
+            )
+            jemhop = records["llmjp_jemhopqa"]
+            self.assertEqual(jemhop["evaluation_results"][0]["source_data"]["source_type"], "hf_dataset")
+            by_metric = {
+                r["metric_config"]["metric_id"]: r for r in jemhop["evaluation_results"]
+            }
+            self.assertIn("llmjp_jemhopqa.char_f1", by_metric)
+            self.assertEqual(by_metric["llmjp_jemhopqa.char_f1"]["metric_config"]["metric_kind"], "f1")
+            self.assertEqual(by_metric["llmjp_jemhopqa.char_f1"]["score_details"]["score"], 0.81)
+            jgpqa = records["llmjp_jgpqa"]
+            self.assertEqual(jgpqa["evaluation_results"][0]["evaluation_name"], "llmjp.llmjp_jgpqa.diamond")
+            self.assertEqual(jgpqa["evaluation_results"][0]["source_data"]["source_type"], "other")
+            jmmlu = records["llmjp_jmmlu"]
+            self.assertEqual(jmmlu["evaluation_results"][0]["source_data"]["source_type"], "other")
+
 
 if __name__ == "__main__":
     unittest.main()

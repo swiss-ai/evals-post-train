@@ -762,6 +762,97 @@
         "split": "overall",
         "dataset_id": "ybisk/piqa"
       }
+    },
+    "llmjp_jamcqa": {
+      "eee": {
+        "composite": "",
+        "family": "llmjp",
+        "benchmark": "llmjp_jamcqa",
+        "split": "overall",
+        "dataset_id": "sbintuitions/JamC-QA",
+        "metric_candidates": [
+          "exact_match,first_line",
+          "exact_match"
+        ]
+      }
+    },
+    "llmjp_jmmlu": {
+      "eee": {
+        "composite": "",
+        "family": "llmjp",
+        "benchmark": "llmjp_jmmlu",
+        "split": "overall",
+        "dataset_id": "https://github.com/nlp-waseda/JMMLU",
+        "metric_candidates": [
+          "exact_match,first_line",
+          "exact_match"
+        ]
+      }
+    },
+    "llmjp_jemhopqa": {
+      "eee": {
+        "composite": "",
+        "family": "llmjp",
+        "benchmark": "llmjp_jemhopqa",
+        "split": "overall",
+        "dataset_id": "sbintuitions/JEMHopQA",
+        "metric_candidates": [
+          "char_f1,none",
+          "char_f1",
+          "exact_match,none",
+          "exact_match"
+        ],
+        "metric_overrides": {
+          "char_f1": {
+            "metric_id": "llmjp_jemhopqa.char_f1",
+            "metric_name": "Character F1",
+            "metric_kind": "f1",
+            "metric_unit": "proportion",
+            "min_score": 0.0,
+            "max_score": 1.0,
+            "lower_is_better": false
+          }
+        }
+      }
+    },
+    "llmjp_jgpqa_diamond": {
+      "eee": {
+        "composite": "",
+        "family": "llmjp",
+        "benchmark": "llmjp_jgpqa",
+        "split": "diamond",
+        "dataset_id": "https://github.com/llm-jp/jgpqa",
+        "metric_candidates": [
+          "exact_match,first_line",
+          "exact_match"
+        ]
+      }
+    },
+    "llmjp_jgpqa_main": {
+      "eee": {
+        "composite": "",
+        "family": "llmjp",
+        "benchmark": "llmjp_jgpqa",
+        "split": "main",
+        "dataset_id": "https://github.com/llm-jp/jgpqa",
+        "metric_candidates": [
+          "exact_match,first_line",
+          "exact_match"
+        ]
+      }
+    },
+    "llmjp_jgpqa_extended": {
+      "eee": {
+        "composite": "",
+        "family": "llmjp",
+        "benchmark": "llmjp_jgpqa",
+        "split": "extended",
+        "dataset_id": "https://github.com/llm-jp/jgpqa",
+        "metric_candidates": [
+          "exact_match,first_line",
+          "exact_match"
+        ]
+      }
     }
   }
 }

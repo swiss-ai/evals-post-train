@@ -16,6 +16,7 @@ from scripts.common.suites import REPO_ROOT
 
 SUITE = "apertus2/chonk/posttrain/sft"
 AGENTIC_SUITE = "apertus2/chonk/posttrain/agentic_expert"
+JAPANESE_SUITE = "apertus2/chonk/posttrain/japanese_evals"
 THINK = "apertus-1.5-70b-thinking"
 PRETRAIN_SUITE = "apertus2/chonk/pretrain/base_sft"
 
@@ -1002,6 +1003,31 @@ class SuiteTests(unittest.TestCase):
         from scripts.common.suites.serve import job_argv
         self.assertEqual(job_argv(SUITE, "s", "m", ["echo hi"], submit=True)[-1], "--submit")
         self.assertNotIn("--submit", job_argv(SUITE, "s", "m", ["echo hi"]))
+
+    def test_japanese_evals_suite_is_standalone_and_repeats_4(self):
+        self.assertIn(JAPANESE_SUITE, suites.suite_names())
+        suite = suites.load(JAPANESE_SUITE)
+        self.assertEqual(suite["setups"], suites.load(SUITE)["setups"])
+        self.assertEqual(suite["groups"], ["Japanese"])
+        expected = {
+            "llmjp_jamcqa": "exact_match_mean_repeats,first_line",
+            "llmjp_jmmlu": "exact_match_mean_repeats,first_line",
+            "llmjp_jemhopqa": "char_f1_mean_repeats,none",
+            "llmjp_jgpqa_diamond": "exact_match_mean_repeats,first_line",
+        }
+        self.assertEqual([b["task"] for b in suite["benchmarks"]], list(expected))
+        sft_tasks = {b["task"] for b in suites.load(SUITE)["benchmarks"]}
+        for bench in suite["benchmarks"]:
+            self.assertNotIn(bench["task"], sft_tasks)
+            self.assertEqual(bench["framework"], "lm_eval")
+            self.assertEqual(bench["repeats"], {"n": 4, "via": "flag"})
+            self.assertEqual(bench["metric"]["key"], expected[bench["task"]])
+            flags = suites.flags_for(suite, THINK, bench["task"])
+            self.assertEqual(flags[-2:], ["--repeats", "4"])
+        code, out, err = self._main("run", JAPANESE_SUITE, "--model", f"{THINK}=m")
+        self.assertEqual(code, 0, err)
+        self.assertIn("4 launches: 1 model x 4 benchmarks", err)
+        self.assertEqual(len(out.splitlines()), 4)
 
 
 if __name__ == "__main__":
