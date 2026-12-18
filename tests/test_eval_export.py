@@ -1329,12 +1329,16 @@ class EvalExportTests(unittest.TestCase):
                 "dataset_name": "v1.0",
                 "test_split": "test",
                 "output_type": "generate_until",
+                "repeats": 4,
+                "repeat_scoring": {"enabled": True, "mean": True},
             },
             "llmjp_jmmlu": {
                 "task": "llmjp_jmmlu",
                 "dataset_path": "csv",
                 "test_split": "test",
                 "output_type": "generate_until",
+                "repeats": 4,
+                "repeat_scoring": {"enabled": True, "mean": True},
             },
             "llmjp_jemhopqa": {
                 "task": "llmjp_jemhopqa",
@@ -1342,11 +1346,15 @@ class EvalExportTests(unittest.TestCase):
                 "dataset_name": "v1.2",
                 "test_split": "validation",
                 "output_type": "generate_until",
+                "repeats": 4,
+                "repeat_scoring": {"enabled": True, "mean": True},
             },
             "llmjp_jgpqa_diamond": {
                 "task": "llmjp_jgpqa_diamond",
                 "test_split": "test",
                 "output_type": "generate_until",
+                "repeats": 4,
+                "repeat_scoring": {"enabled": True, "mean": True},
             },
         }
         raw["higher_is_better"] = {
@@ -1390,6 +1398,8 @@ class EvalExportTests(unittest.TestCase):
             self.assertIn("llmjp_jemhopqa.char_f1", by_metric)
             self.assertEqual(by_metric["llmjp_jemhopqa.char_f1"]["metric_config"]["metric_kind"], "f1")
             self.assertEqual(by_metric["llmjp_jemhopqa.char_f1"]["score_details"]["score"], 0.81)
+            self.assertIn("exact_match", by_metric)
+            self.assertEqual(by_metric["exact_match"]["score_details"]["score"], 0.60)
             jgpqa = records["llmjp_jgpqa"]
             self.assertEqual(jgpqa["evaluation_results"][0]["evaluation_name"], "llmjp.llmjp_jgpqa.diamond")
             self.assertEqual(jgpqa["evaluation_results"][0]["source_data"]["source_type"], "other")

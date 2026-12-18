@@ -769,11 +769,7 @@
         "family": "llmjp",
         "benchmark": "llmjp_jamcqa",
         "split": "overall",
-        "dataset_id": "sbintuitions/JamC-QA",
-        "metric_candidates": [
-          "exact_match,first_line",
-          "exact_match"
-        ]
+        "dataset_id": "sbintuitions/JamC-QA"
       }
     },
     "llmjp_jmmlu": {
@@ -782,11 +778,7 @@
         "family": "llmjp",
         "benchmark": "llmjp_jmmlu",
         "split": "overall",
-        "dataset_id": "https://github.com/nlp-waseda/JMMLU",
-        "metric_candidates": [
-          "exact_match,first_line",
-          "exact_match"
-        ]
+        "dataset_id": "https://github.com/nlp-waseda/JMMLU"
       }
     },
     "llmjp_jemhopqa": {
@@ -796,12 +788,6 @@
         "benchmark": "llmjp_jemhopqa",
         "split": "overall",
         "dataset_id": "sbintuitions/JEMHopQA",
-        "metric_candidates": [
-          "char_f1,none",
-          "char_f1",
-          "exact_match,none",
-          "exact_match"
-        ],
         "metric_overrides": {
           "char_f1": {
             "metric_id": "llmjp_jemhopqa.char_f1",
@@ -821,11 +807,7 @@
         "family": "llmjp",
         "benchmark": "llmjp_jgpqa",
         "split": "diamond",
-        "dataset_id": "https://github.com/llm-jp/jgpqa",
-        "metric_candidates": [
-          "exact_match,first_line",
-          "exact_match"
-        ]
+        "dataset_id": "https://github.com/llm-jp/jgpqa"
       }
     },
     "llmjp_jgpqa_main": {
@@ -834,11 +816,7 @@
         "family": "llmjp",
         "benchmark": "llmjp_jgpqa",
         "split": "main",
-        "dataset_id": "https://github.com/llm-jp/jgpqa",
-        "metric_candidates": [
-          "exact_match,first_line",
-          "exact_match"
-        ]
+        "dataset_id": "https://github.com/llm-jp/jgpqa"
       }
     },
     "llmjp_jgpqa_extended": {
@@ -847,11 +825,7 @@
         "family": "llmjp",
         "benchmark": "llmjp_jgpqa",
         "split": "extended",
-        "dataset_id": "https://github.com/llm-jp/jgpqa",
-        "metric_candidates": [
-          "exact_match,first_line",
-          "exact_match"
-        ]
+        "dataset_id": "https://github.com/llm-jp/jgpqa"
       }
     }
   }
