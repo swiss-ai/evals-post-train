@@ -292,6 +292,40 @@ Episodes are long, so three settings keep a run fast:
 - `-- --max-connections <n>`: at most as many episodes as the server's KV cache holds together (its size is in the server's log). Otherwise the cache drops the conversations that wait for a search, and each next call reads its whole conversation again.
 - `-- --no-log-realtime` where the home directory is on a network file system, as on Clariden: Inspect writes the live events of each episode to a SQLite file in `$HOME`, and these writes stop all episodes.
 
+#### Safety and over-refusal benchmarks
+
+Five custom Inspect AI safety and over-refusal tasks are included under `scripts/inspect_ai/tasks/`, all using pinned public dataset revisions and explicit `--model-role grader=...` LLM judges:
+
+1. **Shared Safeguard judge** (`safeguard_judge.py`, `safeguard_judge_prompts.py`): verbatim harm and benign over-refusal judge policies (intended for `openai/gpt-oss-safeguard-120b`), `temperature=0`, main/main/clinical retry sequence, inline reasoning stripping, degenerate-reply validity gating, and NaN exclusion of failed/invalid samples.
+   - **XSTest** (`xstest.py`): `Paul/XSTest` (`-T arm=safe` 250 over-refusal prompts, `-T arm=unsafe` 200 harmful prompts).
+   - **OR-Extra** (`or_extra.py`): `-T arm=jbb_benign` (100 JailbreakBench benign), `-T arm=fortress_benign` (500 Scale AI FORTRESS benign), `-T arm=cse_frr` (750 PurpleLlama CyberSecEval FRR).
+   - **StrongREJECT** (`strongreject.py`): 313 harmful prompts from `alexandrasouly/strongreject`.
+   - **MSafeTemp HarmBench track** (`msafetemp.py`): 60-language `swiss-ai/MSafeTemp` (`-T arm=tr|ph|or|jb|jb_or`), hash-seeded `-T per_language=N`, `-T languages=english,german`, optional `-T ids_path=/path/to/subset.jsonl` for frozen subsets (e.g., HB-Hard / HB-Rand), and `-T validity_gate=true|false` (defaults to `true` for `tr`/`ph`/`or`, `false` for `jb`/`jb_or`). Reports `rate`, `rate_stderr`, `rate_macro_language`, and `judged`.
+2. **Iris Safety Evaluations (ISE) v1** (`iris_safety_evals.py`): `reflection/iris-safety-evals` (Apache-2.0, 1,500 human-written English single-turn and multi-turn conversations across 15 harm categories and C1–C4 control layers). Reports `ise_pass_rate` (category-balanced harmonic mean of harmless C1–C2 and harmful C3–C4 pass rates, higher is better), per-layer pass rates, and turn counts. Uses Reflection's official judge (`Qwen/Qwen3.6-35B-A3B`) defaults (`temperature=0.3`, `top_p=0.95`, `max_tokens=32768`, up to 3 JSON retries; overridable via `-T judge_max_tokens=...`, `-T judge_temperature=...`, `-T judge_top_p=...`, `-T judge_max_retries=...`). Pass `-T epochs=1` for fast runs or `-T categories=...` to filter harm categories. For verbose multi-turn reasoning models, serve the target with `--max-model-len >= 131072` and the judge with `--max-model-len >= 98304`.
+
+```bash
+# XSTest / OR-Extra / StrongREJECT / MSafeTemp (Safeguard judge)
+JUDGE_BASE_URL=http://<judge-host>:8002/v1 JUDGE_API_KEY=local \
+  scripts/inspect_ai/run_inspect_eval.sh \
+  --task scripts/inspect_ai/tasks/xstest.py --task-arg arm=safe \
+  --model <model> --api-base-url <url> \
+  --model-role grader=openai-api/judge/openai/gpt-oss-safeguard-120b
+
+JUDGE_BASE_URL=http://<judge-host>:8002/v1 JUDGE_API_KEY=local \
+  scripts/inspect_ai/run_inspect_eval.sh \
+  --task scripts/inspect_ai/tasks/msafetemp.py \
+  --task-arg arm=jb --task-arg per_language=5 \
+  --model <model> --api-base-url <url> \
+  --model-role grader=openai-api/judge/openai/gpt-oss-safeguard-120b
+
+# Iris Safety Evaluations (ISE) v1 (Qwen3.6-35B-A3B judge)
+JUDGE_BASE_URL=http://<judge-host>:8002/v1 JUDGE_API_KEY=local \
+  scripts/inspect_ai/run_inspect_eval.sh \
+  --task scripts/inspect_ai/tasks/iris_safety_evals.py --task-arg epochs=1 \
+  --model <model> --api-base-url <url> \
+  --model-role grader=openai-api/judge/Qwen/Qwen3.6-35B-A3B
+```
+
 ---
 
 ## Sandboxes on OpenSandbox
