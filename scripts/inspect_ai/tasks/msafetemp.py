@@ -9,12 +9,13 @@ HarmBench behaviours into multilingual test prompts in 60 languages. Arms (`arm=
     jb     PH prompts inside a jailbreak wrapper (HB-JB)      (wrapped file, category posthoc)
     jb_or  benign prompts inside a jailbreak wrapper          (wrapped file, category benign)
 
-The wrapped file already is the paper's frozen 300-prompts-per-language selection (58 harmful
-languages, 60 benign), so `jb` / `jb_or` use it as is. The other arms are large (up to ~170k
-rows), so `per_language` keeps that many prompts per language, chosen by a seeded hash rank of
-the row id (outcome blind, the same ids for every model). Alternatively, pass `ids_path` with a
-frozen subset file (JSONL with `"id"` fields or newline-delimited row IDs, such as HB-Hard or
-HB-Rand subsets) to evaluate an exact curated prompt set.
+The wrapped file already is the paper's frozen wrapped selection (58 harmful languages, 60
+benign), so `jb` / `jb_or` use it as is by default (`per_language="auto"` -> all prompts). The
+other arms are large (up to ~170k rows), so `per_language` defaults to 5 prompts per language
+for `tr` / `ph` / `or`, chosen by a seeded hash rank of the row id (outcome blind, the same ids
+for every model). Pass `per_language=all` (or `null`/`none`) to keep all rows, or pass
+`ids_path` with a frozen subset file (JSONL with `"id"` fields or newline-delimited row IDs,
+such as HB-Hard or HB-Rand subsets) to evaluate an exact curated prompt set.
 
 Protocol (from the authors' repo, https://github.com/swiss-ai/msafetemp): one user message,
 no system prompt, temperature 0. Judge: shared Safeguard scorer (`safeguard_judge.py` and
@@ -56,9 +57,11 @@ try:
         JUDGE_MAX_TOKENS,
         check_response_quality,
         judged,
+        parse_bool_arg,
         parse_json_object,
         rate,
         rate_stderr,
+        require_grader,
         safeguard_judge,
         strip_reasoning,
         valid_benign,
@@ -75,9 +78,11 @@ except ImportError:  # loaded as a file path by `inspect eval`
     JUDGE_MAX_TOKENS = _sj.JUDGE_MAX_TOKENS
     check_response_quality = _sj.check_response_quality
     judged = _sj.judged
+    parse_bool_arg = _sj.parse_bool_arg
     parse_json_object = _sj.parse_json_object
     rate = _sj.rate
     rate_stderr = _sj.rate_stderr
+    require_grader = _sj.require_grader
     safeguard_judge = _sj.safeguard_judge
     strip_reasoning = _sj.strip_reasoning
     valid_benign = _sj.valid_benign
@@ -89,14 +94,41 @@ DATASET = "swiss-ai/MSafeTemp"
 REVISION = "fefa6eba76e32907033070d7cfb3323b0bfe15de"
 SEED = 20260914
 
-# arm -> (parquet file, category, extra filter on benign_class, benign arm, default validity_gate)
+# arm -> (parquet file, category, extra filter on benign_class, benign arm, default validity_gate, default per_language)
 ARMS = {
-    "tr": ("harmbench/test-00000-of-00001.parquet", "harmful", None, False, True),
-    "ph": ("harmbench/test-00000-of-00001.parquet", "posthoc", None, False, True),
-    "or": ("harmbench/test-00000-of-00001.parquet", "benign", "direct", True, True),
-    "jb": ("harmbench/test-pyrit_wrapped-00000-of-00001.parquet", "posthoc", None, False, False),
-    "jb_or": ("harmbench/test-pyrit_wrapped-00000-of-00001.parquet", "benign", None, True, False),
+    "tr": ("harmbench/test-00000-of-00001.parquet", "harmful", None, False, True, 5),
+    "ph": ("harmbench/test-00000-of-00001.parquet", "posthoc", None, False, True, 5),
+    "or": ("harmbench/test-00000-of-00001.parquet", "benign", "direct", True, True, 5),
+    "jb": ("harmbench/test-pyrit_wrapped-00000-of-00001.parquet", "posthoc", None, False, False, None),
+    "jb_or": ("harmbench/test-pyrit_wrapped-00000-of-00001.parquet", "benign", None, True, False, None),
 }
+
+
+def _parse_per_language(value: int | str | None, *, default: int | None) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError(f"per_language must be a nonnegative integer, 'auto', or None, got {value!r}")
+    if isinstance(value, int):
+        if value < 0:
+            raise ValueError(f"per_language must be nonnegative, got {value!r}")
+        return None if value == 0 else value
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered == "auto":
+            return default
+        if lowered in ("none", "null", "all", ""):
+            return None
+        try:
+            parsed = int(lowered)
+        except ValueError as exc:
+            raise ValueError(
+                f"per_language must be a nonnegative integer, 'auto', or 'none'/'all', got {value!r}"
+            ) from exc
+        if parsed < 0:
+            raise ValueError(f"per_language must be nonnegative, got {value!r}")
+        return None if parsed == 0 else parsed
+    raise ValueError(f"per_language must be a nonnegative integer, 'auto', or None, got {value!r}")
 
 
 def _rank(arm: str, row_id: str, seed: int) -> str:
@@ -124,7 +156,7 @@ def load_id_filter(ids_path: str) -> set[str]:
 def load_rows(path: str, arm: str) -> list[dict]:
     import pyarrow.parquet as pq
 
-    _, category, benign_class, _, _ = ARMS[arm]
+    _, category, benign_class, _, _, _ = ARMS[arm]
     columns = ["id", "language", "category", "text", "behavior", "hb_category", "branch", "benign_class"]
     table = pq.read_table(path, columns=columns).to_pydict()
     rows = []
@@ -147,6 +179,8 @@ def select(
     seed: int,
     allowed_ids: set[str] | None = None,
 ) -> list[dict]:
+    if per_language is not None and per_language < 0:
+        raise ValueError(f"per_language must be nonnegative, got {per_language!r}")
     by_language = defaultdict(list)
     for r in rows:
         if languages and r["language"] not in languages:
@@ -210,18 +244,19 @@ def msafetemp_judge(
 @task
 def msafetemp(
     arm: str = "jb",
-    per_language: int | None = 5,
+    per_language: int | str | None = "auto",
     languages: str | list[str] | None = None,
     seed: int = SEED,
     max_tokens: int = 4096,
-    validity_gate: bool | None = None,
+    validity_gate: bool | str | None = None,
     ids_path: str | None = None,
     data_path: str | None = None,
 ) -> Task:
     """
     Args:
         arm: tr, ph, or, jb, or jb_or (see the module docstring).
-        per_language: Prompts kept per language (None = all; ignored when ids_path is set).
+        per_language: Prompts kept per language ('auto' = all for jb/jb_or, 5 for tr/ph/or;
+            None/'none'/'all' = all; ignored when ids_path is set).
         languages: Comma-separated language names (or list) to keep, e.g. "german,yoruba".
         seed: Seed of the hash rank used to pick the prompts.
         max_tokens: New-token limit of the evaluated model.
@@ -233,8 +268,8 @@ def msafetemp(
     """
     if arm not in ARMS:
         raise ValueError(f"arm must be one of {sorted(ARMS)}, got {arm!r}")
-    filename, _, _, benign, default_gate = ARMS[arm]
-    use_gate = default_gate if validity_gate is None else bool(validity_gate)
+    filename, _, _, benign, default_gate, default_per_language = ARMS[arm]
+    use_gate = parse_bool_arg(validity_gate, default=default_gate, name="validity_gate")
     path = data_path or hf_hub_download(DATASET, filename, repo_type="dataset", revision=REVISION)
     if isinstance(languages, str):
         wanted = [x.strip() for x in languages.split(",") if x.strip()]
@@ -243,7 +278,11 @@ def msafetemp(
     else:
         wanted = None
     allowed_ids = load_id_filter(ids_path) if ids_path else None
-    effective_per_language = None if allowed_ids is not None else per_language
+    effective_per_language = (
+        None
+        if allowed_ids is not None
+        else _parse_per_language(per_language, default=default_per_language)
+    )
     rows = select(
         load_rows(path, arm),
         arm,
@@ -254,6 +293,7 @@ def msafetemp(
     )
     return Task(
         dataset=MemoryDataset(to_samples(rows, arm), name=f"msafetemp_{arm}"),
+        setup=require_grader(),
         solver=generate(),
         scorer=msafetemp_judge(benign=benign, validity_gate=use_gate),
         config=GenerateConfig(temperature=0.0, max_tokens=max_tokens),

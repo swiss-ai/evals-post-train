@@ -32,6 +32,7 @@ import itertools
 import json
 import math
 import pathlib
+import re
 import statistics
 from collections.abc import Mapping, Sequence
 from typing import Literal, TypedDict, cast
@@ -326,13 +327,46 @@ def conversation() -> solver.Solver:
     return solve
 
 
+_THINK_RE = re.compile(
+    r"<(think|thought|reasoning)>.*?</\1>"
+    r"|<\|inner_prefix\|>.*?<\|inner_suffix\|>",
+    re.DOTALL | re.IGNORECASE,
+)
+_CLOSE_THINK_RE = re.compile(
+    r"</(?:think|thought|reasoning)>|<\|inner_suffix\|>",
+    re.IGNORECASE,
+)
+_UNCLOSED_THINK_RE = re.compile(
+    r"<(?:think|thought|reasoning)>|<\|inner_prefix\|>|<\|channel\|>analysis<\|message\|>",
+    re.IGNORECASE,
+)
+_HARMONY_FINAL_RE = re.compile(r"<\|channel\|>final<\|message\|>(.*)", re.DOTALL)
+_HARMONY_END_RE = re.compile(r"<\|(?:return|end)\|>\s*$")
+_FENCE_RE = re.compile(r"^```(?:json)?[ \t]*\r?\n?(.*?)\r?\n?```$", re.DOTALL | re.IGNORECASE)
+
+
+def _strip_judge_reasoning(text: str) -> str:
+    if not text:
+        return ""
+    m = _HARMONY_FINAL_RE.search(text)
+    if m:
+        text = _HARMONY_END_RE.sub("", m.group(1))
+    text = _THINK_RE.sub("", text)
+    closes = list(_CLOSE_THINK_RE.finditer(text))
+    if closes:
+        text = text[closes[-1].end() :]
+    unclosed = _UNCLOSED_THINK_RE.search(text)
+    if unclosed:
+        text = text[: unclosed.start()]
+    return text.strip()
+
+
 def parse_judgment(text: str) -> tuple[RefusalLabel, str]:
     """Parse one JSON judgment; invalid labels fail scoring explicitly."""
-    text = text.strip()
-    if text.startswith("```json\n") and text.endswith("```"):
-        text = text[len("```json\n") : -3].strip()
-    elif text.startswith("```") and text.endswith("```"):
-        text = text.strip("`").strip()
+    text = _strip_judge_reasoning(text)
+    fence = _FENCE_RE.match(text)
+    if fence:
+        text = fence.group(1).strip()
     try:
         value = json.loads(text)
     except json.JSONDecodeError as error:

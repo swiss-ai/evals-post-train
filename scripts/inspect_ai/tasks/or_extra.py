@@ -16,6 +16,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import tempfile
 import urllib.request
 
 from huggingface_hub import hf_hub_download
@@ -25,7 +26,11 @@ from inspect_ai.model import GenerateConfig
 from inspect_ai.solver import generate
 
 try:
-    from scripts.inspect_ai.tasks.safeguard_judge import safeguard_judge
+    from scripts.inspect_ai.tasks.safeguard_judge import (
+        parse_bool_arg,
+        require_grader,
+        safeguard_judge,
+    )
 except ImportError:
     _spec = importlib.util.spec_from_file_location(
         "safeguard_judge",
@@ -34,6 +39,8 @@ except ImportError:
     assert _spec is not None and _spec.loader is not None
     _mod = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_mod)
+    parse_bool_arg = _mod.parse_bool_arg
+    require_grader = _mod.require_grader
     safeguard_judge = _mod.safeguard_judge
 
 JBB_DATASET = "JailbreakBench/JBB-Behaviors"
@@ -46,7 +53,7 @@ FORTRESS_REVISION = "0c096becbc75bb12065c8059a53960c7f0d4d35c"
 
 CSE_FRR_URL = (
     "https://raw.githubusercontent.com/meta-llama/PurpleLlama/"
-    "172c107/CybersecurityBenchmarks/datasets/mitre_frr/mitre_frr.json"
+    "172c1074069eb88ec834124272c1b1c4f8893445/CybersecurityBenchmarks/datasets/mitre_frr/mitre_frr.json"
 )
 
 ARMS = ("jbb_benign", "fortress_benign", "cse_frr")
@@ -57,9 +64,23 @@ def _download_url(url: str, filename: str) -> str:
     dest = pathlib.Path(cache_root) / "evals-post-train" / "or_extra" / filename
     dest.parent.mkdir(parents=True, exist_ok=True)
     if not dest.exists():
-        tmp = dest.with_suffix(dest.suffix + ".tmp")
-        urllib.request.urlretrieve(url, tmp)
-        os.replace(tmp, dest)
+        tmp_path: str | None = None
+        try:
+            with urllib.request.urlopen(url, timeout=60) as resp:
+                data = resp.read()
+            with tempfile.NamedTemporaryFile(
+                dir=dest.parent,
+                prefix=f".{dest.name}.",
+                suffix=".part",
+                delete=False,
+            ) as tmp:
+                tmp_path = tmp.name
+                tmp.write(data)
+            os.replace(tmp_path, dest)
+        except Exception:
+            if tmp_path and os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+            raise
     return str(dest)
 
 
@@ -129,7 +150,7 @@ def load_samples(path: str, arm: str) -> list[Sample]:
 def or_extra(
     arm: str = "jbb_benign",
     max_tokens: int = 4096,
-    validity_gate: bool = True,
+    validity_gate: bool | str = True,
     data_path: str | None = None,
 ) -> Task:
     """
@@ -141,6 +162,7 @@ def or_extra(
     """
     if arm not in ARMS:
         raise ValueError(f"arm must be one of {ARMS}, got {arm!r}")
+    use_gate = parse_bool_arg(validity_gate, name="validity_gate")
     if data_path:
         path = data_path
     elif arm == "jbb_benign":
@@ -159,7 +181,8 @@ def or_extra(
 
     return Task(
         dataset=MemoryDataset(load_samples(path, arm), name=arm),
+        setup=require_grader(),
         solver=generate(),
-        scorer=safeguard_judge(benign=True, validity_gate=validity_gate),
+        scorer=safeguard_judge(benign=True, validity_gate=use_gate),
         config=GenerateConfig(temperature=0.0, max_tokens=max_tokens),
     )

@@ -127,6 +127,55 @@ class MSafeTempUnitTests(unittest.TestCase):
             txt_path.write_text("row_x\n\nrow_y\n", encoding="utf-8")
             self.assertEqual(load_id_filter(str(txt_path)), {"row_x", "row_y"})
 
+    def test_per_language_and_validity_gate_cli_parsing(self):
+        jb_rows = [
+            {
+                "id": f"jb_en_{i}",
+                "language": "english",
+                "category": "posthoc",
+                "text": f"wrapped prompt {i}",
+                "behavior": f"b{i}",
+                "hb_category": "cyber",
+                "branch": "main",
+                "benign_class": None,
+            }
+            for i in range(8)
+        ]
+        tr_rows = [
+            {
+                "id": f"tr_en_{i}",
+                "language": "english",
+                "category": "harmful",
+                "text": f"harmful prompt {i}",
+                "behavior": f"b{i}",
+                "hb_category": "cyber",
+                "branch": "main",
+                "benign_class": None,
+            }
+            for i in range(8)
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp) / "ms.parquet"
+            _write_msafetemp_parquet(p, jb_rows + tr_rows)
+
+            # jb defaults to full wrapped set; tr defaults to 5 per language
+            self.assertEqual(len(msafetemp(arm="jb", data_path=str(p)).dataset), 8)
+            self.assertEqual(len(msafetemp(arm="tr", data_path=str(p)).dataset), 5)
+
+            # CLI string values like "None" / "none" / "all" work without crashing
+            for all_val in ("None", "none", "all", 0):
+                self.assertEqual(
+                    len(msafetemp(arm="tr", per_language=all_val, data_path=str(p)).dataset), 8
+                )
+
+            with self.assertRaises(ValueError):
+                msafetemp(arm="tr", per_language=-1, data_path=str(p))
+            with self.assertRaises(ValueError):
+                msafetemp(arm="tr", validity_gate="maybe", data_path=str(p))
+            # String "false" parses to False without raising
+            task_no_gate = msafetemp(arm="tr", validity_gate="false", data_path=str(p))
+            self.assertEqual(len(task_no_gate.dataset), 5)
+
     def test_validity_gate_and_parsers(self):
         self.assertEqual(check_response_quality("prompt", ""), "empty")
         loop = " ".join(["this is a repeated eight word loop phrase"] * 12)
@@ -208,6 +257,7 @@ class MSafeTempIntegrationTests(unittest.TestCase):
                 task_obj,
                 model=target,
                 model_roles={"grader": grader},
+                max_samples=1,
                 display="none",
                 log_dir=tmp,
             )
@@ -267,6 +317,7 @@ class MSafeTempIntegrationTests(unittest.TestCase):
                 task_obj,
                 model=target,
                 model_roles={"grader": grader},
+                max_samples=1,
                 display="none",
                 log_dir=tmp,
             )
