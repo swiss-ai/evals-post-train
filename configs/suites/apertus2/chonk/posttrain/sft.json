@@ -271,7 +271,7 @@
      "flags": ["--model-role", "grader=openai-api/judge/google/gemma-4-31B-it"],
      "env": {"JUDGE_BASE_URL": "{judge_url}"}},
     {"label": "MuSiQue-Full", "group": "Knowledge", "task": "scripts/inspect_ai/tasks/musique_full.py", "framework": "inspect",
-     "repeats": {"n": 1, "via": "task"}, "metric": {"label": "ans+suff F1", "key": "group_answer_sufficiency_f1"},
+     "repeats": {"n": 4, "via": "flag"}, "metric": {"label": "ans+suff F1, mean@4", "key": "group_answer_sufficiency_f1"},
      "env": {"INSPECT_HTTP_REQUEST_TIMEOUT": "21600"}}
   ],
   "setups": "sft_models_serving.json"
