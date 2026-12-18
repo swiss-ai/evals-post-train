@@ -28,8 +28,8 @@
     },
     "ise_judge": {
       "served_name": "Qwen/Qwen3.6-35B-A3B",
-      "description": "The Qwen3.6-35B-A3B judge of Iris Safety Evaluations (ISE) v1 (--ise-judge-url).",
-      "launch": {"model_path": "/capstor/store/cscs/swissai/infra01/hf_models/models/Qwen/Qwen3.6-35B-A3B", "environment": "containers/env_vllm_0.30.0.toml", "nodes": 1, "time": "12:00:00", "framework_args": ["--tensor-parallel-size", "4", "--max-model-len", "98304", "--reasoning-parser", "qwen3"]}
+      "description": "The Qwen3.6-35B-A3B (FP8) judge of Iris Safety Evaluations (ISE) v1 (--ise-judge-url).",
+      "launch": {"model_path": "/capstor/store/cscs/swissai/infra01/hf_models/models/Qwen/Qwen3.6-35B-A3B-FP8", "environment": "containers/env_vllm_0.30.0.toml", "nodes": 1, "time": "12:00:00", "framework_args": ["--tensor-parallel-size", "4", "--max-model-len", "98304", "--reasoning-parser", "qwen3", "--language-model-only"]}
     }
   },
   "benchmarks": [
