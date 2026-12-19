@@ -1023,7 +1023,7 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual(bench["repeats"], {"n": 4, "via": "flag"})
             self.assertEqual(bench["metric"]["key"], expected[bench["task"]])
             flags = suites.flags_for(suite, THINK, bench["task"])
-            self.assertEqual(flags[-2:], ["--repeats", "4"])
+            self.assertEqual(flags[-4:], ["--temperature", "1.0", "--repeats", "4"])
         code, out, err = self._main("run", JAPANESE_SUITE, "--model", f"{THINK}=m")
         self.assertEqual(code, 0, err)
         self.assertIn("4 launches: 1 model x 4 benchmarks", err)
