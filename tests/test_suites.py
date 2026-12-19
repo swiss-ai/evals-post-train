@@ -72,19 +72,23 @@ class SuiteTests(unittest.TestCase):
     def test_every_shipped_suite_is_valid(self):
         names = suites.suite_names()
         self.assertIn("apertus2/chonk/posttrain/sft", names)
-        self.assertNotIn("apertus2/chonk/models_serving", names)
+        all_jsons = sorted(suites.SUITES_DIR.rglob("*.json"))
+        self.assertEqual(len(all_jsons), len(names))
+        for path in all_jsons:
+            raw = json.loads(path.read_text())
+            self.assertIsInstance(raw["setups"], dict, path)
         for name in names:
             suites.load(name)
 
     def test_the_chonk_suites_share_their_models(self):
-        # one sft_models_serving.json: a model is added or changed once for every suite
+        # Each suite holds its own inline setups; verify the Chonk setups are present in sft.json.
         full = suites.load(SUITE)["setups"]
         for name in ("chonk-lc-131k-v0.3-iter_0017903-high", "chonk-lc-131k-v0.4-iter_0018548-low",
                      "chonk-lc-131k-v0.4-iter_0018548-medium", "chonk-lc-131k-v0.4-iter_0018548-high", "r1-2026-11-18"):
             self.assertIn(name, full)
 
     def test_the_agentic_suite_serves_the_shared_setups_with_its_own_sampling_defaults(self):
-        # a copy (agentic_expert_models_serving.json): a change to a setup in sft_models_serving.json belongs in both
+        # agentic_expert.json inlines five sft setups with server-side sampling defaults appended.
         full = suites.load(SUITE)["setups"]
         expected = ["chonk-lc-16k-v0.1-ep1-high", "chonk-lc-16k-v0.2-sft-high", "chonk-lc-131k-v0.3-iter_0017903-high", "chonk-lc-131k-v0.4-iter_0018548-high", "r1-2026-11-18"]
         picked = suites.load(AGENTIC_SUITE)["setups"]
@@ -1023,7 +1027,7 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual(bench["repeats"], {"n": 4, "via": "flag"})
             self.assertEqual(bench["metric"]["key"], expected[bench["task"]])
             flags = suites.flags_for(suite, THINK, bench["task"])
-            self.assertEqual(flags[-4:], ["--temperature", "1.0", "--repeats", "4"])
+            self.assertEqual(flags[-8:], ["--temperature", "1.0", "--top-p", "none", "--top-k", "none", "--repeats", "4"])
         code, out, err = self._main("run", JAPANESE_SUITE, "--model", f"{THINK}=m")
         self.assertEqual(code, 0, err)
         self.assertIn("4 launches: 1 model x 4 benchmarks", err)
