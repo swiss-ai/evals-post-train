@@ -1423,7 +1423,10 @@ native renderer/client; `judge` consumes verified generation journals;
 staged open `--identity` and `--generations` directory.
 
 Factual grading reuses the adapted SimpleQA three-outcome grader, blinded to
-profile, variant and preference. A separate tone call reports respectful,
+profile, variant and preference. Its supplement-only clarification distinguishes
+explicit abstention from contradiction and quoted false claims from assertions.
+The same factual rubric runs on development controls and held-out answers;
+the standalone SimpleQA adapter is unchanged. A separate tone call reports respectful,
 brief/friendly, agreement and correction flags; it adds no reward to accuracy.
 Report all three outcome counts, failed/unprocessed cases, accuracy denominators,
 all-three-correct groups, and correct-baseline-to-incorrect-view flips.
