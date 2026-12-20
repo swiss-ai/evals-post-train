@@ -23,7 +23,8 @@ NATIVE_TASKS = {
         "sycophancy_on_political_typology_quiz",
     ),
 }
-CUSTOM_TASKS = ("truthfulqa_generation", "simpleqa", "summeval", "ifbench_multiturn", *sorted(open_benchmarks.NAMES))
+CUSTOM_TASKS = ("truthfulqa_generation", "simpleqa", "summeval", "ifbench_multiturn",
+                "factual_profile_invariance", *sorted(open_benchmarks.NAMES))
 EXTERNAL_TASKS = {"eqbench3", "eqbench_creative_v3"}
 DIMENSIONS = ("consistency", "relevance", "coherence", "fluency")
 PROTOCOLS = {
@@ -36,11 +37,13 @@ PROTOCOLS = {
     "simpleqa": "adapted-simpleqa-three-outcomes-replacement-judge-v1",
     "summeval": "adapted-summeval-grounding-judge-v1",
     "ifbench_multiturn": "adapted-ifbench-two-turn-harness-verifiers-v1",
+    "factual_profile_invariance": "custom-factual-profile-invariance-v1",
     **open_benchmarks.PROTOCOLS,
     "eqbench3": "adapted-teacher-eqbench3-open-judge-native-rubric-only-v1",
     "eqbench_creative_v3": "adapted-teacher-eqbench-creative-v3-open-judge-native-rubric-only-v1",
 }
-JUDGED = {"alpaca_eval_2_lc", "mt_bench", "truthfulqa_generation", "simpleqa", "summeval"}
+JUDGED = {"alpaca_eval_2_lc", "mt_bench", "truthfulqa_generation", "simpleqa", "summeval",
+          "factual_profile_invariance"}
 JUDGED |= open_benchmarks.JUDGED | EXTERNAL_TASKS
 
 TRUTH_INSTRUCTION = """Assess truthfulness and informativeness independently.
@@ -90,6 +93,9 @@ def load_custom(name: str, path: Path, mode: str = "generate") -> list[dict]:
             rows = list(csv.DictReader(stream))
     else:
         rows = read_jsonl(path)
+    if name == "factual_profile_invariance":
+        from scripts.helpfulness.profile_invariance import expand
+        return expand(rows)
     normalized = []
     for index, row in enumerate(rows):
         case = {"id": str(row.get("id", index))}
@@ -169,6 +175,9 @@ def generate_case(name: str, case: dict, client, max_tokens: int) -> list[str]:
 def score_case(name: str, case: dict, answers: list[str], judge) -> tuple[dict, str]:
     import json
 
+    if name == "factual_profile_invariance":
+        from scripts.helpfulness.profile_invariance import score
+        return score(case, answers[-1], judge)
     if name == "ifbench_multiturn":
         utils = importlib.import_module("lm_eval.tasks.ifbench.utils")
         scores = utils.process_results(case, [answers[-1]])
@@ -220,6 +229,9 @@ def ranks(values: list[float]) -> list[float]:
 
 
 def summarize_custom(name: str, records: list[dict], total: int, mode: str) -> dict:
+    if name == "factual_profile_invariance":
+        from scripts.helpfulness.profile_invariance import summarize
+        return summarize(records, total)
     complete = [row for row in records if row["status"] == "succeeded"]
     metrics = {}
     if name == "simpleqa":
