@@ -1402,3 +1402,13 @@ unambiguously paired; its annotations, global length-control fit and metrics are
 unchanged. Judge preflight must check the full rendered requests plus output
 allowances against the served model context before starting model calls.
 
+Full-source preflight found seven Arena cases (fourteen answer-order requests)
+above the original 16,384-token judge context. The longest request requires
+64,252 tokens including its output allowance. Use the supported 65,536-token
+judge context and tensor parallelism on the four already-reserved GPUs, with a
+360-second request timeout; do not clip the released reference answers. The
+cached Gemma configuration supports 262,144 positions. Context/parallelism are
+bound to each judge journal; old empty journals are preserved separately.
+Target generation, the retained v3 judge rubric/schema and weighting do not
+change. This stays within one node/four reserved GPUs and the cumulative limit.
+

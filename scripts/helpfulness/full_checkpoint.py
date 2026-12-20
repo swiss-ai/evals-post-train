@@ -129,6 +129,12 @@ def cases(root, name):
     return result
 
 
+def judge_serving(args):
+    return {"max_model_len": getattr(args, "judge_max_model_len", 16384),
+            "tensor_parallel_size": getattr(args, "judge_tensor_parallel_size", 1),
+            "dtype": "bfloat16", "max_num_seqs": 8}
+
+
 def binding(args, manifest, selected):
     value = {"protocol": PROTOCOL, "bundle_sha256": sha(args.inputs / "manifest.json"),
              "benchmark": args.benchmark, "case_ids": [c["id"] for c in selected],
@@ -150,6 +156,7 @@ def binding(args, manifest, selected):
                 or not identity.get("public_repository_revision")):
             raise ValueError("Judge identity is not bound to endpoint/open revision/license")
         value["judge_identity"] = identity
+        value["judge_serving"] = judge_serving(args)
         source = args.generations / args.benchmark / f"shard-{args.shard_index}"
         generated_binding = read_json(source / "binding.json")
         if any(generated_binding.get(k) != value[k]
@@ -216,6 +223,7 @@ def record_runtime(args):
         "runner_sha256": sha(Path(__file__)),
         "native_client_sha256": sha(Path(teacher_smoke.__file__)),
         "native_generation_request_timeout_seconds": args.request_timeout,
+        "judge_serving": judge_serving(args) if args.action == "judge" else None,
         "runtime_staging_receipt_present": staging.exists(),
         "timeout_does_not_change_sampling_or_prompting": True,
     })
@@ -473,7 +481,7 @@ def judge(args, selected, checked):
     from openai import OpenAI
     teacher_smoke.wait_for_server(args.base_url, args.model, 1800)
     with OpenAI(base_url=args.base_url, api_key="allocation-local-no-auth",
-                max_retries=0, timeout=180) as sdk:
+                max_retries=0, timeout=args.request_timeout) as sdk:
         for index, sample in enumerate(samples):
             evidence = output / f"case-{index}-calls.jsonl"
             events = read_jsonl(evidence) if evidence.exists() else []
@@ -551,7 +559,8 @@ def alpaca(args, manifest):
             or identity["license"] != "Apache-2.0" or not identity["public_repository_revision"]):
         raise ValueError("Alpaca judge identity differs")
     checked = {"protocol": PROTOCOL, "bundle": sha(args.inputs / "manifest.json"),
-               "sources": bindings, "judge_identity": identity}
+               "sources": bindings, "judge_identity": identity,
+               "judge_serving": judge_serving(args)}
     args.output.mkdir(parents=True, exist_ok=True)
     if (args.output / "binding.json").exists() and read_json(args.output / "binding.json") != checked:
         raise ValueError("Alpaca native cache identity changed")
@@ -571,6 +580,7 @@ def alpaca(args, manifest):
         native.alpaca_aggregation(items, {
             "base_url": args.base_url, "model": args.model, "api_key_env": "FULL_JUDGE_KEY",
             "requests_per_minute": 0, "num_procs": 1, "max_retries": 0,
+            "timeout_seconds": getattr(args, "request_timeout", 180),
         }, args.output / "alpaca")
     return {"status": "succeeded", "selected": len(samples), "scored": len(valid),
             "model_failures": len(samples) - len(valid), "conditional_on_final_reply": len(valid) != len(samples),
@@ -593,6 +603,8 @@ def main():
     parser.add_argument("--max-model-len", type=int, choices=(16384,), default=16384)
     parser.add_argument("--max-tokens", type=int, choices=(2048,), default=2048)
     parser.add_argument("--request-timeout", type=int, choices=range(180, 601), default=180)
+    parser.add_argument("--judge-max-model-len", type=int, choices=(16384, 65536), default=16384)
+    parser.add_argument("--judge-tensor-parallel-size", type=int, choices=(1, 4), default=1)
     args = parser.parse_args()
     manifest = bundle(args.inputs)
     if args.action == "inventory":

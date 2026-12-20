@@ -134,6 +134,36 @@ class FullCheckpointTests(unittest.TestCase):
             self.assertTrue(result["global_native_lc_fit"])
             self.assertEqual(result["metrics"]["length_controlled_winrate"], 0.42)
 
+    def test_judge_context_or_parallelism_change_requires_new_bound_journal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = full.SimpleNamespace(
+                inputs=root, benchmark="arena_hard_v2", action="generate", model="target",
+                checkpoint=Path("checkpoint"), base_url="http://127.0.0.1:8000/v1",
+                max_tokens=2048, max_model_len=16384, shard_index=0, shard_count=1,
+                generations=root / "generations")
+            manifest = {"target_model": "target", "checkpoint": "checkpoint", "evaluator_commit": "source"}
+            write_json(root / "manifest.json", manifest)
+            selected = [{"id": "source-case"}]
+            with patch.object(full.teacher_smoke, "preflight", return_value={}):
+                source_binding = full.binding(args, manifest, selected)
+            source = args.generations / args.benchmark / "shard-0"
+            write_json(source / "binding.json", source_binding)
+            append_jsonl(source / "samples.jsonl", {"case": selected[0]})
+            write_json(root / "judge-identity.json", {
+                "served_model": "judge", "base_url": args.base_url, "license": "Apache-2.0",
+                "public_model": "google/gemma-open", "public_repository_revision": "pinned"})
+            args.action, args.model = "judge", "judge"
+            checked = full.binding(args, manifest, selected)
+            full.journal(root / "judge", checked, selected)
+            args.judge_max_model_len = 65536
+            with self.assertRaisesRegex(ValueError, "binding changed"):
+                full.journal(root / "judge", full.binding(args, manifest, selected), selected)
+            args.judge_max_model_len = 16384
+            args.judge_tensor_parallel_size = 4
+            with self.assertRaisesRegex(ValueError, "binding changed"):
+                full.journal(root / "judge", full.binding(args, manifest, selected), selected)
+
 
 if __name__ == "__main__":
     unittest.main()
