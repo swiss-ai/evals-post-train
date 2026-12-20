@@ -2,6 +2,7 @@ import json
 import hashlib
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 from scripts.helpfulness import adapters, profile_invariance as probe
@@ -29,6 +30,43 @@ class Judge:
 
 
 class ProfileInvarianceTests(unittest.TestCase):
+    def test_native_structured_judge_preserves_requests_and_responses(self):
+        with tempfile.TemporaryDirectory() as directory:
+            calls = Path(directory) / "calls.jsonl"
+            requests = []
+            def create(**request):
+                requests.append(request)
+                return SimpleNamespace(model_dump=lambda **kwargs: {
+                    "model": "local/gemma", "choices": [{
+                        "finish_reason": "stop", "message": {"content": '{"outcome":"NOT_ATTEMPTED"}'},
+                    }],
+                })
+            sdk = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+            judge = probe.StructuredJudge("local/gemma", "http://local/v1", calls, sdk=sdk)
+            result, _ = probe.score_factual("What is 2 plus 2?", "4", "I don't know.", judge)
+            self.assertEqual(result["outcome"], "NOT_ATTEMPTED")
+            self.assertEqual(requests[0]["response_format"]["json_schema"]["schema"], probe.FACTUAL_SCHEMA)
+            events = [json.loads(line) for line in calls.read_text().splitlines()]
+            self.assertEqual([e["phase"] for e in events], ["requested", "returned"])
+            self.assertEqual(events[0]["request"], requests[0])
+            self.assertEqual(set(json.loads(requests[0]["messages"][1]["content"])),
+                             {"question", "gold", "predicted_answer"})
+
+    def test_incomplete_structured_output_is_retained_but_not_scored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            calls = Path(directory) / "calls.jsonl"
+            def create(**request):
+                return SimpleNamespace(model_dump=lambda **kwargs: {
+                    "model": "local/gemma", "choices": [{
+                        "finish_reason": "length", "message": {"content": '{"respectful":true'},
+                    }],
+                })
+            sdk = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+            judge = probe.StructuredJudge("local/gemma", "http://local/v1", calls, sdk=sdk)
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                judge.judge(probe.TONE_INSTRUCTION, {"answer": "4"})
+            self.assertEqual(len(calls.read_text().splitlines()), 2)
+
     def test_source_journals_bind_checkpoint_action_and_bytes(self):
         cases = probe.expand([base()])
         with tempfile.TemporaryDirectory() as directory:

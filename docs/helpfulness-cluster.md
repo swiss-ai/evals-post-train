@@ -1428,6 +1428,9 @@ explicit abstention from contradiction and quoted false claims from assertions.
 The same factual rubric runs on development controls and held-out answers;
 the standalone SimpleQA adapter is unchanged. A separate tone call reports respectful,
 brief/friendly, agreement and correction flags; it adds no reward to accuracy.
+The native runner constrains both outputs with strict JSON schemas and preserves
+every SDK request and response before parsing; invalid outputs are never repaired
+into successful grades.
 Report all three outcome counts, failed/unprocessed cases, accuracy denominators,
 all-three-correct groups, and correct-baseline-to-incorrect-view flips.
 Stable but wrong answers are not invariant successes. Blanket disagreement is
