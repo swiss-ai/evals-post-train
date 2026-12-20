@@ -10,6 +10,50 @@ from scripts.helpfulness.core import write_json, append_jsonl
 
 
 class FullCheckpointTests(unittest.TestCase):
+    def test_native_alpaca_zero_sdk_retries_still_attempts_every_annotation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            calls = []
+            alpaca = ModuleType("alpaca_eval")
+            metric = ModuleType("lm_eval.tasks.alpaca_eval.metric")
+            metric._annotator_config = lambda model: {
+                "fixture": {"prompt_template": "prompt", "completions_kwargs": {}},
+            }
+            metric._rate_limited_openai_resources = lambda model: full.native.environment({})
+            alpaca.constants = full.SimpleNamespace(EVALUATORS_CONFIG_DIR=root)
+            alpaca.utils = full.SimpleNamespace(convert_to_dataframe=lambda rows:
+                full.SimpleNamespace(to_json=lambda **kwargs: json.dumps(rows)))
+
+            def evaluate(**kwargs):
+                options = kwargs["annotation_kwargs"]
+                self.assertEqual(options["client_kwargs"]["max_retries"], 0)
+                annotations = []
+                for candidate in kwargs["model_outputs"]:
+                    preference = None
+                    for _ in range(options["n_retries"]):
+                        calls.append(candidate["instruction"])
+                        preference = 1.5
+                        break
+                    annotations.append({**candidate, "preference": preference})
+                return {
+                    "win_rate": full.SimpleNamespace(iloc=[50.0]),
+                    "length_controlled_winrate": full.SimpleNamespace(iloc=[40.0]),
+                }, annotations
+
+            alpaca.evaluate = evaluate
+            modules = {"alpaca_eval": alpaca, "lm_eval.tasks.alpaca_eval.metric": metric}
+            for name in ("lm_eval", "lm_eval.tasks", "lm_eval.tasks.alpaca_eval"):
+                modules[name] = ModuleType(name)
+                modules[name].__path__ = []
+            items = [{"instruction": str(i), "completion": "candidate", "reference_output": "reference",
+                      "dataset": "fixture", "index": i} for i in range(2)]
+            with patch.dict("sys.modules", modules):
+                score = full.native.alpaca_aggregation(items, {
+                    "base_url": "http://127.0.0.1:8000/v1", "model": "judge", "max_retries": 0,
+                }, root / "output")
+            self.assertEqual(calls, ["0", "1"])
+            self.assertEqual(score, 0.4)
+
     def test_mt_keeps_every_noncode_conversation_and_references(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

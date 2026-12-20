@@ -538,7 +538,7 @@ class NativeIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, LocalAPI([], responses) as api:
             judge = {
                 "base_url": api.url, "model": "local/judge", "requests_per_minute": 0,
-                "api_key_env": "TEST_NATIVE_JUDGE_KEY",
+                "api_key_env": "TEST_NATIVE_JUDGE_KEY", "max_retries": 0,
             }
             with (
                 patch.dict(os.environ, {"TEST_NATIVE_JUDGE_KEY": "synthetic-test-key"}),

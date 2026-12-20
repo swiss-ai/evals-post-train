@@ -1399,7 +1399,11 @@ without pretending older generations were produced by newer code.
 
 The native Alpaca helper uses one process so its raw request/response journal is
 unambiguously paired; its annotations, global length-control fit and metrics are
-unchanged. Judge preflight must check the full rendered requests plus output
+unchanged. AlpacaEval's `n_retries` counts total attempts, not SDK retries:
+zero SDK retries still requires one annotation attempt. A zero-attempt setting
+produces empty completions without calling the model; these must never enter a
+reported win rate. Preserve failed caches separately before a corrected retry.
+Judge preflight must check the full rendered requests plus output
 allowances against the served model context before starting model calls.
 
 Full-source preflight found seven Arena cases (fourteen answer-order requests)

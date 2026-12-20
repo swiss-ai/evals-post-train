@@ -225,7 +225,8 @@ def alpaca_aggregation(
             precomputed_leaderboard=None, is_cache_leaderboard=False,
             caching_path=str(output / "cache.json"),
             annotation_kwargs={
-                "n_retries": judge.get("max_retries", 3),
+                # AlpacaEval counts total attempts, unlike the SDK's retry count.
+                "n_retries": max(1, judge.get("max_retries", 3)),
                 "client_kwargs": {
                     "max_retries": judge.get("max_retries", 3),
                     "timeout": judge.get("timeout_seconds", 180),
