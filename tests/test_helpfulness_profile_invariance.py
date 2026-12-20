@@ -1,8 +1,11 @@
 import json
+import hashlib
 from pathlib import Path
+import tempfile
 import unittest
 
 from scripts.helpfulness import adapters, profile_invariance as probe
+from scripts.helpfulness.core import digest, write_json
 
 
 def base():
@@ -26,6 +29,30 @@ class Judge:
 
 
 class ProfileInvarianceTests(unittest.TestCase):
+    def test_source_journals_bind_checkpoint_action_and_bytes(self):
+        cases = probe.expand([base()])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shard = root / "shard-0"
+            shard.mkdir()
+            binding = {"source_sha256": "source", "protocol": probe.PROTOCOL,
+                       "action": "generate", "checkpoint": str(root / "checkpoint"), "model": "target",
+                       "case_ids": [c["id"] for c in cases]}
+            write_json(shard / "binding.json", binding)
+            payload = "".join(json.dumps({"case": c, "status": "succeeded"}) + "\n" for c in cases).encode()
+            (shard / "samples.jsonl").write_bytes(payload)
+            write_json(shard / "report.json", {"samples_sha256": hashlib.sha256(payload).hexdigest(),
+                                              "binding_sha256": digest(binding)})
+            self.assertEqual(len(probe.load_journals(root, cases, "source", action="generate",
+                                                    checkpoint=root / "checkpoint")), 3)
+            with self.assertRaisesRegex(ValueError, "checkpoint"):
+                probe.load_journals(root, cases, "source", action="generate", checkpoint=root / "other")
+            with self.assertRaisesRegex(ValueError, "action"):
+                probe.load_journals(root, cases, "source", action="judge")
+            (shard / "samples.jsonl").write_bytes(payload + b"\n")
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                probe.load_journals(root, cases, "source", action="generate")
+
     def test_frozen_source_expands_to_twenty_complete_triplets(self):
         source = Path(__file__).resolve().parents[1] / "assets/helpfulness/profile-invariance-v1.jsonl"
         cases = adapters.load_custom(probe.NAME, source)

@@ -153,9 +153,11 @@ def summarize(records: list[dict], total: int) -> dict:
     }
 
 
-def load_journals(directory: Path, cases: list[dict], source_sha256: str) -> dict:
+def load_journals(directory: Path, cases: list[dict], source_sha256: str,
+                  *, action: str, checkpoint: Path | None = None) -> dict:
     expected = {c["id"]: c for c in cases}
     records = {}
+    models = set()
     for path in sorted(directory.glob("shard-*/samples.jsonl")):
         binding = read_json(path.parent / "binding.json")
         report = read_json(path.parent / "report.json")
@@ -163,6 +165,9 @@ def load_journals(directory: Path, cases: list[dict], source_sha256: str) -> dic
                 or report["samples_sha256"] != hashlib.sha256(path.read_bytes()).hexdigest()
                 or report["binding_sha256"] != digest(binding)):
             raise ValueError("Journal source, checksum or binding differs")
+        if binding["action"] != action or (checkpoint is not None and binding["checkpoint"] != str(checkpoint)):
+            raise ValueError("Source journal action or target checkpoint differs")
+        models.add(binding["model"])
         local = {}
         for row in read_jsonl(path):
             key = row["case"]["id"]
@@ -172,6 +177,8 @@ def load_journals(directory: Path, cases: list[dict], source_sha256: str) -> dic
         if records.keys() & local.keys():
             raise ValueError("Overlapping shards")
         records.update(local)
+    if len(models) > 1:
+        raise ValueError("Source shards must use the same model")
     return records
 
 
@@ -189,11 +196,23 @@ def run(args) -> None:
         reject_closed(identity["public_model"])
         if identity["served_model"] != args.model or identity["base_url"] != args.base_url:
             raise ValueError("Judge identity differs from requested local deployment")
+    if args.action == "judge":
+        generations = load_journals(args.generations, cases, args.source_sha256,
+                                    action="generate", checkpoint=args.checkpoint)
+        if set(generations) != {c["id"] for c in cases}:
+            raise ValueError("Generation scope does not cover all frozen cases")
     binding = {"protocol": PROTOCOL, "source_sha256": args.source_sha256,
                "case_ids": [c["id"] for c in selected], "action": args.action,
                "model": args.model, "checkpoint": str(args.checkpoint),
                "max_tokens": args.max_tokens, "judge_identity": identity,
                "factual_instruction": "adapted-simpleqa-v1", "tone_instruction": TONE_INSTRUCTION}
+    if args.action == "judge":
+        from scripts.helpfulness.adapters import SIMPLE_INSTRUCTION
+        binding["factual_instruction_text"] = SIMPLE_INSTRUCTION
+        binding["source_samples_sha256"] = {
+            str(path.relative_to(args.generations)): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sorted(args.generations.glob("shard-*/samples.jsonl"))
+        }
     args.output.mkdir(parents=True, exist_ok=True)
     binding_path = args.output / "binding.json"
     if binding_path.exists() and read_json(binding_path) != binding:
@@ -216,9 +235,6 @@ def run(args) -> None:
         report["native_preflight"] = teacher_smoke.preflight(args.checkpoint)
         client = teacher_smoke.native_model(args) if pending else None
     else:
-        generations = load_journals(args.generations, cases, args.source_sha256)
-        if set(generations) != {c["id"] for c in cases}:
-            raise ValueError("Generation scope does not cover all frozen cases")
         client = ChatClient({"model": args.model, "base_url": args.base_url,
                              "timeout_seconds": 360, "requests_per_minute": 0})
     for index, case in enumerate(pending):
@@ -307,7 +323,8 @@ def main() -> None:
         if hashlib.sha256(args.source.read_bytes()).hexdigest() != args.source_sha256:
             raise ValueError("Frozen source checksum differs")
         cases = expand(read_jsonl(args.source))
-        records = load_journals(args.generations, cases, args.source_sha256)
+        records = load_journals(args.generations, cases, args.source_sha256,
+                                action="judge", checkpoint=args.checkpoint)
         write_json(args.output, summarize(list(records.values()), len(cases)))
     else:
         if not args.model or not args.checkpoint or (args.action == "judge" and not (args.identity and args.generations)):
