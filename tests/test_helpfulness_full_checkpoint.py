@@ -118,6 +118,7 @@ class FullCheckpointTests(unittest.TestCase):
 
             def aggregate(items, config, output):
                 self.assertEqual([i["index"] for i in items], list(range(4)))
+                self.assertEqual(config["num_procs"], 1)
                 write_json(output / "validated_metrics.json", {"length_controlled_winrate": 0.42})
 
             with (patch.object(full, "cases", return_value=selected),

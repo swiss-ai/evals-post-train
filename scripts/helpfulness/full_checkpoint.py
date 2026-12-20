@@ -570,7 +570,7 @@ def alpaca(args, manifest):
                                           args.model, benchmark_pilot.judge_messages(valid))):
         native.alpaca_aggregation(items, {
             "base_url": args.base_url, "model": args.model, "api_key_env": "FULL_JUDGE_KEY",
-            "requests_per_minute": 0, "num_procs": 8, "max_retries": 0,
+            "requests_per_minute": 0, "num_procs": 1, "max_retries": 0,
         }, args.output / "alpaca")
     return {"status": "succeeded", "selected": len(samples), "scored": len(valid),
             "model_failures": len(samples) - len(valid), "conditional_on_final_reply": len(valid) != len(samples),

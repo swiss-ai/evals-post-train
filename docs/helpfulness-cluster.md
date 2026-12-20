@@ -1397,3 +1397,8 @@ append-only runtime receipts separately identify each deployed implementation
 commit, source hashes and timeout. This permits diagnosed descendant fixes
 without pretending older generations were produced by newer code.
 
+The native Alpaca helper uses one process so its raw request/response journal is
+unambiguously paired; its annotations, global length-control fit and metrics are
+unchanged. Judge preflight must check the full rendered requests plus output
+allowances against the served model context before starting model calls.
+
