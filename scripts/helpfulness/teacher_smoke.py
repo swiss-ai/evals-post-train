@@ -152,7 +152,8 @@ def native_model(args):
         base_url=args.base_url + "/completions", model=args.model,
         tokenizer=str(args.checkpoint), max_model_len=args.max_model_len,
         max_length=args.max_model_len, max_gen_toks=args.max_tokens,
-        num_concurrent=1, batch_size=1, max_retries=1, timeout=180,
+        num_concurrent=1, batch_size=1, max_retries=1,
+        timeout=getattr(args, "request_timeout", 180),
         reasoning_effort="low", log_native="full",
     )
 

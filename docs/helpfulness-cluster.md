@@ -1384,3 +1384,16 @@ repeat uncertain submissions, expand the limits, download models, call closed
 models, or alter anyone else's jobs. Runtime launchers and private data/results
 stay in the owned run directory, not in the repository.
 
+The initial full-data target allocation completed six families but stopped three
+Arena generation workers: two 180-second transport read timeouts, and one native
+parse failure (the server returned text but the native client did not accept a
+final reply). The full-run diagnostic runner retains verified native parse
+failures as **unscored failures**, never extracts/repairs their text or treats
+them as successful answers. A resumed allocation can use a longer transport
+timeout without changing prompt rendering, token budgets or sampling. Completed
+case journals are reused after source/model/metadata and checksum validation.
+The immutable bundle's original evaluator commit identifies the contract;
+append-only runtime receipts separately identify each deployed implementation
+commit, source hashes and timeout. This permits diagnosed descendant fixes
+without pretending older generations were produced by newer code.
+

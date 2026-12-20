@@ -1,8 +1,9 @@
 import json
 from pathlib import Path
 import tempfile
+from types import ModuleType
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from scripts.helpfulness import full_checkpoint as full
 from scripts.helpfulness.core import write_json, append_jsonl
@@ -31,6 +32,39 @@ class FullCheckpointTests(unittest.TestCase):
     def test_unverified_no_final_is_not_an_infrastructure_failure_score(self):
         with self.assertRaisesRegex(ValueError, "Unverified"):
             full.validate_sample({"status": "model_no_final_reply", "answer": "", "generation_info": {}})
+
+    def test_native_parse_failure_stays_unscored_and_does_not_abort_coverage(self):
+        info = {flag: 0 for flag in full.teacher_smoke.FAILURE_FLAGS}
+        info.update(generation_parse_failed=1, apertus2_output="unparsed native response")
+        sample = {"case": {"id": "source"}, "answer": "", "generation_info": info,
+                  "status": "native_parse_failure"}
+        self.assertEqual(full.generation_outcome(sample), "native_parse_failure")
+        full.validate_sample(sample)
+        args = full.SimpleNamespace(inputs=Path("unused"), benchmark="arena_hard_v2", model="judge")
+        self.assertEqual(full.plans(args, sample), ([], None))
+        result = full.replay_case(args, sample, [])
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["error"], "native_parse_failure")
+        self.assertEqual(result["scores"], {})
+        info["generation_request_failed"] = 1
+        with self.assertRaises(ValueError):
+            full.generation_outcome(sample)
+
+    def test_transport_timeout_changes_without_changing_model_decoding(self):
+        module = ModuleType("lm_eval.models.apertus2")
+        module.Apertus2Completions = Mock()
+        args = full.SimpleNamespace(
+            base_url="http://127.0.0.1:8000/v1", model="ifgym__step621_20261117",
+            checkpoint=Path("checkpoint"), max_model_len=16384, max_tokens=2048,
+            request_timeout=360,
+        )
+        with patch.dict("sys.modules", {"lm_eval.models.apertus2": module}):
+            full.teacher_smoke.native_model(args)
+        config = module.Apertus2Completions.call_args.kwargs
+        self.assertEqual(config["timeout"], 360)
+        self.assertEqual(config["max_gen_toks"], 2048)
+        self.assertEqual(config["reasoning_effort"], "low")
+        self.assertEqual(config["max_retries"], 1)
 
     def test_resume_rejects_changed_binding_without_overwriting(self):
         with tempfile.TemporaryDirectory() as directory:

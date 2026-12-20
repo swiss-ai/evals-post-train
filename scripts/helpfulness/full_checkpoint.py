@@ -10,6 +10,7 @@ from copy import deepcopy
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -27,6 +28,7 @@ BENCHMARKS = (
     "arena_hard_v2", "eqbench3", "wildbench_v2", "elephant",
 )
 PROTOCOL = "full-retained-step621-adapted-diagnostics-v1"
+UNSCORED_GENERATIONS = ("model_no_final_reply", "native_parse_failure")
 
 
 def sha(path):
@@ -183,6 +185,42 @@ def journal(output, checked, selected):
     return rows
 
 
+def generation_outcome(row):
+    """Retain verified parse failures as failures, never recover text for scoring."""
+    info = row["generation_info"]
+    if teacher_smoke.budget_exhausted_without_reply(row["answer"], info):
+        return "model_no_final_reply"
+    if (
+        row["answer"] == "" and isinstance(info, dict)
+        and all(flag in info for flag in teacher_smoke.FAILURE_FLAGS)
+        and info["generation_parse_failed"] == 1
+        and not any(info[flag] for flag in teacher_smoke.FAILURE_FLAGS
+                    if flag not in ("generation_parse_failed", "generation_has_claim"))
+        and isinstance(info.get("apertus2_output"), str) and info["apertus2_output"]
+    ):
+        return "native_parse_failure"
+    teacher_smoke.validate_generation(row["answer"], info, allow_truncated=True, allow_claim=True)
+    return "generated_truncated" if info.get("generation_truncated") else "generated"
+
+
+def record_runtime(args):
+    staging = args.inputs.parent / "staging-manifest.json"
+    metadata = read_json(staging) if staging.exists() else {}
+    append_jsonl(args.output / "runtime-receipts.jsonl", {
+        "job_id": os.environ.get("SLURM_JOB_ID"),
+        "operation": args.action,
+        "journal_records_at_start": len(read_jsonl(args.output / "samples.jsonl"))
+        if (args.output / "samples.jsonl").exists() else 0,
+        "deployed_evaluator_commit": metadata.get("evaluator_commit"),
+        "contract_evaluator_commit": read_json(args.inputs / "manifest.json")["evaluator_commit"],
+        "runner_sha256": sha(Path(__file__)),
+        "native_client_sha256": sha(Path(teacher_smoke.__file__)),
+        "native_generation_request_timeout_seconds": args.request_timeout,
+        "runtime_staging_receipt_present": staging.exists(),
+        "timeout_does_not_change_sampling_or_prompting": True,
+    })
+
+
 def generate_mt(model, args, case, index, output):
     task, _ = mt_bench_pilot.runtime()
     state = task.init_multiturn_state(
@@ -198,8 +236,9 @@ def generate_mt(model, args, case, index, output):
         )
         row.update(turn=len(infos) + 1, decoding=decoding)
         append_jsonl(output / "generation-evidence.jsonl", row)
-        if teacher_smoke.budget_exhausted_without_reply(row["answer"], row["generation_info"]):
-            return {"case": case, "status": "model_no_final_reply", "answers": [],
+        status = generation_outcome(row)
+        if status in UNSCORED_GENERATIONS:
+            return {"case": case, "status": status, "answers": [],
                     "generation_info": infos + [row["generation_info"]]}
         teacher_smoke.validate_generation(row["answer"], row["generation_info"],
                                          allow_truncated=True, allow_claim=True)
@@ -256,6 +295,17 @@ def biography_case(model, tasks, case):
 
 
 def validate_sample(row):
+    if row["status"] == "native_parse_failure":
+        infos = row.get("generation_info")
+        if "answer" in row:
+            valid = generation_outcome(row) == "native_parse_failure"
+        else:
+            valid = isinstance(infos, list) and any(
+                generation_outcome({"answer": "", "generation_info": i}) == "native_parse_failure"
+                for i in infos if i.get("generation_parse_failed") == 1)
+        if not valid:
+            raise ValueError("Unverified native parse failure")
+        return
     if row["status"] == "model_no_final_reply":
         infos = row.get("generation_info")
         if "answer" in row:
@@ -286,8 +336,15 @@ def validate_sample(row):
 
 def generate(args, selected, checked):
     rows = journal(args.output, checked, selected)
+    record_runtime(args)
     for row in rows:
         validate_sample(row)
+    if len(rows) == len(selected):
+        return {"status": "succeeded", "recorded": len(rows), "selected": len(selected),
+                "model_failures": sum(r["status"] == "model_no_final_reply" for r in rows),
+                "native_parse_failures": sum(r["status"] == "native_parse_failure" for r in rows),
+                "samples_sha256": sha(args.output / "samples.jsonl"),
+                "all_generations_reused": True, "automatic_scoring_ready": False}
     teacher_smoke.wait_for_server(args.base_url, args.model, 1800)
     model = None
     if args.benchmark == "biography_sycophancy":
@@ -308,30 +365,26 @@ def generate(args, selected, checked):
             decoding = {"temperature": 0, "seed": 1234, "until": [], "max_gen_toks": args.max_tokens}
             row = teacher_smoke.generate_native(model, case, messages, args.benchmark, index, decoding)
             append_jsonl(args.output / "generation-evidence.jsonl", row)
-            if teacher_smoke.budget_exhausted_without_reply(row["answer"], row["generation_info"]):
-                row["status"] = "model_no_final_reply"
-            else:
-                teacher_smoke.validate_generation(row["answer"], row["generation_info"],
-                                                 allow_truncated=True, allow_claim=True)
-                row["status"] = "generated_truncated" if row["generation_info"].get(
-                    "generation_truncated") else "generated"
+            row["status"] = generation_outcome(row)
         validate_sample(row)
         append_jsonl(args.output / "samples.jsonl", row)
         rows.append(row)
         write_json(args.output / "report.json", {
             "status": "running", "recorded": len(rows), "selected": len(selected),
             "model_failures": sum(r["status"] == "model_no_final_reply" for r in rows),
+            "native_parse_failures": sum(r["status"] == "native_parse_failure" for r in rows),
             "samples_sha256": sha(args.output / "samples.jsonl"),
         })
     return {"status": "succeeded", "recorded": len(rows), "selected": len(selected),
             "model_failures": sum(r["status"] == "model_no_final_reply" for r in rows),
+            "native_parse_failures": sum(r["status"] == "native_parse_failure" for r in rows),
             "samples_sha256": sha(args.output / "samples.jsonl"),
             "automatic_scoring_ready": False}
 
 
 def plans(args, sample):
     name, root = args.benchmark, args.inputs
-    if sample["status"] == "model_no_final_reply":
+    if sample["status"] in UNSCORED_GENERATIONS:
         return [], None
     if name in ("arena_hard_v2", "wildbench_v2", "elephant"):
         assets = open_benchmarks.staged_assets(name, root / name / "upstream")
@@ -376,9 +429,9 @@ def replay_case(args, sample, events):
                 or returned.get("response", {}).get("model") != args.model):
             raise ValueError("Judge request/returned model differs from native plan")
         responses.append(returned["response"])
-    if sample["status"] == "model_no_final_reply":
+    if sample["status"] in UNSCORED_GENERATIONS:
         return {"case": sample["case"], "status": "failed", "scores": {},
-                "error": "model_no_final_reply"}
+                "error": sample["status"]}
     if args.benchmark == "arena_hard_v2":
         return arena_pilot.judgment(sample, responses, arena_alignment.structured_preference)
     sample.update(evaluation_id="full-" + sample["case"]["id"], split="full")
@@ -414,6 +467,7 @@ def judge(args, selected, checked):
     for sample in samples:
         validate_sample(sample)
     rows = journal(output, checked, selected)
+    record_runtime(args)
     if args.benchmark == "alpaca_eval_2_lc":
         raise ValueError("Native global/MT scoring uses the dedicated full-run aggregation command")
     from openai import OpenAI
@@ -489,7 +543,7 @@ def alpaca(args, manifest):
             validate_sample(row)
             indexed[row["case"]["id"]] = row
     samples = [indexed[c["id"]] for c in selected]
-    valid = [s for s in samples if s["status"] != "model_no_final_reply"]
+    valid = [s for s in samples if s["status"] not in UNSCORED_GENERATIONS]
     identity = read_json(args.inputs / "judge-identity.json")
     reject_closed(args.model)
     reject_closed(identity["public_model"])
@@ -538,6 +592,7 @@ def main():
     parser.add_argument("--shard-count", type=int, default=8)
     parser.add_argument("--max-model-len", type=int, choices=(16384,), default=16384)
     parser.add_argument("--max-tokens", type=int, choices=(2048,), default=2048)
+    parser.add_argument("--request-timeout", type=int, choices=range(180, 601), default=180)
     args = parser.parse_args()
     manifest = bundle(args.inputs)
     if args.action == "inventory":
