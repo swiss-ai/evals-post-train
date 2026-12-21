@@ -1,19 +1,20 @@
-import ast
 import json
 import os
-import shlex
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+
+from scripts.lm_eval_harness import job_settings
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # Launcher inputs a caller's shell may export; the dry runs start without them.
 _LAUNCH_INPUTS = {
-    "TOKENIZER", "MAX_LENGTH", "BOS", "CHAT_FORMAT", "PREFILL_MODE", "EVAL_PREBUILT_ENV",
-    "LM_EVAL_BACKEND", "LM_EVAL_HARNESS_BRANCH", "API_CHAT_ENDPOINT", "ENABLE_THINKING",
+    "TOKENIZER", "MAX_LENGTH", "BOS", "CHAT_FORMAT", "PREFILL_MODE", "ANSWER_FRAME", "EVAL_PREBUILT_ENV",
+    "LM_EVAL_HARNESS_BRANCH", "LM_EVAL_HARNESS_REPO", "EVAL_ENV_CACHE_ROOT", "API_CHAT_ENDPOINT", "ENABLE_THINKING",
+    "EVAL_INLINE_SLURM",
 }
 ENV = {key: value for key, value in os.environ.items() if key not in _LAUNCH_INPUTS}
 
@@ -25,7 +26,7 @@ def _dry_run(*arguments: str) -> str:
                 "bash",
                 "scripts/lm_eval_harness/launch_evaluations.sh",
                 *arguments,
-                "--logs-root",
+                "--artifacts-dir",
                 tmp,
                 "--debug",
             ],
@@ -46,7 +47,7 @@ def _prebuilt_dry_run(*arguments: str, **extra_env: str) -> tuple[subprocess.Com
                 "bash",
                 "scripts/lm_eval_harness/launch_evaluations.sh",
                 *arguments,
-                "--logs-root",
+                "--artifacts-dir",
                 tmp,
                 "--debug",
             ],
@@ -63,7 +64,7 @@ def _prebuilt_dry_run(*arguments: str, **extra_env: str) -> tuple[subprocess.Com
 
 
 def _launch(*arguments: str, **env: str) -> subprocess.CompletedProcess:
-    """A dry run that may fail; the caller passes --logs-root."""
+    """A dry run that may fail; the caller passes --artifacts-dir."""
     return subprocess.run(
         ["bash", "scripts/lm_eval_harness/launch_evaluations.sh", *arguments, "--debug"],
         cwd=REPO_ROOT,
@@ -71,6 +72,12 @@ def _launch(*arguments: str, **env: str) -> subprocess.CompletedProcess:
         text=True,
         capture_output=True,
     )
+
+
+# The launcher needs an endpoint and a served name.
+OPENAI_ARGS = (
+    "--api-base-url", "http://localhost:8000", "--api-model-name", "test-model",
+)
 
 
 def _harness_pin() -> str:
@@ -92,78 +99,65 @@ def _function(name: str) -> str:
     return SBATCH[start: SBATCH.index("\n}\n", start) + 3]
 
 
-def _chat_format(**env: str) -> subprocess.CompletedProcess:
-    """run_lm_eval.sbatch's CHAT_FORMAT checks for an apertus2 openai run, run on their own."""
-    start = SBATCH.index("CHAT_FORMAT=${CHAT_FORMAT:-template}")
-    script = "set -e\n" + _function("die") + SBATCH[start: SBATCH.index("esac\n", start) + 5]
-    base = {
-        "PATH": os.environ["PATH"], "CHAT_FORMAT": "apertus2", "LM_EVAL_BACKEND": "openai",
-        "APPLY_CHAT_TEMPLATE": "true", "MAX_LENGTH": "65536", "ENABLE_THINKING_EXPLICIT": "0",
-        "AUTODETECT_THINK_TOKENS": "False", "TOKENIZER": "/ckpt",
-    }
-    return subprocess.run(["bash", "-c", script], env=base | env, capture_output=True, text=True)
-
-
 def _gen_kwargs(**env: str) -> str:
-    """run_lm_eval.sbatch's --gen_kwargs for this environment (its GEN_KWARGS block)."""
-    block = SBATCH[SBATCH.index('GEN_KWARGS=""'): SBATCH.index('MAX_BATCH_SIZE=${MAX_BATCH_SIZE:-""}')]
-    script = "set -e\n" + block + '\nprintf "%s" "$GEN_KWARGS" >&2\n'
-    base = {"PATH": os.environ["PATH"], "ENABLE_THINKING": "False", "REASONING_EFFORT": "", "MAX_NEW_TOKENS": "32768"}
-    done = subprocess.run(["bash", "-c", script], env=base | env, capture_output=True, text=True, check=True)
-    return done.stderr
-
-
-def _openai_model(**env: str) -> subprocess.CompletedProcess:
-    """run_lm_eval.sbatch's openai backend branch and context mapping, run on their own; the
-    last stdout line is the harness model and its --model_args."""
-    branch = SBATCH[SBATCH.index('elif [[ $LM_EVAL_BACKEND == "openai" ]]; then'):
-                    SBATCH.index('else\n    die "Unsupported LM_EVAL_BACKEND')]
-    mapping = SBATCH[SBATCH.index('if [[ -n "$BACKEND_MAX_LENGTH" ]]; then'):
-                     SBATCH.index('echo "Using lm-evaluation-harness:')]
-    script = ("set -e\n" + _function("die") + _function("_norm_bool") + "if false; then :\n" + branch + "fi\n"
-              + mapping + 'printf "\\n%s %s%s" "$API_LM_EVAL_MODEL" "$COMMON_MODEL_ARGS" "$CHAT_TEMPLATE_ARGS"\n')
-    base = {
-        "PATH": os.environ["PATH"], "LM_EVAL_BACKEND": "openai", "CHAT_FORMAT": "template",
-        "APPLY_CHAT_TEMPLATE": "true", "API_BASE_URL": "http://host:8000", "API_MODEL_NAME": "m",
-        "API_NUM_CONCURRENT": "8", "API_MAX_RETRIES": "3", "API_REQUEST_TIMEOUT": "3600",
-        "TOKENIZER": "/ckpt", "BS": "1", "BOS": "false", "THINK_ARGS": "", "ENABLE_THINKING": "False",
-        "ENABLE_THINKING_EXPLICIT": "0", "THINKING_DEFAULT_MODEL_ARG": ",max_gen_toks=32768",
-        "MAX_LENGTH": "65536", "BACKEND_MAX_LENGTH": "65536", "PREFILL_MODE": "after_think",
-        "REASONING_EFFORT": "medium", "CHAT_TEMPLATE_ARGS": " 'chat_template_args={...}'",
-    }
-    return subprocess.run(["bash", "-c", script], env=base | env, capture_output=True, text=True)
+    """The --gen_kwargs of a run with this environment (scripts/lm_eval_harness/job_settings.py)."""
+    base = {"MODEL": "m", "API_BASE_URL": "http://host:8000", "TOKENIZER": "/ckpt", "MAX_LENGTH": "65536",
+            "MAX_NEW_TOKENS": "32768"}
+    outputs, _ = job_settings.build({**base, **env})
+    return outputs["GEN_KWARGS"]
 
 
 class LaunchFlowTests(unittest.TestCase):
-    def test_omitted_mode_defaults_to_posttrain(self) -> None:
-        output = _dry_run("--model", "test/model")
-        self.assertIn("Mode:   posttrain", output)
+    def test_mode_is_required_and_only_single_and_custom_exist(self) -> None:
+        for arguments, message in ((["--model", "test/model"], "a mode is required"),
+                                   (["posttrain", "--model", "test/model"], "invalid mode 'posttrain'")):
+            completed = _launch(*arguments)
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertIn(message, completed.stdout + completed.stderr)
 
-    def test_openai_backend_selects_cpu_only_sbatch_wrapper(self) -> None:
+    def test_the_endpoints_key_is_the_eval_jobs_before_one_of_secrets_env(self) -> None:
+        start = SBATCH.index('OPENAI_API_KEY="${OPENAI_API_KEY:-${EVAL_ENDPOINT_KEY:-}}"')
+        end = SBATCH.index("\n", SBATCH.index("export OPENAI_API_KEY=", start))
+        with tempfile.TemporaryDirectory() as tmp:
+            common = Path(tmp) / "scripts" / "common"
+            common.mkdir(parents=True)
+            (common / "secrets.sh").write_text((REPO_ROOT / "scripts" / "common" / "secrets.sh").read_text())
+            (common.parent / "secrets.env").write_text("OPENAI_API_KEY=from-file\nCSCS_SERVING_API=cscs\n")
+            script = SBATCH[start:end] + '\necho "$OPENAI_API_KEY"'
+            for env, key in (({"EVAL_ENDPOINT_KEY": "local"}, "local"),
+                             ({"EVAL_ENDPOINT_KEY": "local", "OPENAI_API_KEY": "exported"}, "exported"),
+                             ({}, "from-file")):
+                with self.subTest(env=env):
+                    done = subprocess.run(["bash", "-euc", script], cwd=tmp, capture_output=True, text=True, check=True,
+                                          env={"PATH": "/usr/bin:/bin", **env})
+                    self.assertEqual(done.stdout.strip(), key)
+
+    def test_lm_eval_runs_in_a_cpu_only_job(self) -> None:
         output = _dry_run(
             "single",
             "--task",
             "hellaswag",
-            "--backend",
-            "openai",
             "--api-base-url",
             "http://localhost:8000",
             "--api-model-name",
             "test-model",
         )
-        self.assertIn("scripts/lm_eval_harness/run_lm_eval_api.sbatch test-model test-model", output)
-        self.assertNotIn("scripts/lm_eval_harness/run_lm_eval.sbatch test-model test-model", output)
-        wrapper = (REPO_ROOT / "scripts/lm_eval_harness/run_lm_eval_api.sbatch").read_text()
-        self.assertNotIn("#SBATCH --gres", wrapper)
-        self.assertNotIn("#SBATCH --exclusive", wrapper)
+        self.assertIn("scripts/lm_eval_harness/run_lm_eval.sbatch test-model test-model", output)
+        self.assertNotIn("#SBATCH --gres", SBATCH)
+        self.assertNotIn("#SBATCH --exclusive", SBATCH)
+
+    def test_the_backend_flags_are_gone(self) -> None:
+        for flag in (("--backend", "openai"), ("--megatron-iter", "4000000"), ("--script", "models.sh")):
+            with self.subTest(flag=flag[0]), tempfile.TemporaryDirectory() as tmp:
+                completed = _launch("single", "--task", "hellaswag", *OPENAI_ARGS, *flag, "--artifacts-dir", tmp)
+                self.assertNotEqual(completed.returncode, 0)
+                self.assertIn("Unknown option", completed.stdout + completed.stderr)
 
     def test_trust_remote_code_flag_is_accepted(self) -> None:
         output = _dry_run(
             "single",
             "--task",
             "hellaswag",
-            "--backend",
-            "openai",
             "--api-base-url",
             "http://localhost:8000",
             "--api-model-name",
@@ -172,26 +166,23 @@ class LaunchFlowTests(unittest.TestCase):
         )
         self.assertNotIn("Unknown option", output)
 
-    def test_trust_remote_code_reaches_the_model_args(self) -> None:
-        # Runs run_lm_eval.sbatch's own block, so the test follows the script.
-        sbatch = (REPO_ROOT / "scripts/lm_eval_harness/run_lm_eval.sbatch").read_text()
-        start = sbatch.index("# Opt-in, for models whose tokenizer is custom code")
-        block = sbatch[start: sbatch.index("HARNESS_EVAL_DIR=", start)]
+    def test_orchestrator_records_bos_by_client_as_applied(self) -> None:
+        orchestrator = (REPO_ROOT / "scripts/lm_eval_harness/evaluation_orchestrator.sh").read_text()
+        func = orchestrator[
+            orchestrator.index("_eval_resolved_bos_by_client() {"): orchestrator.index("_eval_create_run_config() {")
+        ]
 
-        def run(backend: str, flag: str) -> subprocess.CompletedProcess:
-            script = (
-                'die() { echo "DIE: $*"; exit 1; }\n'
-                f'LM_EVAL_BACKEND={backend}; TRUST_REMOTE_CODE={flag}; COMMON_MODEL_ARGS="model=m"\n'
-                f'{block}\necho "ARGS=$COMMON_MODEL_ARGS"\n'
-            )
-            return subprocess.run(["bash", "-c", script], text=True, capture_output=True)
+        def recorded(**env: str) -> str:
+            exports = "".join(f"export {k}={v}\n" for k, v in env.items())
+            script = f"set -euo pipefail\n{exports}{func}\n_eval_resolved_bos_by_client\n"
+            return subprocess.run(["bash", "-c", script], text=True, capture_output=True).stdout.strip()
 
-        for backend in ("hf", "vllm", "openai"):
-            self.assertIn("ARGS=model=m,trust_remote_code=True", run(backend, "true").stdout)
-            self.assertIn("ARGS=model=m\n", run(backend, "false").stdout)
-        refused = run("sglang", "true")
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("only supported with the hf, vllm and openai backends", refused.stdout)
+        self.assertEqual(recorded(APPLY_CHAT_TEMPLATE="true"), "true")
+        self.assertEqual(recorded(APPLY_CHAT_TEMPLATE="false"), "false")
+        self.assertEqual(recorded(APPLY_CHAT_TEMPLATE="by-type"), "chat=true,raw=false")
+        self.assertEqual(recorded(APPLY_CHAT_TEMPLATE="true", BOS_BY_CLIENT="false"), "false")
+        self.assertEqual(recorded(APPLY_CHAT_TEMPLATE="true", API_CHAT_ENDPOINT="true"), "false")
+        self.assertEqual(recorded(APPLY_CHAT_TEMPLATE="true", CHAT_FORMAT="apertus2"), "false")
 
     def test_debug_is_forwarded_to_deferred_judge_launch(self) -> None:
         orchestrator = (REPO_ROOT / "scripts/lm_eval_harness/evaluation_orchestrator.sh").read_text()
@@ -207,7 +198,7 @@ class LaunchFlowTests(unittest.TestCase):
         for policy in ("resume", "fail-fast"):
             with self.subTest(policy=policy):
                 completed, manifest = _prebuilt_dry_run(
-                    "single", "--task", "hellaswag", "--model", "test/model",
+                    "single", "--task", "hellaswag", "--model", "test/model", *OPENAI_ARGS,
                     "--failure-policy", policy,
                 )
                 output = completed.stdout + completed.stderr
@@ -220,34 +211,42 @@ class LaunchFlowTests(unittest.TestCase):
                     + pins["swiss-ai/lm-evaluation-harness"],
                     manifest,
                 )
-                self.assertIn(
-                    "EVAL_HARNESS_OVERLAY=/opt/lm-eval-harness/swiss-ai/lm-evaluation-harness",
-                    manifest,
-                )
+                # The image has no harness: the job fetches it, nothing names a path in it.
+                self.assertNotIn("EVAL_HARNESS_OVERLAY", manifest)
 
-    def test_prebuilt_apertus2_run_names_the_wheel_of_the_pinned_apertus_common(self) -> None:
-        pin = (REPO_ROOT / "requirements/apertus2.txt").read_text().rsplit("@", 1)[1].strip()
-        api = ["single", "--task", "gsm8k", "--backend", "openai", "--api-base-url", "http://localhost:8000",
-               "--api-model-name", "test-model"]
-        with tempfile.TemporaryDirectory() as cache:
-            completed, manifest = _prebuilt_dry_run(
-                *api, "--chat-format", "apertus2", "--tokenizer", "/ckpt", "--max-length", "65536",
-                EVAL_ENV_CACHE_ROOT=cache,
-            )
-            self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-            # The image has no apertus-common: the launcher names the wheel it builds for the pin
-            # (a dry run builds nothing), and the job installs that offline.
-            self.assertIn(f"EVAL_APERTUS_COMMON_WHEELS={cache}/apertus-common/{pin}", manifest)
-            self.assertFalse(list(Path(cache).rglob("*.whl")))
-            # Other runs don't need it.
-            completed, manifest = _prebuilt_dry_run(*api, EVAL_ENV_CACHE_ROOT=cache)
-            self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-            self.assertNotIn("EVAL_APERTUS_COMMON_WHEELS", manifest)
-        self.assertIn("'$EVAL_APERTUS_COMMON_WHEELS'/*.whl", SBATCH)
-        self.assertIn("--no-index", SBATCH)
+    def test_evals_of_one_job_started_in_the_same_second_get_different_result_directories(self) -> None:
+        # In a direct-serving job with --parallel they share SLURM_JOBID, so the shell's pid tells them apart.
+        self.assertIn("HARNESS_EVAL_DIR=$HARNESS_DIR/eval_$(date +%Y%m%d_%H%M%S)_${SLURM_JOBID}_$$", SBATCH)
+
+    def test_a_direct_serving_job_runs_fail_fast_and_refuses_resume(self) -> None:
+        # Its sbatch runs in place and cannot run the array jobs that resume submits.
+        api = ["single", "--task", "gsm8k", "--api-base-url", "http://localhost:8000", "--api-model-name", "m"]
+        for extra in ([], ["--failure-policy", "fail-fast"]):
+            completed, _ = _prebuilt_dry_run(*api, *extra, EVAL_INLINE_SLURM="1")
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertIn("Failure policy: fail-fast", completed.stdout)
+        completed, _ = _prebuilt_dry_run(*api, "--failure-policy", "resume", EVAL_INLINE_SLURM="1")
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("direct-serving job runs in place", completed.stdout + completed.stderr)
+        completed, _ = _prebuilt_dry_run(*api)
+        self.assertIn("Failure policy: resume", completed.stdout)
+
+    def test_prebuilt_job_fetches_the_pinned_apertus_common(self) -> None:
+        # Not in the image: a --chat-format apertus2 job fetches requirements/apertus2.txt's commit
+        # (scripts/common/pinned_repo.sh) and checks the import; other jobs neither fetch nor import it. The
+        # launcher builds and names no wheel.
+        dockerfile = (REPO_ROOT / "containers/Dockerfile.eval").read_text()
+        self.assertNotIn("COPY requirements/apertus2.txt", dockerfile)
+        block = SBATCH[SBATCH.index('if [[ "${CHAT_FORMAT:-}" == "apertus2" ]]; then'):SBATCH.index('LOAD_ENV_CMD="')]
+        self.assertIn("pinned_requirement '$PWD/requirements/apertus2.txt' apertus_common || exit 1", block)
+        self.assertIn('IMPORT_APERTUS_COMMON=", apertus_common"', block)
+        self.assertEqual(SBATCH.count("pinned_requirement"), 1)
+        self.assertIn("lm_eval$IMPORT_APERTUS_COMMON'", SBATCH)
+        self.assertNotIn("EVAL_APERTUS_COMMON_WHEELS", SBATCH)
+        self.assertNotIn("EVAL_APERTUS_COMMON_WHEELS", (REPO_ROOT / "scripts/lm_eval_harness/evaluation_orchestrator.sh").read_text())
 
     def test_prebuilt_container_config_names_the_edf_of_the_jobs(self) -> None:
-        api = ["single", "--task", "gsm8k", "--backend", "openai", "--api-base-url", "http://localhost:8000",
+        api = ["single", "--task", "gsm8k", "--api-base-url", "http://localhost:8000",
                "--api-model-name", "test-model"]
         completed, _ = _prebuilt_dry_run(*api, EVAL_PREBUILT_CONTAINER_CONFIG="/nonexistent/prebuilt.toml")
         self.assertNotEqual(completed.returncode, 0)
@@ -270,19 +269,60 @@ class LaunchFlowTests(unittest.TestCase):
         self.assertIn('export PATH=\\"\\${LM_EVAL_VENV:-/opt/lm-eval-venv}/bin:\\$PATH\\"', SBATCH)
         self.assertIn("LM_EVAL_VENV=/opt/lm-eval-venv", (REPO_ROOT / "containers/Dockerfile.eval").read_text())
 
-    def test_prebuilt_environment_refuses_a_harness_branch(self) -> None:
-        completed, _ = _prebuilt_dry_run(
-            "single", "--task", "hellaswag", "--model", "test/model",
-            LM_EVAL_HARNESS_BRANCH="some-branch",
+    def test_aggregation_uploads_from_the_image_venv(self) -> None:
+        # The W&B upload of aggregate_chunks.sbatch (merging chunks, or results found complete) runs
+        # in the same container: without the venv on PATH its python has no wandb.
+        text = (REPO_ROOT / "scripts/lm_eval_harness/aggregate_chunks.sbatch").read_text()
+        upload = text[text.index("WANDB_CMD="):]
+        self.assertIn('export PATH=\\"\\${LM_EVAL_VENV:-/opt/lm-eval-venv}/bin:\\$PATH\\"', upload)
+        self.assertLess(upload.index("export PATH="), upload.index("$WANDB_CMD\n    \""))
+
+    def test_prebuilt_environment_pins_another_harness_commit(self) -> None:
+        # --harness-branch only changes the commit the jobs fetch; the launcher installs nothing.
+        commit = "32b8b593890ec9a983c9aadf81a6a08d840beb63"
+        completed, manifest = _prebuilt_dry_run(
+            "single", "--task", "hellaswag", "--model", "test/model", *OPENAI_ARGS, "--harness-branch", commit.upper(),
         )
-        self.assertNotEqual(completed.returncode, 0)
-        self.assertIn("cannot be used with EVAL_PREBUILT_ENV=1", completed.stderr)
+        output = completed.stdout + completed.stderr
+        self.assertEqual(completed.returncode, 0, output)
+        self.assertNotIn("prepare_eval_env.sbatch", output)
+        self.assertNotIn("pip install", output)
+        self.assertIn("EVAL_RESOLVED_HARNESS_REPO=swiss-ai/lm-evaluation-harness", manifest)
+        self.assertIn(f"EVAL_RESOLVED_HARNESS_COMMIT={commit}", manifest)
+
+    def test_prebuilt_environment_takes_a_harness_fork(self) -> None:
+        commit = "c2efb6bd" + "0" * 32
+        completed, manifest = _prebuilt_dry_run(
+            "single", "--task", "hellaswag", "--model", "test/model", *OPENAI_ARGS,
+            "--harness-repo", "someone/lm-evaluation-harness", "--harness-branch", commit,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("EVAL_RESOLVED_HARNESS_REPO=someone/lm-evaluation-harness", manifest)
+        self.assertIn(f"EVAL_RESOLVED_HARNESS_COMMIT={commit}", manifest)
+
+    def test_prebuilt_job_fetches_the_manifest_harness(self) -> None:
+        self.assertIn(
+            "pinned_repo '$EVAL_RESOLVED_HARNESS_REPO' '$EVAL_RESOLVED_HARNESS_COMMIT' lm_eval || exit 1", SBATCH
+        )
+
+    def test_bad_harness_overrides_are_refused(self) -> None:
+        for repo, error in (
+            # A fork has no pin: it needs a ref.
+            ("someone/lm-evaluation-harness", "name one with --harness-branch"),
+            ("https://github.com/x/y", "--harness-repo must be <owner>/<repo>"),
+        ):
+            with self.subTest(repo=repo):
+                completed, _ = _prebuilt_dry_run(
+                    "single", "--task", "hellaswag", "--model", "test/model", *OPENAI_ARGS, "--harness-repo", repo,
+                )
+                self.assertNotEqual(completed.returncode, 0)
+                self.assertIn(error, completed.stderr)
 
     def test_max_length_reaches_the_run_config(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch(
-                "single", "--task", "uncheatable_eval", "--model", "test/model",
-                "--max-length", "65536", "--logs-root", tmp,
+                "single", "--task", "uncheatable_eval", "--model", "test/model", *OPENAI_ARGS,
+                "--max-length", "65536", "--artifacts-dir", tmp,
             )
             output = completed.stdout + completed.stderr
             self.assertEqual(completed.returncode, 0, output)
@@ -292,39 +332,46 @@ class LaunchFlowTests(unittest.TestCase):
     def test_max_length_must_be_a_positive_integer(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch(
-                "single", "--task", "uncheatable_eval", "--model", "test/model",
-                "--max-length", "32k", "--logs-root", tmp,
+                "single", "--task", "uncheatable_eval", "--model", "test/model", *OPENAI_ARGS,
+                "--max-length", "32k", "--artifacts-dir", tmp,
             )
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("--max-length must be a positive integer", completed.stderr)
 
     def test_api_retry_and_concurrency_flags_reach_the_openai_run(self) -> None:
         output = _dry_run(
-            "single", "--task", "hellaswag", "--backend", "openai", "--api-base-url", "http://localhost:8000",
+            "single", "--task", "hellaswag", "--api-base-url", "http://localhost:8000",
             "--api-model-name", "test-model", "--api-max-retries", "20", "--api-num-concurrent", "4",
         )
         self.assertIn("API max retries: 20, concurrent requests: 4", output)
 
+    def test_api_request_timeout_reaches_the_openai_run(self) -> None:
+        output = _dry_run(
+            "single", "--task", "hellaswag", "--api-base-url", "http://localhost:8000",
+            "--api-model-name", "test-model", "--api-request-timeout", "21600",
+        )
+        self.assertIn("API request timeout: 21600 s", output)
+
+    def test_api_request_timeout_defaults_to_the_sbatchs_own(self) -> None:
+        output = _dry_run(
+            "single", "--task", "hellaswag", "--api-base-url", "http://localhost:8000",
+            "--api-model-name", "test-model",
+        )
+        self.assertIn("API request timeout: 3600 (default) s", output)
+
     def test_api_retry_and_concurrency_default_to_the_sbatchs_own(self) -> None:
         output = _dry_run(
-            "single", "--task", "hellaswag", "--backend", "openai", "--api-base-url", "http://localhost:8000",
+            "single", "--task", "hellaswag", "--api-base-url", "http://localhost:8000",
             "--api-model-name", "test-model",
         )
         self.assertIn("API max retries: 3 (default), concurrent requests: 8 (default)", output)
 
-    def test_api_retry_and_concurrency_flags_need_the_openai_backend(self) -> None:
-        for flag in ("--api-max-retries", "--api-num-concurrent"):
-            with tempfile.TemporaryDirectory() as tmp:
-                completed = _launch("single", "--task", "hellaswag", "--model", "test/model", flag, "5", "--logs-root", tmp)
-            self.assertNotEqual(completed.returncode, 0, flag)
-            self.assertIn(f"{flag} only applies with --backend openai", completed.stderr + completed.stdout)
-
     def test_api_retry_and_concurrency_must_be_positive_integers(self) -> None:
-        for flag, value in (("--api-max-retries", "many"), ("--api-num-concurrent", "0")):
+        for flag, value in (("--api-max-retries", "many"), ("--api-num-concurrent", "0"), ("--api-request-timeout", "soon")):
             with tempfile.TemporaryDirectory() as tmp:
                 completed = _launch(
-                    "single", "--task", "hellaswag", "--backend", "openai", "--api-base-url", "http://localhost:8000",
-                    "--api-model-name", "test-model", flag, value, "--logs-root", tmp,
+                    "single", "--task", "hellaswag", "--api-base-url", "http://localhost:8000",
+                    "--api-model-name", "test-model", flag, value, "--artifacts-dir", tmp,
                 )
             self.assertNotEqual(completed.returncode, 0, flag)
             self.assertIn(f"{flag} must be a positive integer", completed.stderr + completed.stdout)
@@ -332,8 +379,8 @@ class LaunchFlowTests(unittest.TestCase):
     def test_reasoning_effort_is_a_named_part_of_the_run_config(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch(
-                "single", "--task", "aime25", "--model", "openai/gpt-oss-120b",
-                "--reasoning-effort", "high", "--logs-root", tmp,
+                "single", "--task", "aime25", "--model", "openai/gpt-oss-120b", *OPENAI_ARGS,
+                "--reasoning-effort", "high", "--artifacts-dir", tmp,
             )
             output = completed.stdout + completed.stderr
             self.assertEqual(completed.returncode, 0, output)
@@ -348,7 +395,7 @@ class LaunchFlowTests(unittest.TestCase):
         # every earlier result look foreign and rerun it.
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch(
-                "single", "--task", "aime25", "--model", "test/model", "--logs-root", tmp,
+                "single", "--task", "aime25", "--model", "test/model", *OPENAI_ARGS, "--artifacts-dir", tmp,
             )
             self.assertEqual(completed.returncode, 0, completed.stderr)
             config = _run_config(tmp)
@@ -356,10 +403,6 @@ class LaunchFlowTests(unittest.TestCase):
 
     def test_reasoning_effort_is_refused_where_it_cannot_reach_the_template(self) -> None:
         cases = {
-            "megatron backend": (
-                ["--backend", "megatron_lm", "--reasoning-effort", "high"],
-                "not supported with the megatron_lm backend",
-            ),
             "no chat template": (
                 ["--no-chat-template", "--reasoning-effort", "high"],
                 "drop --no-chat-template",
@@ -370,14 +413,14 @@ class LaunchFlowTests(unittest.TestCase):
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 completed = _launch(
                     "single", "--task", "aime25", "--model", "test/model",
-                    *arguments, "--logs-root", tmp,
+                    *arguments, "--artifacts-dir", tmp,
                 )
                 self.assertNotEqual(completed.returncode, 0)
                 self.assertIn(message, completed.stdout + completed.stderr)
 
     def test_openai_takes_the_chat_template_switches(self) -> None:
         # The harness renders the template client-side (local-completions), so they reach it.
-        api = ["--backend", "openai", "--api-base-url", "http://localhost:8000",
+        api = ["--api-base-url", "http://localhost:8000",
                "--api-model-name", "test-model"]
         cases = {
             "effort": (["--reasoning-effort", "high"], {"reasoning_effort": "high"}),
@@ -389,7 +432,7 @@ class LaunchFlowTests(unittest.TestCase):
         for name, (arguments, expected) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 completed = _launch(
-                    "single", "--task", "aime25", *api, *arguments, "--logs-root", tmp,
+                    "single", "--task", "aime25", *api, *arguments, "--artifacts-dir", tmp,
                 )
                 output = completed.stdout + completed.stderr
                 self.assertEqual(completed.returncode, 0, output)
@@ -400,10 +443,11 @@ class LaunchFlowTests(unittest.TestCase):
                     self.assertEqual(config[key], value, key)
 
     def test_openai_api_endpoint_is_chosen_and_recorded(self) -> None:
-        api = ["--backend", "openai", "--api-base-url", "http://localhost:8000",
+        api = ["--api-base-url", "http://localhost:8000",
                "--api-model-name", "test-model"]
         cases = {
-            "default": ([], "false", "API endpoint: completions"),
+            "default": ([], "auto", "API endpoint: auto"),
+            "base model": (["--no-chat-template"], "false", "API endpoint: completions"),
             "completions": (["--api-endpoint", "completions"], "false", "API endpoint: completions"),
             "chat": (["--api-endpoint", "chat-completions"], "true", "API endpoint: chat-completions"),
             "chat with thinking": (
@@ -415,7 +459,7 @@ class LaunchFlowTests(unittest.TestCase):
         for name, (arguments, recorded, summary) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 completed = _launch(
-                    "single", "--task", "gsm8k", *api, *arguments, "--logs-root", tmp,
+                    "single", "--task", "gsm8k", *api, *arguments, "--artifacts-dir", tmp,
                 )
                 output = completed.stdout + completed.stderr
                 self.assertEqual(completed.returncode, 0, output)
@@ -424,16 +468,12 @@ class LaunchFlowTests(unittest.TestCase):
                 self.assertEqual(config["api_chat_endpoint"], recorded)
 
     def test_openai_api_endpoint_refusals(self) -> None:
-        api = ["--backend", "openai", "--api-base-url", "http://localhost:8000",
+        api = ["--api-base-url", "http://localhost:8000",
                "--api-model-name", "test-model"]
         cases = {
             "unknown value": (
                 [*api, "--api-endpoint", "responses"],
-                "--api-endpoint must be 'completions' or 'chat-completions'",
-            ),
-            "not openai": (
-                ["--model", "test/model", "--api-endpoint", "chat-completions"],
-                "--api-endpoint only applies with --backend openai",
+                "--api-endpoint must be 'auto', 'completions' or 'chat-completions'",
             ),
             "chat without template": (
                 [*api, "--api-endpoint", "chat-completions", "--no-chat-template"],
@@ -446,23 +486,13 @@ class LaunchFlowTests(unittest.TestCase):
         }
         for name, (arguments, message) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                completed = _launch("single", "--task", "gsm8k", *arguments, "--logs-root", tmp)
+                completed = _launch("single", "--task", "gsm8k", *arguments, "--artifacts-dir", tmp)
                 self.assertNotEqual(completed.returncode, 0)
                 self.assertIn(message, completed.stdout + completed.stderr)
 
-    def test_evaluate_passes_thinking_to_openai_chat_completions(self) -> None:
-        # The server renders the template there; the harness sends the template args as
-        # chat_template_kwargs and puts the server's reasoning field back between the tokens.
-        sbatch = (REPO_ROOT / "scripts/lm_eval_harness/run_lm_eval.sbatch").read_text()
-        completions = sbatch[sbatch.index('if [[ $API_LM_EVAL_MODEL == "local-completions" ]]; then'):]
-        chat = completions[completions.index("    else"): completions.index("    fi")]
-        self.assertIn("${THINKING_DEFAULT_MODEL_ARG}${THINK_ARGS}", chat)
-        self.assertIn(',enable_thinking=${ENABLE_THINKING}"', chat)
-        self.assertNotIn("need the completions endpoint", sbatch)
-
     def test_openai_takes_thinking_and_its_metrics(self) -> None:
         # The harness strips and measures the reasoning on API models (lm-evaluation-harness #111).
-        api = ["--backend", "openai", "--api-base-url", "http://localhost:8000",
+        api = ["--api-base-url", "http://localhost:8000",
                "--api-model-name", "test-model"]
         cases = {
             "umbrella with tokens": ["--thinking", "--think-start-token", "<think>",
@@ -477,7 +507,7 @@ class LaunchFlowTests(unittest.TestCase):
         for name, arguments in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 completed = _launch(
-                    "single", "--task", "aime25", *api, *arguments, "--logs-root", tmp,
+                    "single", "--task", "aime25", *api, *arguments, "--artifacts-dir", tmp,
                 )
                 output = completed.stdout + completed.stderr
                 self.assertEqual(completed.returncode, 0, output)
@@ -488,41 +518,17 @@ class LaunchFlowTests(unittest.TestCase):
     def test_openai_thinking_metrics_still_need_a_close_token(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch(
-                "single", "--task", "aime25", "--backend", "openai",
-                "--api-base-url", "http://localhost:8000", "--api-model-name", "test-model",
-                "--enable-thinking", "--track-thinking-metrics", "true", "--logs-root", tmp,
+                "single", "--task", "aime25", "--api-base-url", "http://localhost:8000", "--api-model-name", "test-model",
+                "--enable-thinking", "--track-thinking-metrics", "true", "--artifacts-dir", tmp,
             )
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("no reasoning close token", completed.stdout + completed.stderr)
-
-    def test_evaluate_passes_think_args_to_openai_and_raises_the_effort_budget(self) -> None:
-        sbatch = (REPO_ROOT / "scripts/lm_eval_harness/run_lm_eval.sbatch").read_text()
-        completions = sbatch[sbatch.index('if [[ $API_LM_EVAL_MODEL == "local-completions" ]]; then'):]
-        completions = completions[: completions.index("    else")]
-        self.assertIn("${THINKING_DEFAULT_MODEL_ARG}${THINK_ARGS}", completions)
-        self.assertNotIn("unsupported with LM_EVAL_BACKEND=openai", sbatch)
-        self.assertIn('if [[ "$ENABLE_THINKING" == "True" || -n "$REASONING_EFFORT" ]]; then', sbatch)
-        self.assertIn(
-            'if [[ "$ENABLE_THINKING" == "True" || -n "$REASONING_EFFORT" ]] && (( ! MAX_NEW_TOKENS_EXPLICIT )); then',
-            sbatch,
-        )
-
-    def test_thinking_budget_replaces_task_local_max_gen_toks(self) -> None:
-        # The --gen_kwargs value overrides every task's YAML max_gen_toks (mmlu_pro 2048,
-        # ifeval 1280); 32768 is AIME's own budget, so no task is lowered.
-        self.assertIn("    MAX_NEW_TOKENS=32768\n", SBATCH)
-        self.assertEqual(
-            _gen_kwargs(ENABLE_THINKING="True"),
-            "do_sample=true,temperature=0.6,top_p=0.95,max_gen_toks=32768",
-        )
-        self.assertEqual(_gen_kwargs(REASONING_EFFORT="low", MAX_NEW_TOKENS="8192"), "max_gen_toks=8192")
-        self.assertEqual(_gen_kwargs(), "")
 
     def test_a_run_name_with_whitespace_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch(
                 "single", "--task", "hellaswag", "--model", "test/model",
-                "--name", "test im", "--logs-root", tmp,
+                "--name", "test im", "--artifacts-dir", tmp,
             )
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("must not contain whitespace", completed.stdout + completed.stderr)
@@ -530,29 +536,17 @@ class LaunchFlowTests(unittest.TestCase):
     def test_openai_template_switches_need_the_chat_template(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch(
-                "single", "--task", "aime25", "--backend", "openai",
-                "--api-base-url", "http://localhost:8000", "--api-model-name", "test-model",
-                "--no-chat-template", "--enable-thinking", "--logs-root", tmp,
+                "single", "--task", "aime25", "--api-base-url", "http://localhost:8000", "--api-model-name", "test-model",
+                "--no-chat-template", "--enable-thinking", "--artifacts-dir", tmp,
             )
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("drop --no-chat-template", completed.stdout + completed.stderr)
 
-    def test_evaluate_passes_template_args_to_openai_completions(self) -> None:
-        sbatch = (REPO_ROOT / "scripts/lm_eval_harness/run_lm_eval.sbatch").read_text()
-        self.assertIn(
-            "python -m lm_eval --model $API_LM_EVAL_MODEL --model_args '$COMMON_MODEL_ARGS'$CHAT_TEMPLATE_ARGS ",
-            sbatch,
-        )
-        completions = sbatch[sbatch.index('if [[ $API_LM_EVAL_MODEL == "local-completions" ]]; then'):]
-        completions = completions[: completions.index("    else")]
-        self.assertIn(',enable_thinking=${ENABLE_THINKING}"', completions)
-        self.assertIn("${THINKING_DEFAULT_MODEL_ARG}", completions)
-
     def test_launch_summary_shows_partition_and_qos(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch(
-                "single", "--task", "hellaswag", "--model", "test/model",
-                "--qos", "highprio", "--partition", "highprio", "--logs-root", tmp,
+                "single", "--task", "hellaswag", "--model", "test/model", *OPENAI_ARGS,
+                "--qos", "highprio", "--partition", "highprio", "--artifacts-dir", tmp,
             )
         output = completed.stdout + completed.stderr
         self.assertEqual(completed.returncode, 0, output)
@@ -566,51 +560,11 @@ class LaunchFlowTests(unittest.TestCase):
         orchestrator = (REPO_ROOT / "scripts/lm_eval_harness/evaluation_orchestrator.sh").read_text()
         self.assertIn('launch_args+=(--partition "$SBATCH_PARTITION")', orchestrator)
 
-    def test_reasoning_effort_is_accepted_on_sglang(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            completed = _launch(
-                "single", "--task", "aime25", "--model", "openai/gpt-oss-120b",
-                "--backend", "sglang", "--reasoning-effort", "high", "--logs-root", tmp,
-            )
-            output = completed.stdout + completed.stderr
-            self.assertEqual(completed.returncode, 0, output)
-            config = _run_config(tmp)
-        self.assertEqual(config["configuration"]["reasoning_effort"], "high")
-
-    def test_evaluate_passes_think_args_to_sglang(self) -> None:
-        sbatch = (REPO_ROOT / "scripts/lm_eval_harness/run_lm_eval.sbatch").read_text()
-        sglang_args = next(
-            line for line in sbatch.splitlines()
-            if "tokenizer_path=$TOKENIZER" in line and "COMMON_MODEL_ARGS=" in line
-        )
-        self.assertIn("${THINK_ARGS}", sglang_args)
-
-    def test_evaluate_passes_reasoning_effort_as_its_own_model_args_token(self) -> None:
-        # The harness refuses a first --model_args token containing '{', and argparse gives
-        # `--model_args='...'` exactly one value: the dict must be a second, space-separated token.
-        # The harness splits it with shlex (POSIX) and reads the value with ast.literal_eval
-        # (lm_eval/_cli/utils.py key_val_to_dict), so its quotes must survive shlex.
-        assignment = next(line.strip() for line in SBATCH.splitlines()
-                          if line.strip().startswith('CHAT_TEMPLATE_ARGS=" '))
-        script = assignment + '\neval "set -- \'a=1\'$CHAT_TEMPLATE_ARGS"\nprintf "%s" "$2"\n'
-        token = subprocess.run(["bash", "-c", script], env={"PATH": os.environ["PATH"], "REASONING_EFFORT": "high"},
-                               capture_output=True, text=True, check=True).stdout
-        lexer = shlex.shlex(token, posix=True)
-        lexer.whitespace, lexer.whitespace_split, lexer.commenters = ",", True, ""
-        key, value = next(iter(lexer)).split("=", 1)
-        self.assertEqual((key, ast.literal_eval(value)), ("chat_template_args", {"reasoning_effort": "high"}))
-        for launcher in ("python -m lm_eval", "python -m accelerate.commands.launch --num_processes=4  -m lm_eval"):
-            self.assertIn(
-                f"{launcher} --model $LM_EVAL_BACKEND --model_args '$COMMON_MODEL_ARGS'$CHAT_TEMPLATE_ARGS ",
-                SBATCH,
-            )
-
     def test_chat_template_by_type_is_recorded_in_the_run_config(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch(
-                "single", "--task", "gsm8k,arc_easy", "--backend", "openai",
-                "--api-base-url", "http://localhost:8000", "--api-model-name", "test-model",
-                "--chat-template-by-type", "--reasoning-effort", "high", "--logs-root", tmp,
+                "single", "--task", "gsm8k,arc_easy", "--api-base-url", "http://localhost:8000", "--api-model-name", "test-model",
+                "--chat-template-by-type", "--reasoning-effort", "high", "--artifacts-dir", tmp,
             )
             output = completed.stdout + completed.stderr
             self.assertEqual(completed.returncode, 0, output)
@@ -619,14 +573,55 @@ class LaunchFlowTests(unittest.TestCase):
         self.assertEqual(config["configuration"]["apply_chat_template"], "by-type")
         self.assertIn("Chat:   by-type", output)
 
+    def test_only_a_chat_command_also_sends_the_effort_with_the_request(self) -> None:
+        stubs = ('die() { echo "$1" >&2; exit 1; }\n'
+                 "python3() { echo \"PASS_MODEL_ARGS= PASS_PROBE= PASS_NOTES=\"; }\n"
+                 "COMMON_EVAL_ARGS=(--log_samples); CHAT_TEMPLATE_ARGS=; CHAT_TEMPLATE_ARGS_CHAT=\n"
+                 "COMMON_MODEL_ARGS=model=m; CHAT_MODEL_ARGS=model=m; API_BASE_URL=u; CHAT_BASE_URL=u\n")
+
+        def command(model: str, kind: str, effort: str, gen_kwargs: str = "max_gen_toks=9") -> str:
+            script = (stubs + _function("make_cmd")
+                      + f"API_LM_EVAL_MODEL={model} REASONING_EFFORT={effort} GEN_KWARGS={gen_kwargs}\n"
+                      + f'make_cmd t out {kind}; echo "$CMD"')
+            return subprocess.run(["bash", "-euc", script], capture_output=True, text=True, check=True).stdout
+
+        sent = "--gen_kwargs max_gen_toks=9,reasoning_effort=high"
+        self.assertIn(sent, command("local-completions", "chat", "high"))  # the chat command of an auto run
+        self.assertIn(sent, command("local-chat-completions", "template", "high"))  # --api-endpoint chat-completions
+        for model in ("local-completions", "apertus2-completions"):
+            self.assertNotIn("reasoning_effort", command(model, "template", "high"))
+        self.assertNotIn("reasoning_effort", command("local-completions", "chat", ""))
+        self.assertNotIn("--gen_kwargs", command("local-completions", "chat", "", gen_kwargs=""))
+
+    def test_prefills_may_go_to_chat_only_with_a_close_token_or_autodetection(self) -> None:
+        start = SBATCH.index('SORT_PREFILLS=""')
+        script = SBATCH[start: SBATCH.index("\n    fi\n", start) + len("\n    fi\n")]
+        api = {"MODEL": "m", "API_BASE_URL": "http://host:8000", "TOKENIZER": "/ckpt", "MAX_LENGTH": "65536"}
+        def flags(start: str, close: str, autodetect: str) -> str:
+            return (f"--prefill-tokenizer '/ckpt' --open-token '{start}' --close-token '{close}'"
+                    f" --autodetect '{autodetect}'")
+
+        for env, flag in (({"THINK_END_TOKEN": "<|x|>"}, flags("", "<|x|>", "False")), ({}, ""),
+                          ({"THINK_START_TOKEN": "<|w|>", "THINK_END_TOKEN": "<|x|>"}, flags("<|w|>", "<|x|>", "False")),
+                          ({"AUTODETECT_THINK_TOKENS": "true"}, flags("", "", "True")),
+                          ({"CHAT_FORMAT": "apertus2"}, "--prefills-on-chat")):
+            with self.subTest(env=env):
+                built = job_settings.build({**api, **env})[0]
+                names = ("THINK_START_TOKEN", "THINK_END_TOKEN", "AUTODETECT_THINK_TOKENS", "TOKENIZER", "CHAT_FORMAT")
+                done = subprocess.run(["bash", "-euc", script + 'echo "$SORT_PREFILLS"'], capture_output=True,
+                                      text=True, check=True,
+                                      env={"PATH": "/usr/bin:/bin", "SORT_ENDPOINT": "auto",
+                                           **{name: built[name] for name in names}})
+                self.assertEqual(done.stdout.strip(), flag)
+
     def test_evaluate_runs_each_kind_as_its_own_pass(self) -> None:
         sbatch = (REPO_ROOT / "scripts/lm_eval_harness/run_lm_eval.sbatch").read_text()
         self.assertIn("true|false|by-type) ;;", sbatch)
         self.assertIn("python -m scripts.lm_eval_harness.task_output_types --tasks '$TASKS'", sbatch)
-        self.assertIn('make_cmd "$CHAT_TASKS" "$PASS_ROOT/chat" true', sbatch)
-        self.assertIn('make_cmd "$RAW_TASKS" "$PASS_ROOT/raw" false', sbatch)
+        for command in ("chat", "template", "raw"):
+            self.assertIn(f'[[ -z "${command.upper()}_TASKS" ]] || PASSES+=({command})', sbatch)
         self.assertIn(
-            "python -m scripts.results.merge_split_results --split_dirs '$PASS_ROOT/chat' '$PASS_ROOT/raw' --output_dir '$HARNESS_EVAL_DIR'",
+            "python -m scripts.results.merge_split_results --split_dirs$PASS_DIRS --output_dir '$HARNESS_EVAL_DIR'",
             sbatch,
         )
         # The chat-template flags are per pass, never in the shared arguments.
@@ -636,18 +631,29 @@ class LaunchFlowTests(unittest.TestCase):
         self.assertNotIn("--tasks", common)
 
     def test_apertus2_is_a_recorded_thinking_run(self) -> None:
-        apertus2 = ["--backend", "openai", "--api-base-url", "http://localhost:8000",
+        apertus2 = ["--api-base-url", "http://localhost:8000",
                     "--api-model-name", "test-model", "--chat-format", "apertus2",
                     "--tokenizer", "/ckpt/tokenizer", "--max-length", "65536"]
         with tempfile.TemporaryDirectory() as tmp:
-            completed = _launch("single", "--task", "gsm8k", *apertus2, "--logs-root", tmp)
+            completed = _launch("single", "--task", "gsm8k", *apertus2, "--artifacts-dir", tmp)
             output = completed.stdout + completed.stderr
             self.assertEqual(completed.returncode, 0, output)
             self.assertIn("Chat format: apertus2 (prefill=after_think)", output)
             self.assertIn("Name:   test-model-apertus2-after_think-effort-medium", output)
+            self.assertNotIn("Answer frame", output)
             # Built environments get the pinned harness, which has apertus2-completions.
             self.assertIn(f"(swiss-ai/lm-evaluation-harness@{_harness_pin()})", output)
             config = _run_config(tmp)["configuration"]
+        # The default run records no answer frame; --answer-frame claim is named, recorded and announced.
+        self.assertNotIn("answer_frame", config)
+        with tempfile.TemporaryDirectory() as tmp:
+            claimed = _launch("single", "--task", "gsm8k", *apertus2, "--answer-frame", "claim",
+                              "--artifacts-dir", tmp)
+            claimed_output = claimed.stdout + claimed.stderr
+            self.assertEqual(claimed.returncode, 0, claimed_output)
+            self.assertIn("Answer frame: claim", claimed_output)
+            self.assertIn("Name:   test-model-apertus2-after_think-claim-effort-medium", claimed_output)
+            self.assertEqual(_run_config(tmp)["configuration"]["answer_frame"], "claim")
         library = (REPO_ROOT / "requirements/apertus2.txt").read_text().rsplit("@", 1)[1].strip()
         self.assertEqual(
             {key: config[key] for key in ("chat_format", "prefill_mode", "reasoning_effort",
@@ -658,28 +664,25 @@ class LaunchFlowTests(unittest.TestCase):
              "log_length_metrics": "true", "apertus_common": library, "harness_ref": _harness_pin()},
         )
         with tempfile.TemporaryDirectory() as tmp:
-            completed = _launch("single", "--task", "gsm8k", *apertus2, "--logs-root", tmp,
+            completed = _launch("single", "--task", "gsm8k", *apertus2, "--artifacts-dir", tmp,
                                 LM_EVAL_HARNESS_BRANCH="my-branch")
             self.assertIn("(swiss-ai/lm-evaluation-harness@my-branch)", completed.stdout)
         # --chat-format template wins over an ambient CHAT_FORMAT, in the job too.
         with tempfile.TemporaryDirectory() as tmp:
             completed = _launch("single", "--task", "gsm8k", *apertus2[:6], "--chat-format", "template",
-                                "--logs-root", tmp, CHAT_FORMAT="apertus2", PREFILL_MODE="empty_think")
+                                "--artifacts-dir", tmp, CHAT_FORMAT="apertus2", PREFILL_MODE="empty_think")
             self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
             self.assertNotIn("chat_format", _run_config(tmp)["configuration"])
             self.assertNotIn("apertus2", completed.stdout)
 
     def test_apertus2_refusals(self) -> None:
-        api = ["--backend", "openai", "--api-base-url", "http://localhost:8000",
+        api = ["--api-base-url", "http://localhost:8000",
                "--api-model-name", "test-model"]
         apertus2 = [*api, "--chat-format", "apertus2", "--tokenizer", "/ckpt", "--max-length", "65536"]
         single = ["single", "--task", "gsm8k"]
         cases = {
-            "not openai": (["--model", "m", "--chat-format", "apertus2", "--tokenizer", "/ckpt",
-                            "--max-length", "65536"], "needs --backend openai"),
-            "preset suite": (["posttrain", *apertus2], "runs generative tasks only"),
             "no tokenizer": ([*api, "--chat-format", "apertus2", "--max-length", "65536"],
-                             "needs --backend openai, --tokenizer"),
+                             "needs --tokenizer"),
             "no max length": ([*api, "--chat-format", "apertus2", "--tokenizer", "/ckpt"],
                               "--max-length <the server's --max-model-len>"),
             "template off": ([*apertus2, "--no-chat-template"], "renders every task as chat"),
@@ -692,69 +695,26 @@ class LaunchFlowTests(unittest.TestCase):
             "prefill mode": ([*apertus2, "--prefill-mode", "reject"], "--prefill-mode must be"),
             "prefill without apertus2": ([*api, "--prefill-mode", "empty_think"],
                                          "--prefill-mode only applies with --chat-format apertus2"),
+            "answer frame": ([*apertus2, "--answer-frame", "think"], "--answer-frame must be"),
+            "answer frame without apertus2": ([*api, "--answer-frame", "claim"],
+                                              "--answer-frame only applies with --chat-format apertus2"),
             "unknown format": ([*api, "--chat-format", "harmony"], "--chat-format must be"),
             "bos": ([*apertus2, "--bos"], "drop --bos"),
             "ambient bos": (apertus2, "drop --bos", {"BOS": "true"}),
-            "convert": ([*apertus2, "--model", "/meg/ckpt", "--convert-to-hf", "--megatron-iter", "1000"],
-                        "drop --convert-to-hf"),
             "effort": ([*apertus2, "--reasoning-effort", "xhigh"], "low, medium or high"),
         }
         for name, (arguments, message, *env) in cases.items():
             if arguments[0] != "posttrain":
                 arguments = [*single, *arguments]
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                completed = _launch(*arguments, "--logs-root", tmp, **(env[0] if env else {}))
+                completed = _launch(*arguments, "--artifacts-dir", tmp, **(env[0] if env else {}))
                 self.assertNotEqual(completed.returncode, 0)
                 self.assertIn(message, completed.stdout + completed.stderr)
         # An explicit --api-endpoint completions overrides an ambient API_CHAT_ENDPOINT.
         with tempfile.TemporaryDirectory() as tmp:
-            completed = _launch(*single, *apertus2, "--api-endpoint", "completions", "--logs-root", tmp,
+            completed = _launch(*single, *apertus2, "--api-endpoint", "completions", "--artifacts-dir", tmp,
                                 API_CHAT_ENDPOINT="true")
             self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-
-    def test_evaluate_checks_apertus2_runs(self) -> None:
-        accepted = _chat_format()
-        self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        # The prebuilt image runs this format too (the job installs apertus-common).
-        prebuilt = _chat_format(EVAL_ENV_KIND="prebuilt")
-        self.assertEqual(prebuilt.returncode, 0, prebuilt.stderr)
-        refusals = {
-            "not openai": ({"LM_EVAL_BACKEND": "vllm"}, "renders every task as chat"),
-            "chat endpoint": ({"API_CHAT_ENDPOINT": "true"}, "renders every task as chat"),
-            "template off": ({"APPLY_CHAT_TEMPLATE": "false"}, "renders every task as chat"),
-            "no context": ({"MAX_LENGTH": ""}, "needs MAX_LENGTH"),
-            "no tokenizer": ({"TOKENIZER": ""}, "needs TOKENIZER"),
-            "bos": ({"BOS": "true"}, "unset BOS"),
-            "prefill mode": ({"PREFILL_MODE": "reject"}, "PREFILL_MODE must be"),
-            "thinking switch": ({"ENABLE_THINKING_EXPLICIT": "1"}, "always reasons"),
-            "think token": ({"THINK_END_TOKEN": "</think>"}, "always reasons"),
-            "autodetect": ({"AUTODETECT_THINK_TOKENS": "True"}, "always reasons"),
-            "thinking metrics": ({"TRACK_THINKING_METRICS": "True"}, "always reasons"),
-        }
-        for name, (env, message) in refusals.items():
-            with self.subTest(name):
-                completed = _chat_format(**env)
-                self.assertNotEqual(completed.returncode, 0)
-                self.assertIn(message, completed.stderr)
-
-    def test_evaluate_selects_apertus2_completions(self) -> None:
-        def model(**env: str) -> str:
-            return _openai_model(**env).stdout.splitlines()[-1]
-
-        apertus2 = _openai_model(CHAT_FORMAT="apertus2")
-        self.assertEqual(apertus2.returncode, 0, apertus2.stderr)
-        self.assertEqual(
-            apertus2.stdout.splitlines()[-1],
-            "apertus2-completions model=m,base_url=http://host:8000/v1/completions,num_concurrent=8,"
-            "max_retries=3,timeout=3600,tokenizer=/ckpt,prefill=after_think,reasoning_effort=medium,"
-            "max_gen_toks=32768,max_model_len=65536",
-        )
-        # ruler's detected length bounds the template path's context, not the server's.
-        self.assertTrue(model(CHAT_FORMAT="apertus2", BACKEND_MAX_LENGTH="8792").endswith(",max_model_len=65536"))
-        # The template path keeps its own model, context argument and chat_template_args token.
-        template = model()
-        self.assertTrue(template.startswith("local-completions "))
-        self.assertTrue(template.endswith(",max_length=65536 'chat_template_args={...}'"))
 
     def test_apertus2_samples_like_a_thinking_run(self) -> None:
         self.assertEqual(
@@ -770,13 +730,13 @@ class LaunchFlowTests(unittest.TestCase):
         )
 
     def test_sampling_flags_reach_the_job_and_the_run_config(self) -> None:
-        apertus2 = ["--backend", "openai", "--api-base-url", "http://localhost:8000",
+        apertus2 = ["--api-base-url", "http://localhost:8000",
                     "--api-model-name", "test-model", "--chat-format", "apertus2",
                     "--tokenizer", "/ckpt/tokenizer", "--max-length", "65536"]
 
         def config(*extra: str) -> dict:
             with tempfile.TemporaryDirectory() as tmp:
-                completed = _launch("single", "--task", "gsm8k", *apertus2, *extra, "--logs-root", tmp)
+                completed = _launch("single", "--task", "gsm8k", *apertus2, *extra, "--artifacts-dir", tmp)
                 self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
                 self.last_output = completed.stdout + completed.stderr
                 return _run_config(tmp)["configuration"]
@@ -802,18 +762,18 @@ class LaunchFlowTests(unittest.TestCase):
         self.assertIn("greedy decoding", self.last_output)
 
     def test_sampling_flags_on_a_run_that_does_not_think(self) -> None:
-        api = ["--backend", "openai", "--api-base-url", "http://localhost:8000", "--api-model-name", "test-model"]
+        api = ["--api-base-url", "http://localhost:8000", "--api-model-name", "test-model"]
         with tempfile.TemporaryDirectory() as tmp:
-            refused = _launch("single", "--task", "gsm8k", *api, "--top-p", "0.9", "--logs-root", tmp)
+            refused = _launch("single", "--task", "gsm8k", *api, "--top-p", "0.9", "--artifacts-dir", tmp)
             self.assertNotEqual(refused.returncode, 0)
             self.assertIn("need --temperature", refused.stdout + refused.stderr)
         with tempfile.TemporaryDirectory() as tmp:
-            invalid = _launch("single", "--task", "gsm8k", *api, "--temperature", "-1", "--logs-root", tmp)
+            invalid = _launch("single", "--task", "gsm8k", *api, "--temperature", "-1", "--artifacts-dir", tmp)
             self.assertNotEqual(invalid.returncode, 0)
             self.assertIn("temperature must be >= 0", invalid.stdout + invalid.stderr)
         with tempfile.TemporaryDirectory() as tmp:
             sampled = _launch("single", "--task", "gsm8k", *api, "--temperature", "0.7", "--top-k", "20",
-                              "--logs-root", tmp)
+                              "--artifacts-dir", tmp)
             self.assertEqual(sampled.returncode, 0, sampled.stdout + sampled.stderr)
             config = _run_config(tmp)["configuration"]
         self.assertEqual((config["nothink_temperature"], config["nothink_top_p"], config["think_top_k"]),
@@ -828,7 +788,7 @@ class LaunchFlowTests(unittest.TestCase):
         # A bad value must stop the job, not be dropped from the request.
         for env in ({"CHAT_FORMAT": "apertus2", "THINK_TOP_P": "3"}, {"NOTHINK_TEMPERATURE": "-1"}):
             with self.subTest(env):
-                with self.assertRaises(subprocess.CalledProcessError):
+                with self.assertRaisesRegex(ValueError, "Invalid sampling settings"):
                     _gen_kwargs(**env)
 
     def test_apertus2_requirements_pin_full_commits(self) -> None:

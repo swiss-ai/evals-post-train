@@ -11,6 +11,7 @@
 #   terminal_bench_2_1 Terminal-Bench 2.1, 89 tasks (Artificial Analysis's protocol: --attempts 3)
 #   terminal_bench_4   Terminal-Bench 4.0.0, 66 tasks
 #   deep_swe           DeepSWE v1.1, 113 tasks
+#   <bench>_{openhands,opencode,pi,codex,hermes}  swe_bench, terminal_bench_2, multi_swe_bench and deep_swe under their own names for in-sandbox agents
 #   slop_code_bench    SlopCodeBench, 36 problems
 #   senior_swe_bench   Senior SWE-bench v2026.06, 50 public tasks (--sandbox docker or opensandbox, not
 #                       k8s: wildcard-hostname network allowlists, which a NetworkPolicy cannot
@@ -48,36 +49,64 @@
 #                               model: a check of the environments and verifiers.
 #   --agent <name>              Harbor agent (default: terminus-2; see `harbor run --help`).
 #   --agent-kwarg <k=v>         Harbor --ak, repeatable, e.g. model_info='{"max_input_tokens": 32768}'
+#   --agent-env <KEY=VALUE>     Harbor --ae, repeatable: an environment variable for the agent's sandbox, its
+#                               installation included (e.g. UV_EXCLUDE_NEWER=2026-01-20T00:00:00Z).
 #   --temperature V, --top-p V, --top-k V, --min-p V, --repetition-penalty V
 #                               Sampling of the model (terminus-2 only; defaults: configs/sampling_defaults.json,
 #                               0.6 / 0.95; 'none' leaves one out). Your own --agent-kwarg temperature=... wins
 #                               over the defaults, these flags win over both. --sampling-profile <name> picks a
 #                               profile (e.g. greedy), --sampling-config <file> another config file.
+#   --enable-thinking, --no-enable-thinking, --reasoning-effort <level>
+#                               Thinking and reasoning effort of the model (terminus-2 only; same flags as the other
+#                               launchers, scripts/common/thinking.py). Unset: the model's server-side default. They
+#                               go in the agent's llm_kwargs extra_body (chat_template_kwargs) and, for the effort,
+#                               its reasoning_effort kwarg; they win over your own --agent-kwarg of the same name.
 #                               so terminus-2 knows a served model's context window.
 #   --name <name>              Run name (default: derived from --model).
-#   --work-dir <path>          Output dir (default: logs/harbor/<name>): jobs/<benchmark>/ (Harbor's
+#   --model-id <owner/model>   Write Every Eval Ever records of the complete results when the run is over
+#                              (docs/results.md); without it, a notice and no records.
+#   --artifacts-dir <path>, --model-serve-id <id>  The run folder is <path>/<id> (scripts/common/artifacts.py).
+#   --out-dir <path>          Output dir (default: <run folder>/results/harbor/<name>): jobs/<benchmark>/ (Harbor's
 #                               trials) and summary.json.
 #   --sandbox docker|k8s|opensandbox  See above.
-#   --limit <n>                 First n tasks per benchmark (smoke tests).
+#   --limit <n>                 A random subset of n tasks per benchmark (seeded, 42); a fraction < 1 is a
+#                               share of the tasks (not with --task).
 #   --task <glob>               Only tasks matching this name (repeatable).
 #   --max-concurrency <n>       Trials in flight at once = containers alive at once (default: 4).
 #   --attempts <n>              Attempts per task (default: 1; more add Harbor's pass@k to summary.json).
+#   --pass-at-k <k,...>         The pass@k of summary.json and W&B, e.g. 2,3 (default: Harbor's own: 2, 4, 5, ...).
 #   --timeout-multiplier <f>    Multiplies every task's timeouts (default: 1.0).
 #   --agent-network allowlist|public  SWE-bench Verified/Pro: during the agent phase the sandbox
 #                               reaches only package indexes (allowlist, the default), not GitHub
 #                               and the other hosts that have each task's fix, as SWE-bench's
 #                               leaderboard checklist asks; public is the published tasks' open
-#                               internet (scripts/common/swe_bench_egress.py).
+#                               internet (configs/agent_allowlists.json).
+#   --sandbox-storage-request <quantity>  --sandbox opensandbox: the ephemeral storage each
+#                               sandbox requests (e.g. 500M); a request, not a limit.
+#   --sandbox-cpu-request <quantity>      --sandbox opensandbox: the CPU each sandbox requests
+#                               (e.g. 500m); a request, not a limit (the task's CPU limit stays unchanged).
+#   --model-tunnel              An agent that runs inside the sandbox (OpenHands, ...) cannot reach the
+#   --chisel-dir <dir>          model on Clariden from Breithorn: open a reverse tunnel from every sandbox to
+#                               --api-base-url (chisel, scripts/harbor/model_tunnel.py; the node's client from
+#                               scripts/harbor/fetch_chisel.sh, default dir $CHISEL_DIR; the server is the
+#                               sandbox's own, mounted by the OpenSandbox server). The agent gets
+#                               api_base=http://127.0.0.1:8000/v1. --sandbox opensandbox only; not for
+#                               terminus-2, which calls the model from the node.
 #   --wandb-entity <entity>     W&B entity and project to upload the results to (also WANDB_ENTITY,
-#   --wandb-project <project>   WANDB_PROJECT; default apertus/apertus-1.5-post-training-v0.1): one
+#   --wandb-project <project>   WANDB_PROJECT; default apertus/e-p-t-pool): one
 #                               run named --name, per benchmark its reward (or verifier metrics),
 #                               n_trials/n_scored/n_errors and a few sample trials. Uploaded whenever
 #                               a W&B key is available, also when some trials were not scored
 #                               (n_errors > 0); not for --gold runs.
 #   --no-wandb                  Don't upload (also WANDB_MODE=disabled).
+#   --meta <key=value>, --checkpoint-metadata <file>
+#                               Optional arbitrary checkpoint metadata (repeatable --meta; numeric/bool/JSON
+#                               values keep their types): persisted to <out-dir>/checkpoint_metadata.json
+#                               and logged to W&B (scripts/common/checkpoint_metadata.py).
 #
 # Environment (keys also from scripts/secrets.env, see scripts/common/secrets.sh):
-#   TARGET_API_KEY   key for --api-base-url (default: CSCS_SERVING_API).
+#   TARGET_API_KEY   key for --api-base-url (default: the CSCS key for that URL,
+#                    see scripts/common/secrets.sh).
 #   HARBOR_VENV      venv to run from (default: the cached venv of the lock, see
 #                    scripts/common/locked_venv.sh). With EVAL_PREBUILT_ENV=1 (the prebuilt image,
 #                    containers/Dockerfile.eval) it must already hold Harbor: nothing is
@@ -92,8 +121,9 @@
 #   OPENSANDBOX_API_KEY  --sandbox opensandbox: key for the OpenSandbox server.
 #   OPENSANDBOX_DOMAIN   --sandbox opensandbox: the server (default: Breithorn's Kata endpoint).
 #
-# The run exits non-zero when any trial ended without a verifier reward (an infrastructure
-# failure, listed under evaluation_errors in summary.json): its benchmark's score is incomplete.
+# The run exits non-zero when any trial could not be scored (no verifier reward, or a failure that is
+# not the model's; listed under evaluation_errors in summary.json): its benchmark's score is
+# incomplete. Run it again with the same --out-dir to redo those trials.
 #
 # Examples:
 #   scripts/harbor/run_harbor_eval.sh --benchmark swe_bench,terminal_bench_2 --gold --limit 2
@@ -118,21 +148,36 @@ GOLD=0
 API_BASE_URL=${API_BASE_URL:-""}
 NO_WANDB=0
 RUN_ARGS=()
+BENCHMARKS=""
+EEE_MODEL_ID=""
+LAUNCH_SETTINGS=""
+CHECKPOINT_META_ARGS=()
+CHECKPOINT_METADATA_JSON=""
+CHECKPOINT_METADATA_FILE=""
+LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
     case "$1" in
         --model) MODEL=$2; shift 2 ;;
         --name) NAME=$2; shift 2 ;;
-        --work-dir) WORK_DIR=$2; shift 2 ;;
+        --model-id) EEE_MODEL_ID=$2; shift 2 ;;
+        --out-dir) WORK_DIR=$2; shift 2 ;;
+        --artifacts-dir) export ARTIFACTS_DIR=$2; shift 2 ;;
+        --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
         --sandbox) SANDBOX=$2; shift 2 ;;
         --api-base-url) API_BASE_URL=$2; shift 2 ;;
         --gold) GOLD=1; shift ;;
         --wandb-entity) WANDB_ENTITY=$2; shift 2 ;;
         --wandb-project) WANDB_PROJECT=$2; shift 2 ;;
         --no-wandb) NO_WANDB=1; shift ;;
-        --benchmark|--agent|--agent-kwarg|--agent-network|--limit|--task|--max-concurrency|--attempts|--timeout-multiplier|\
+        --benchmark) BENCHMARKS=$2; RUN_ARGS+=("$1" "$2"); shift 2 ;;
+        --agent|--agent-kwarg|--agent-env|--agent-network|--limit|--task|--max-concurrency|--attempts|--pass-at-k|--timeout-multiplier|\
         --temperature|--top-p|--top-k|--min-p|--repetition-penalty|--sampling-profile|--sampling-config)
             RUN_ARGS+=("$1" "$2"); shift 2 ;;
+        --enable-thinking|--no-enable-thinking|--model-tunnel) RUN_ARGS+=("$1"); shift ;;
+        --chisel-dir|--sandbox-storage-request|--sandbox-cpu-request) RUN_ARGS+=("$1" "$2"); shift 2 ;;
+        --reasoning-effort) RUN_ARGS+=("$1" "$2"); shift 2 ;;
+        --meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) die "Unknown argument: $1 (see --help)" ;;
     esac
@@ -150,6 +195,8 @@ fi
 
 # shellcheck source=scripts/common/secrets.sh
 source scripts/common/secrets.sh
+# shellcheck source=scripts/common/cache_dirs.sh
+source scripts/common/cache_dirs.sh
 # shellcheck source=scripts/common/wandb.sh
 source scripts/common/wandb.sh
 if (( NO_WANDB )); then
@@ -165,9 +212,14 @@ if [[ -z "$SANDBOX" ]]; then
 fi
 [[ "$SANDBOX" == docker || "$SANDBOX" == k8s || "$SANDBOX" == opensandbox ]] ||
     die "--sandbox must be docker, k8s or opensandbox, got: $SANDBOX"
+if (( ${#CHECKPOINT_META_ARGS[@]} > 0 )); then
+    CHECKPOINT_METADATA_JSON=$(python3 -m scripts.common.checkpoint_metadata --format json "${CHECKPOINT_META_ARGS[@]}") || exit 1
+fi
 
 NAME=${NAME:-$(echo "${MODEL:-gold}" | tr '/: ' '---')}
-WORK_DIR=${WORK_DIR:-"logs/harbor/$NAME"}
+ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "${MODEL:-gold}") || exit 1
+eval "$ARTIFACTS_OUT"
+WORK_DIR=${WORK_DIR:-"$RUN_DIR/results/harbor/$NAME"}
 
 if [[ "$SANDBOX" == opensandbox && -n "${OPENSANDBOX_API_KEY:-}" ]]; then
     export OPENSANDBOX_API_KEY
@@ -177,7 +229,10 @@ for key in ANTHROPIC_API_KEY PORTKEY_API_KEY; do
     if [[ -n "${!key:-}" ]]; then export "${key?}"; fi
 done
 # Not HARBOR_API_KEY: Harbor reads that as its Harbor Hub credential.
-export EVAL_MODEL_API_KEY="${TARGET_API_KEY:-${CSCS_SERVING_API:-}}"
+export EVAL_MODEL_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
+# shellcheck source=scripts/common/preflight.sh
+source scripts/common/preflight.sh
+preflight_done
 
 # Harbor and the Multi-SWE-bench adapter are installed with uv (Harbor needs Python >= 3.12,
 # which uv fetches where the system has none, e.g. Clariden's 3.6).
@@ -202,7 +257,14 @@ else
 fi
 
 mkdir -p "$WORK_DIR"
-CMD=("$PY" -m scripts.harbor.run "${MODEL_ARGS[@]}" --work-dir "$WORK_DIR" --sandbox "$SANDBOX"
+# Not for --gold: the reference solutions are no model's result.
+(( GOLD )) || LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$WORK_DIR" --framework harbor \
+    --tasks "$BENCHMARKS" --launcher scripts/harbor/run_harbor_eval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || exit 1
+if [[ -n "$CHECKPOINT_METADATA_JSON" ]]; then
+    CHECKPOINT_METADATA_FILE=$(python3 -m scripts.common.checkpoint_metadata \
+        --from-json "$CHECKPOINT_METADATA_JSON" --out-dir "$WORK_DIR" --format path) || exit 1
+fi
+CMD=("$PY" -m scripts.harbor.run "${MODEL_ARGS[@]}" --out-dir "$WORK_DIR" --sandbox "$SANDBOX"
      ${RUN_ARGS[@]+"${RUN_ARGS[@]}"})
 echo "Running: ${CMD[*]}"
 # In the background with SIGTERM passed on, so that a stopped run (e.g. the sbatch's time-limit
@@ -217,11 +279,20 @@ wait "$RUN_PID" || STATUS=$?
 while kill -0 "$RUN_PID" 2>/dev/null; do wait "$RUN_PID" || STATUS=$?; done
 trap - TERM INT
 echo ""
+if (( STATUS == 143 )); then
+    echo "The run was stopped: not uploading its partial scores ($WORK_DIR)." >&2
+    exit $STATUS
+fi
 echo "Done. Scores and run metadata: $WORK_DIR/summary.json"
+
+# shellcheck source=scripts/common/eee_export.sh
+source scripts/common/eee_export.sh
+eee_export "$PY"
 
 if (( WANDB_UPLOAD )) && [[ -f "$WORK_DIR/summary.json" ]]; then
     UPLOAD_CMD=("$PY" -m scripts.results.update_wandb_harbor --entity "$WANDB_ENTITY"
-                --project "$WANDB_PROJECT" --name "$NAME" --work-dir "$WORK_DIR")
+                --project "$WANDB_PROJECT" --name "$NAME" --out-dir "$WORK_DIR")
+    [[ -n "$CHECKPOINT_METADATA_FILE" ]] && UPLOAD_CMD+=(--checkpoint-metadata "$CHECKPOINT_METADATA_FILE")
     echo ""
     echo "Uploading results to wandb"
     echo "Running: ${UPLOAD_CMD[*]}"

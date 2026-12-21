@@ -1,0 +1,3 @@
+# The StonyBrookNLP/musique commit scripts/inspect_ai/tasks/musique_full.py takes the official
+# evaluation metrics (`metrics/`) from. A bump is a deliberate change of this file: it changes the scorer.
+922ac98f19a201998dbdae6d7f2887a5258dbdeb

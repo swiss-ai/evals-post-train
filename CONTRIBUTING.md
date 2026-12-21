@@ -1,6 +1,11 @@
 # Contributing
 
-Keep this repo stand-alone (not coupled to a downstream consumer), and pin what you add (datasets, harness commits, packages) so runs can be repeated.
+## Principles
+
+- **Stand-alone:** no coupling to a downstream consumer.
+- **Generic:** no model-specific fixes in shared code (launchers, probes, checks, scripts): no detection keyed on a model name, and no loosening of a shared check because one model trips it. A model that does not fit the generic mechanism gets an existing per-run flag in its suite setup (`flags`, `launch` in `configs/suites/`; e.g. Nemotron's `--no-bos`), or the generic workaround documented.
+- **Simple:** one code path over extra modes; small PRs.
+- **Pinned:** pin what you add (datasets, harness commits, packages) so runs can be repeated.
 
 ## Before you open a PR
 
@@ -12,6 +17,8 @@ CI also runs syntax checks, ShellCheck and the Harbor tests ([ci.yml](.github/wo
 
 Smoke-test your change with a few samples (`--limit`) and `--no-wandb`, so nothing reaches the shared W&B project. For Harbor and EvalScope, `--gold` checks environments and scoring without a model.
 
+Run `bash -n` on edited shell scripts; they must work on macOS bash 3.2 (`${ARR[@]+"${ARR[@]}"}` under `set -u`), quote paths, and never `rm -rf` a variable path.
+
 **Bug fixes** come with a test in `tests/` that fails without the fix (offline `unittest`: no cluster, network or model), and update the docs if documented behavior changes.
 
 ## Adding a benchmark to an existing framework
@@ -22,23 +29,41 @@ Smoke-test your change with a few samples (`--limit`) and `--no-wandb`, so nothi
 | needs its own scorer, an LLM judge or a simulated user | Inspect AI |
 | is agentic coding or terminal work, one container per task | Harbor |
 
-EvalScope covers only SWE-bench Verified and Pro. Results are uploaded by the framework's existing W&B uploader.
+EvalScope covers SWE-bench Verified and Pro and LiveCodeBench. Results are uploaded by the framework's existing W&B uploader.
 
-**lm-evaluation-harness:** add the task to a task list in `configs/` and its `task/metric` to the matching `*_main_table.txt`. A task missing from [swiss-ai/lm-evaluation-harness](https://github.com/swiss-ai/lm-evaluation-harness) goes there first; then bump the commit in `requirements/lm-eval-harness.txt`. Details: [Adding a New Task](docs/lm-eval-harness.md#adding-a-new-task).
+**lm-evaluation-harness:** add the task to a [suite](docs/suites.md) under `configs/suites/` (or your task list and `*_main_table.txt`). A task missing from [swiss-ai/lm-evaluation-harness](https://github.com/swiss-ai/lm-evaluation-harness) goes there first (declare `repeat_support:` in its YAML if it will run with `--repeats`), then bump the commit in `requirements/lm-eval-harness.txt` and add an entry to `configs/eval_export/task_mappings.json` when it needs custom dataset or metric metadata for EEE export. Details: [Adding a New Task](docs/lm-eval-harness.md#adding-a-new-task).
 
 **Inspect AI:** a task in [inspect_evals](https://github.com/UKGovernmentBEIS/inspect_evals) needs no code (`--task <name>`); add an example to [docs/inspect-ai.md](docs/inspect-ai.md). Otherwise write a `@task` file, run it by path (`--task path/to/task.py`), and test it. `scripts/aaii/aa_lcr.py` and its `tests/test_aa_lcr.py` are an example with a judge.
 
 **Harbor:** add a pinned entry to `BENCHMARKS` in `scripts/harbor/run.py` (`name@1.0` or `@sha256:...`), list it in `run_harbor_eval.sh`'s header and [docs/harbor.md](docs/harbor.md), and check that `--gold --limit 2` scores 1 on each sandbox it supports. Tasks that need fixing after download get a patch in `scripts/harbor/task_patches.py`, with a test.
 
+**A new benchmark is done** only when it runs end to end, not just with `--limit`/`--gold`:
+
+- against an OpenAI-compatible endpoint (`--api-base-url`),
+- keeping per-sample traces on disk in the run folder by default ([docs/artifacts.md](docs/artifacts.md)),
+- uploading metrics (and stratified samples) to W&B by default (`--no-wandb` to skip),
+- exporting [Every Eval Ever (EEE)](docs/results.md#launched-runs) records for complete runs (when `--model-id` is given and `--limit` is not set), and
+- on both Clariden and Beverin.
+
+## Run outputs (traces, EEE, W&B)
+
+Every runner follows the same output contract ([docs/artifacts.md](docs/artifacts.md), [docs/results.md](docs/results.md)):
+
+- **Traces by default:** every run keeps full per-sample outputs and traces on disk in `<artifacts dir>/<model serve id>/results/<framework>/...` (`--log_samples` on lm-eval and lmms-eval, `.eval` logs on Inspect, trial folders on Harbor, per-sample outputs/trajectories on EvalScope, BFCL, tau2 and AutomationBench). Full traces stay on disk rather than going to W&B.
+- **EEE export for complete runs:** launchers save `launch_settings/<time>.json` (`scripts/common/launch_settings.py`) and call `eee_export` (`scripts/common/eee_export.sh`) on completion, writing EEE records under `eee_export/<time>/<framework>/<task>/` whenever `--model-id <owner/model>` is given and the run is complete (no `--limit`, no failed requests).
+- **W&B upload by default:** launchers upload to W&B automatically via `scripts/common/wandb.sh` whenever `WANDB_API_KEY` is available, skipping only on `--no-wandb`, `WANDB_MODE=disabled`, or `--gold` (`run_tau2_bench.sh` is the current exception and uses manual `update_wandb_tau2`; new runners must upload by default).
+
 ## Adding a framework
 
-Follow the layout of the existing four:
+Follow the layout of the existing runners:
 
-- [ ] `scripts/<framework>/run_<framework>_eval.sh` and `.sbatch` (Clariden), taking `--model`, `--api-base-url`, `--name`, `--limit`, reading `TARGET_API_KEY` (default `CSCS_SERVING_API`; keys come from the environment or `scripts/secrets.env` via `scripts/common/secrets.sh`), and honoring `EVAL_PREBUILT_ENV=1` (no install at run time).
-- [ ] W&B through `scripts/common/wandb.sh`, with an uploader `scripts/results/update_wandb_<framework>.py`.
+- [ ] `scripts/<framework>/run_<framework>_eval.sh` and `.sbatch` (Clariden), taking `--model`, `--api-base-url`, `--name`, `--limit`, `--model-id`, reading `TARGET_API_KEY` (default `CSCS_SERVING_API`; keys come from the environment or `scripts/secrets.env` via `scripts/common/secrets.sh`), and honoring `EVAL_PREBUILT_ENV=1` (no install at run time).
+- [ ] Per-sample traces written into the run's output directory by default on every run.
+- [ ] W&B upload on by default through `scripts/common/wandb.sh` (`--no-wandb` to skip), with an uploader `scripts/results/update_wandb_<framework>.py`.
+- [ ] Every Eval Ever (EEE) export for complete runs: save launch settings with `scripts/common/launch_settings.py`, add a reader in `scripts/results/eval_export/launch_export.py`, and call `eee_export` (`scripts/common/eee_export.sh`) at the end of the runner.
 - [ ] `requirements/<framework>-runtime.txt`, locked by `scripts/common/lock_requirements.sh`, installed through `scripts/common/locked_venv.sh` and in `containers/Dockerfile.eval`.
 - [ ] `scripts/common/k8s_sandbox.py` for `--sandbox k8s`, if tasks run in containers.
-- [ ] Tests, plus a CI job if they need their own Python or packages.
+- [ ] Tests (including W&B and EEE export coverage), plus a CI job if they need their own Python or packages.
 - [ ] `docs/<framework>.md`, and the README's tables, Quick Start and Repository Structure.
 
 ## Changing a dependency
@@ -48,6 +73,9 @@ Edit the `requirements/*.txt`, run `scripts/common/lock_requirements.sh` (needs 
 | File | Installed as |
 |---|---|
 | `inspect-runtime`, `evalscope-runtime`, `harbor-runtime`, `harbor-adapters` | the `.lock` |
-| `lm-eval-runtime` | the `.lock` in the prebuilt image (`openai` backend); the `.txt` by in-job backends, whose containers provide torch |
-| `lm-eval-harness.txt` | no lock: the harness commit, installed `--no-deps` (its dependencies go in `lm-eval-runtime.txt`) |
-| `apertus2.txt` | no lock: the `apertus-common` commit, installed `--no-deps` for `--chat-format apertus2` runs: into the harness overlay of built environments, and from a wheel the launcher builds (`prepare_apertus_common.sh`) on the prebuilt image (not in the image: private repository); its dependencies are in `lm-eval-runtime.lock` |
+| `lm-eval-runtime` | the `.lock`, in the prebuilt image and the built environment; the `.txt` only by the Megatron checkpoint converter, whose container provides torch |
+| `lm-eval-harness.txt` | no lock: the harness commit, installed `--no-deps` (its dependencies go in `lm-eval-runtime.txt`); not in the prebuilt image, whose jobs fetch it (`scripts/common/pinned_repo.sh`), so a bump needs no image build |
+| `kimina-runtime`, `kimina-server.commit` | the `.lock`, by `scripts/kimina/run_kimina.sbatch`; the `.commit` is the server it clones ([docs/kimina.md](docs/kimina.md)) |
+| `medxpertqa-upstream.commit` | no lock: the authors' MedXpertQA commit `scripts/inspect_ai/tasks/medxpertqa.py` downloads its prompts, answer parsing and questions from |
+| `musique-upstream.commit` | no lock: the `StonyBrookNLP/musique` commit `scripts/inspect_ai/tasks/musique_full.py` downloads its official `metrics/` scorer from |
+| `apertus2.txt` | no lock: the `apertus-common` commit, installed `--no-deps` for `--chat-format apertus2` runs: into the harness overlay of built environments, and fetched by the prebuilt image's jobs (`scripts/common/pinned_repo.sh`), so a bump needs no image build; it is also the vLLM plugin of `docs/thinking.md`; its dependencies are in `lm-eval-runtime.lock` |

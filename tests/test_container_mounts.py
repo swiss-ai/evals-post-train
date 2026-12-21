@@ -7,7 +7,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 CONTAINER_CONFIGS = (
     "env.toml",
     "env_vllm.toml",
-    "env_sglang.toml",
 )
 
 
@@ -67,14 +66,14 @@ class ContainerMountTests(unittest.TestCase):
         # The container's torchvision and torch libraries are built for its own torch, not the lock's.
         scripts = REPO_ROOT / "scripts" / "lm_eval_harness"
         build_script = (scripts / "build_eval_env.sh").read_text(encoding="utf-8")
-        lock_branch = build_script[build_script.index('if [[ "$EVAL_RUNTIME_REQUIREMENTS" == *.lock ]]'):]
+        lock_branch = build_script[build_script.index('if [[ "$EVAL_RUNTIME_REQUIREMENTS" == *.lock'):]
         lock_branch = lock_branch[:lock_branch.index("\nfi\n")]
         self.assertIn("BASE_VENV_ARGS=()", lock_branch)
         self.assertIn("grep -vx '.*/torch/lib'", lock_branch)
         self.assertIn('python -m venv "${BASE_VENV_ARGS[@]}"', build_script)
         self.assertIn("isolated venv", build_script[:build_script.index("OVERLAY_KEY=")])
         evaluate_script = (scripts / "run_lm_eval.sbatch").read_text(encoding="utf-8")
-        openai_branch = evaluate_script[evaluate_script.rindex('elif [[ $LM_EVAL_BACKEND == "openai" ]]'):]
+        openai_branch = evaluate_script[evaluate_script.rindex("# No model is loaded in-job"):]
         self.assertLess(openai_branch.index("grep -vx '.*/torch/lib'"), openai_branch.index("$LOAD_ENV_CMD"))
 
 

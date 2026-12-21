@@ -23,8 +23,11 @@ import argparse
 import glob
 import json
 import os
+import re
 import signal
 import sys
+import threading
+import time
 import uuid
 from typing import Any, Dict, List, Optional
 
@@ -70,6 +73,9 @@ BENCHMARKS: Dict[str, Dict[str, Any]] = {
     },
 }
 
+# Samples in flight (= sandboxes alive for the sandboxed benchmarks) unless the benchmark sets its own.
+DEFAULT_CONCURRENCY = 4
+
 HUB_REVISION_KEY = {"huggingface": "hf_dataset_revision", "modelscope": "dataset_revision"}
 
 # EvalScope applies its own default for API models (DEFAULT_TEXT_GEN_SERVICE_CONFIG, greedy)
@@ -92,7 +98,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--model", default=None, help="Served model name (not with --gold).")
     p.add_argument("--api-base-url", default=None, help="OpenAI-compatible /v1 root (not with --gold).")
     p.add_argument("--gold", action="store_true", help="Score the reference patches instead of running a model.")
-    p.add_argument("--work-dir", required=True)
+    p.add_argument("--out-dir", required=True)
     p.add_argument("--sandbox", choices=("docker", "k8s", "opensandbox"), default="docker")
     p.add_argument("--sandbox-config", default="{}", help="JSON merged into every sandbox's config.")
     p.add_argument(
@@ -100,12 +106,12 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         choices=("allowlist", "public"),
         default="allowlist",
         help="--sandbox opensandbox: the agent loop's sandboxes reach only package indexes "
-        "(allowlist, the default; scripts/common/swe_bench_egress.py) or the whole internet "
+        "(allowlist, the default; configs/agent_allowlists.json) or the whole internet "
         "(public). Scoring keeps its network. Other sandboxes are always public.",
     )
     p.add_argument("--limit", type=float, default=None)
-    p.add_argument("--shuffle", action="store_true", help="Shuffle (seed 42) before --limit.")
-    p.add_argument("--max-concurrency", type=int, default=4)
+    p.add_argument("--shuffle", action="store_true", help="Shuffle the dataset (seed 42); a --limit always does.")
+    p.add_argument("--max-concurrency", type=int, default=None)
     p.add_argument("--max-steps", type=int, default=None)
     p.add_argument("--strategy", default=None)
     p.add_argument("--command-timeout", type=float, default=None)
@@ -114,6 +120,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         p.add_argument("--" + flag, default=None, help="Sampling setting, or 'none' to leave it out.")
     p.add_argument("--sampling-profile", default=None, help="Profile of the sampling config (e.g. greedy).")
     p.add_argument("--sampling-config", default=None, help="Sampling config (default: configs/sampling_defaults.json).")
+    p.add_argument("--enable-thinking", dest="enable_thinking", action="store_true", default=None,
+                   help="Switch the model's chat-template thinking on.")
+    p.add_argument("--no-enable-thinking", dest="enable_thinking", action="store_false",
+                   help="Switch the model's chat-template thinking off.")
+    p.add_argument("--reasoning-effort", default=None, help="Reasoning effort of the model.")
     p.add_argument(
         "--completions",
         action="store_true",
@@ -138,7 +149,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 
 def agent_allowed_hosts(args: argparse.Namespace) -> Optional[tuple]:
     """What the agent loop's sandboxes may reach with --sandbox opensandbox (None: everything):
-    package indexes (scripts/common/swe_bench_egress.py) and, as Harbor adds it, the model
+    package indexes (the swe_bench list of configs/agent_allowlists.json) and, as Harbor adds it, the model
     endpoint's host, for an agent that runs inside the sandbox and calls the model from there
     (EvalScope's external runners; they also install themselves from other hosts, so they need
     --agent-network public). The default strategies call the model from this process."""
@@ -146,10 +157,11 @@ def agent_allowed_hosts(args: argparse.Namespace) -> Optional[tuple]:
         return None
     from urllib.parse import urlsplit
 
-    from scripts.common.swe_bench_egress import AGENT_ALLOWED_HOSTS
+    from scripts.common.agent_egress import allowed_hosts
 
+    hosts = allowed_hosts("swe_bench")  # both agentic benchmarks of this runner are SWE-bench
     host = urlsplit(args.api_base_url).hostname if args.api_base_url else None
-    return AGENT_ALLOWED_HOSTS + ((host,) if host and host not in AGENT_ALLOWED_HOSTS else ())
+    return hosts + ((host,) if host and host not in hosts else ())
 
 
 def parse_pairs(pairs: List[str], flag: str, as_json: bool) -> Dict[str, Any]:
@@ -192,7 +204,29 @@ def resolved_revisions(names: List[str], overrides: List[str]) -> Dict[str, str]
     stray = sorted(set(given) - set(names))
     if stray:
         raise SystemExit(f"--dataset-revision for a benchmark that is not selected: {', '.join(stray)}")
-    return {n: given.get(n, BENCHMARKS[n]["revision"]) for n in names}
+    return {n: given.get(n, BENCHMARKS[n]["revision"]) for n in names if given.get(n, BENCHMARKS[n]["revision"])}
+
+
+def printable_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """The task config for the log: without the model's api_key, and with the value of every extra_param
+    that looks like a secret masked."""
+    shown = {k: v for k, v in cfg.items() if k != "api_key"}
+    shown["dataset_args"] = {
+        name: {
+            **dataset,
+            "extra_params": {
+                k: "***" if re.search(r"KEY|TOKEN|SECRET|PASSWORD", k, re.I) else v
+                for k, v in dataset.get("extra_params", {}).items()
+            },
+        }
+        for name, dataset in cfg.get("dataset_args", {}).items()
+    }
+    return shown
+
+
+def needs_sandbox(names: List[str]) -> bool:
+    """Whether any selected benchmark runs or scores in a sandbox ."""
+    return any(BENCHMARKS[n].get("sandbox", True) for n in names)
 
 
 def sandbox_config(args: argparse.Namespace) -> Dict[str, Any]:
@@ -216,8 +250,12 @@ def generation_config(args: argparse.Namespace) -> Dict[str, Any]:
 
     top_k, top_p, temperature and repetition_penalty are EvalScope fields; min_p goes in extra_body,
     which the OpenAI-compatible server reads. 'none' on a flag removes that setting.
+
+    The thinking flags (scripts/common/thinking.py) set EvalScope's reasoning_effort and the chat-template
+    kwargs in extra_body; they win over --generation-config. Chat-template settings mean nothing to
+    --completions (plain text to /v1/completions), which refuses them.
     """
-    from scripts.common import sampling
+    from scripts.common import sampling, thinking
 
     def to_config(values: Dict[str, Any]) -> Dict[str, Any]:
         cfg = {key: value for key, value in values.items() if key != "min_p"}
@@ -232,7 +270,19 @@ def generation_config(args: argparse.Namespace) -> Dict[str, Any]:
             for name in sampling.SAMPLERS
             if getattr(args, name) is not None
         }
-        cfg = to_config(sampling.resolve("evalscope", config=config, profile=args.sampling_profile))
+        cfg = to_config(
+            sampling.resolve(
+                "evalscope",
+                config=config,
+                profile=args.sampling_profile,
+                enable_thinking=args.enable_thinking,
+                reasoning_effort=args.reasoning_effort,
+            )
+        )
+        # Streamed, so that a long generation is not a silent connection (the serving platform drops one after
+        # 10 minutes); --generation-config may turn it off. The --completions adapter does not stream.
+        if not args.completions:
+            cfg["stream"] = True
         user = json.loads(args.generation_config)
         cfg.update({key: value for key, value in user.items() if key != "extra_body"})
         if "extra_body" in user:
@@ -247,6 +297,14 @@ def generation_config(args: argparse.Namespace) -> Dict[str, Any]:
                 cfg.pop(name, None)
             else:
                 cfg[name] = value
+        thinking_values = thinking.resolve(args.enable_thinking, args.reasoning_effort)
+        if thinking_values and args.completions:
+            raise ValueError("--completions sends plain text to /v1/completions: no chat template for the thinking flags")
+        if "reasoning_effort" in thinking_values:
+            cfg["reasoning_effort"] = thinking_values["reasoning_effort"]
+        body = thinking.merge_extra_body(cfg.get("extra_body"), thinking_values)
+        if body:
+            cfg["extra_body"] = body
     except ValueError as exc:
         raise SystemExit(f"Error: {exc}") from exc
     if args.completions:
@@ -266,10 +324,10 @@ def build_task_config(args: argparse.Namespace, names: List[str], revisions: Dic
     hub = dataset_hub(names)
     dataset_args = {
         BENCHMARKS[n]["evalscope"]: {
-            HUB_REVISION_KEY[hub]: revisions[n],
+            **({HUB_REVISION_KEY[hub]: revisions[n]} if n in revisions else {}),
             **({"subset_list": subset_list(n, args)} if subset_list(n, args) else {}),
             "extra_params": {**BENCHMARKS[n]["extra_params"], **environment_extra_params(n), **extra_params},
-            **({"shuffle": True} if args.shuffle else {}),
+            **({"shuffle": True} if args.shuffle or args.limit is not None else {}),
         }
         for n in names
     }
@@ -297,14 +355,15 @@ def build_task_config(args: argparse.Namespace, names: List[str], revisions: Dic
         "datasets": [BENCHMARKS[n]["evalscope"] for n in names],
         "dataset_args": dataset_args,
         "dataset_hub": hub,
-        "eval_batch_size": args.max_concurrency,
+        "eval_batch_size": args.max_concurrency or min(BENCHMARKS[n].get("max_concurrency", DEFAULT_CONCURRENCY) for n in names),
         "generation_config": generation_config(args),
-        "work_dir": args.work_dir,
+        "work_dir": args.out_dir,
         "no_timestamp": True,
+    }
+    if needs_sandbox(names):
         # Every sandbox (agent loop and scorer) reads this; the engine stays "docker"
         # either way -- with --sandbox k8s or opensandbox, the Docker manager itself is swapped out.
-        "sandbox": {"enabled": True, "engine": "docker", "default_config": sandbox_config(args)},
-    }
+        cfg["sandbox"] = {"enabled": True, "engine": "docker", "default_config": sandbox_config(args)}
     if agent:
         # Only explicitly given fields: EvalScope keeps the benchmark's own
         # strategy/max_steps for anything left unset.
@@ -334,6 +393,44 @@ def collect_reports(work_dir: str) -> List[Dict[str, Any]]:
             }
         )
     return reports
+
+
+PROGRESS_INTERVAL = 120  # seconds between progress lines
+
+
+def review_progress(work_dir: str, since: float) -> Dict[str, Dict[str, int]]:
+    """Per review file written since `since` (a run's own, not an earlier run's in the same
+    work dir): {"<model>/<dataset>_<subset>": {"done", "passed", "failed"}}. A sample passed when
+    its first metric is 1, failed when its score status is not "success" (a request or scoring
+    error); a wrong answer is neither."""
+    progress: Dict[str, Dict[str, int]] = {}
+    for path in sorted(glob.glob(os.path.join(work_dir, "reviews", "*", "*.jsonl*"))):
+        if os.path.getmtime(path) < since:
+            continue
+        done = passed = failed = 0
+        with open(path) as f:
+            for line in f:
+                try:
+                    score = json.loads(line)["sample_score"]["score"]
+                except (json.JSONDecodeError, KeyError, TypeError):
+                    continue  # the line being written
+                done += 1
+                values = list((score.get("value") or {}).values())
+                passed += bool(values) and values[0] == 1
+                failed += score.get("status", "success") != "success"
+        key = re.sub(r"\.jsonl.*$", "", os.path.relpath(path, os.path.join(work_dir, "reviews")))
+        entry = progress.setdefault(key, {"done": 0, "passed": 0, "failed": 0})
+        entry["done"] += done
+        entry["passed"] += passed
+        entry["failed"] += failed
+    return progress
+
+
+def log_progress(work_dir: str, since: float, stop: threading.Event) -> None:
+    """Print review_progress every PROGRESS_INTERVAL seconds until `stop` is set."""
+    while not stop.wait(PROGRESS_INTERVAL):
+        for key, p in review_progress(work_dir, since).items():
+            print(f"[progress] {key}: {p['done']} scored, {p['passed']} passed, {p['failed']} failed", flush=True)
 
 
 # Reasons SWE-bench's eval_instance gives up that are the model's doing, not the
@@ -423,24 +520,25 @@ def main(argv: Optional[List[str]] = None) -> int:
         raise SystemExit(f"--completions has no base-model prompt for {', '.join(chat_only)}: only live_code_bench")
     if args.sandbox == "k8s" and (no_pool := [n for n in names if BENCHMARKS[n].get("pool")]):
         raise SystemExit(f"{', '.join(no_pool)} score in a sandbox pool, which --sandbox k8s does not have: use docker or opensandbox")
-    os.makedirs(args.work_dir, exist_ok=True)
+    os.makedirs(args.out_dir, exist_ok=True)
 
-    from scripts.evalscope import swe_bench_scoring
+    if needs_sandbox(names):
+        from scripts.evalscope import swe_bench_scoring
 
-    swe_bench_scoring.install(sandbox_config(args))
-    if args.sandbox == "k8s":
-        from scripts.common import k8s_sandbox
+        swe_bench_scoring.install(sandbox_config(args))
+        if args.sandbox == "k8s":
+            from scripts.common import k8s_sandbox
 
-        if "memory_limit" not in json.loads(args.sandbox_config) and not k8s_sandbox.setting("MEMORY_REQUEST"):
-            os.environ["SANDBOX_K8S_MEMORY_REQUEST"] = K8S_MEMORY_REQUEST
-        k8s_sandbox.install()
-    elif args.sandbox == "opensandbox":
-        from scripts.common import opensandbox_sandbox
+            if "memory_limit" not in json.loads(args.sandbox_config) and not k8s_sandbox.setting("MEMORY_REQUEST"):
+                os.environ["SANDBOX_K8S_MEMORY_REQUEST"] = K8S_MEMORY_REQUEST
+            k8s_sandbox.install()
+        elif args.sandbox == "opensandbox":
+            from scripts.common import opensandbox_sandbox
 
-        # One label for the whole run, so its leftovers can be deleted at the end.
-        os.environ.setdefault(opensandbox_sandbox.RUN_LABEL_ENV, f"evalscope-{uuid.uuid4().hex[:12]}")
-        opensandbox_sandbox.install(agent_allowed_hosts(args))
-        signal.signal(signal.SIGTERM, exit_on_sigterm)
+            # One label for the whole run, so its leftovers can be deleted at the end.
+            os.environ.setdefault(opensandbox_sandbox.RUN_LABEL_ENV, f"evalscope-{uuid.uuid4().hex[:12]}")
+            opensandbox_sandbox.install(agent_allowed_hosts(args))
+            signal.signal(signal.SIGTERM, exit_on_sigterm)
     if args.gold:
         install_gold()
     if args.completions:
@@ -452,13 +550,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     from evalscope.run import run_task
 
     cfg = build_task_config(args, names, revisions)
-    printable = {k: v for k, v in cfg.items() if k != "api_key"}
+    printable = printable_config(cfg)
     print("EvalScope task config:", json.dumps(printable, indent=2), flush=True)
 
+    stop_progress = threading.Event()
+    threading.Thread(target=log_progress, args=(args.out_dir, time.time(), stop_progress), daemon=True).start()
     try:
         run_task(cfg)
     finally:
-        if args.sandbox == "opensandbox":
+        stop_progress.set()
+        if args.sandbox == "opensandbox" and needs_sandbox(names):
             delete_leftover_sandboxes()
 
     summary = {
@@ -475,21 +576,21 @@ def main(argv: Optional[List[str]] = None) -> int:
         "dataset_revisions": revisions,
         "subsets": {n: subset_list(n, args) for n in names if subset_list(n, args)},
         "limit": cfg.get("limit"),
-        "reports": collect_reports(args.work_dir),
-        "evaluation_errors": evaluation_errors(args.work_dir),
+        "reports": collect_reports(args.out_dir),
+        "evaluation_errors": evaluation_errors(args.out_dir),
     }
     if "swe_bench_pro" in names:
         summary["swe_bench_pro_os_commit"] = swe_bench_pro_os_commit()
-    with open(os.path.join(args.work_dir, "summary.json"), "w") as f:
+    with open(os.path.join(args.out_dir, "summary.json"), "w") as f:
         json.dump(summary, f, indent=2)
     print(json.dumps(summary, indent=2))
     if not summary["reports"]:
-        print(f"No EvalScope reports found under {args.work_dir}/reports", file=sys.stderr)
+        print(f"No EvalScope reports found under {args.out_dir}/reports", file=sys.stderr)
         return 1
     if summary["evaluation_errors"]:
         total = sum(e["count"] for e in summary["evaluation_errors"].values())
         print(
-            f"{total} sample(s) could not be evaluated (see evaluation_errors in {args.work_dir}/summary.json "
+            f"{total} sample(s) could not be evaluated (see evaluation_errors in {args.out_dir}/summary.json "
             "and their logs): the scores count them as unresolved.",
             file=sys.stderr,
         )

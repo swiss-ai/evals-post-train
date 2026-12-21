@@ -1,7 +1,10 @@
 import asyncio
+import getpass
 import importlib.util
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -55,9 +58,9 @@ class RunnerTest(unittest.TestCase):
 
     def test_opensandbox_needs_a_key(self):
         with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit):
-            run.parse_args(["--benchmark", "swe_bench", "--gold", "--work-dir", "w", "--sandbox", "opensandbox"])
+            run.parse_args(["--benchmark", "swe_bench", "--gold", "--out-dir", "w", "--sandbox", "opensandbox"])
         with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}, clear=True):
-            args = run.parse_args(["--benchmark", "swe_bench", "--gold", "--work-dir", "w", "--sandbox", "opensandbox"])
+            args = run.parse_args(["--benchmark", "swe_bench", "--gold", "--out-dir", "w", "--sandbox", "opensandbox"])
         self.assertEqual(args.sandbox, "opensandbox")
 
     def test_opensandbox_sandboxes_get_8g_unless_given(self):
@@ -260,6 +263,7 @@ class CreateSandboxTest(unittest.TestCase):
         self.assertEqual(calls[2][1], "/")
         self.assertTrue(created["secure_access"])
         self.assertEqual(created["metadata"]["sandbox-run"], "run1")
+        self.assertEqual(created["metadata"]["created-by"], getpass.getuser())
         self.assertEqual(created["resource"], {"cpu": "2.0", "memory": "8Gi"})
         self.assertEqual(created["network_policy"].default_action, "allow")
 
@@ -299,16 +303,18 @@ class AgentNetworkTest(unittest.TestCase):
         self.assertEqual(self._created({})["network_policy"].default_action, "allow")
 
     def test_the_runner_allows_package_indexes_and_the_model_endpoint(self):
-        from scripts.common.swe_bench_egress import AGENT_ALLOWED_HOSTS
+        from scripts.common.agent_egress import allowed_hosts
+
+        hosts = allowed_hosts("swe_bench")
 
         def args(*extra):
-            return run.parse_args(["--benchmark", "swe_bench", "--work-dir", "w", "--model", "m",
+            return run.parse_args(["--benchmark", "swe_bench", "--out-dir", "w", "--model", "m",
                                    "--api-base-url", "https://api.example.ch/v1", *extra])
 
-        self.assertEqual(run.agent_allowed_hosts(args()), AGENT_ALLOWED_HOSTS + ("api.example.ch",))
+        self.assertEqual(run.agent_allowed_hosts(args()), hosts + ("api.example.ch",))
         self.assertIsNone(run.agent_allowed_hosts(args("--agent-network", "public")))
-        gold = run.parse_args(["--benchmark", "swe_bench", "--work-dir", "w", "--gold"])
-        self.assertEqual(run.agent_allowed_hosts(gold), AGENT_ALLOWED_HOSTS)
+        gold = run.parse_args(["--benchmark", "swe_bench", "--out-dir", "w", "--gold"])
+        self.assertEqual(run.agent_allowed_hosts(gold), hosts)
 
     def test_public_without_an_allowlist(self):
         created = self._created({opensandbox_sandbox.AGENT_ROLE_ENV: "agent"})
@@ -347,3 +353,88 @@ class InstallTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _Diagnostics:
+    """A sandbox as save_sandbox_logs sees it: its id and the two diagnostics calls."""
+
+    def __init__(self, sandbox_id="sbx-1", fail=False, url=None):
+        self.id = sandbox_id
+        self.fail = fail
+        self.url = url
+        self.calls = []
+
+    async def get_diagnostic_events(self, scope):
+        self.calls.append(("events", scope))
+        if self.fail:
+            raise RuntimeError("server down")
+        return SimpleNamespace(content="pulled the image", content_url=None, truncated=False)
+
+    async def get_diagnostic_logs(self, scope):
+        self.calls.append(("logs", scope))
+        if self.url:
+            return SimpleNamespace(content=None, content_url=self.url, truncated=True)
+        return SimpleNamespace(content="execd started", content_url=None, truncated=False)
+
+
+class SaveSandboxLogsTest(unittest.TestCase):
+    def test_events_and_logs_are_saved_by_sandbox_id(self):
+        sandbox = _Diagnostics()
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.dict(os.environ, {opensandbox_sandbox.LOG_DIR_ENV: f"{directory}/opensandbox"}):
+                asyncio.run(opensandbox_sandbox.save_sandbox_logs(sandbox))
+            saved = Path(directory, "opensandbox", "sbx-1.log").read_text()
+        self.assertEqual(
+            saved, "----- events -----\npulled the image\n\n----- logs -----\nexecd started\n"
+        )
+        self.assertEqual(sorted(sandbox.calls), [("events", "all"), ("logs", "all")])
+
+    def test_a_link_of_its_own_is_fetched_and_a_cut_is_said(self):
+        sandbox = _Diagnostics(url="https://elsewhere.example/x")
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(
+            os.environ, {opensandbox_sandbox.LOG_DIR_ENV: directory}
+        ), mock.patch.object(opensandbox_sandbox, "_fetch_text", return_value="from the link") as fetch:
+            asyncio.run(opensandbox_sandbox.save_sandbox_logs(sandbox))
+            saved = Path(directory, "sbx-1.log").read_text()
+        fetch.assert_called_once_with("https://elsewhere.example/x")
+        self.assertIn("from the link\n[the server cut this short]", saved)
+
+    def test_off_without_the_folder_and_never_raises(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = dict(os.environ)
+            env.pop(opensandbox_sandbox.LOG_DIR_ENV, None)
+            with mock.patch.dict(os.environ, env, clear=True):
+                sandbox = _Diagnostics()
+                asyncio.run(opensandbox_sandbox.save_sandbox_logs(sandbox))
+                self.assertEqual(sandbox.calls, [])
+            with mock.patch.dict(os.environ, {opensandbox_sandbox.LOG_DIR_ENV: directory}):
+                asyncio.run(opensandbox_sandbox.save_sandbox_logs(_Diagnostics(fail=True)))
+                asyncio.run(opensandbox_sandbox.save_sandbox_logs(None))
+            self.assertEqual(os.listdir(directory), [])
+
+    def test_the_manager_saves_a_sandboxs_logs_before_it_kills_it(self):
+        order = []
+
+        class Sandbox:
+            id = "sbx-2"
+
+            async def get_diagnostic_events(self, scope):
+                order.append("saved")
+                return SimpleNamespace(content="", content_url=None, truncated=False)
+
+            async def get_diagnostic_logs(self, scope):
+                return SimpleNamespace(content="", content_url=None, truncated=False)
+
+            async def kill(self):
+                order.append("killed")
+
+            async def close(self):
+                order.append("closed")
+
+        manager = opensandbox_sandbox.OpenSandboxSandboxManager.__new__(opensandbox_sandbox.OpenSandboxSandboxManager)
+        manager._boxes = {"sbx-2": SimpleNamespace(sandbox=Sandbox())}
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(
+            os.environ, {opensandbox_sandbox.LOG_DIR_ENV: directory}
+        ):
+            self.assertTrue(asyncio.run(manager.delete_sandbox("sbx-2")))
+        self.assertEqual(order, ["saved", "killed", "closed"])

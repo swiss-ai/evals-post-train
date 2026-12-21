@@ -11,13 +11,20 @@ Harbor's OpenSandboxEnvironment does the sandbox lifecycle, exec and file transf
   patch rules, not defaultAction) and read back. Connections opened before a change outlive it.
 - vm.overcommit_memory is 1 in the microVM, whose RAM is only the task's memory limit: memory
   allocations then behave as in a container on a large node (see _allow_overcommit).
+- With --sandbox-storage-request and --sandbox-cpu-request (run.py) a sandbox asks for that much
+  ephemeral storage or CPU: requests, not limits (the task's CPU limit stays intact; Harbor sends no
+  disk setting, and the task's storage_mb stays unused).
 - A command's output is rebuilt from its lines (the server streams one message per line, without
   the newline).
 - A command whose stream ended without a result raises: Harbor's exec would report exit code 0, so
   a dropped connection during verification could look like a passing test run.
 - Sandboxes are created with secure_access (per-sandbox access credentials, which the SDK sends
   with each call): Breithorn's server refuses sandboxes without it.
-- Sandboxes carry the sandbox-run=<OPENSANDBOX_RUN_LABEL> metadata (set per run by run.py), and
+- On the Kata endpoint, Docker Hub is not pulled from directly: it answers 429 to many pulls. Images
+  listed in configs/image_copies.json (SWE-bench Verified) come from our copies in the cluster's
+  registry, pinned by digest (image_copies in configs/endpoints.json); other Docker Hub images come
+  through its pull-through cache (docker_hub_mirror).
+- Sandboxes carry created-by=<user name> and the sandbox-run=<OPENSANDBOX_RUN_LABEL> metadata (set per run by run.py), and
   delete_run_sandboxes (scripts/common/opensandbox_sandbox.py) removes what a run left behind.
 
 OpenSandbox cannot build images: a task without [environment].docker_image has its Dockerfile
@@ -25,14 +32,21 @@ replayed in the sandbox (scripts/common/dockerfile_replay.py, as for --sandbox k
 commands get the replayed ENV, WORKDIR and USER. The replay needs network: the sandbox is created
 public and gets the task's policy once the replay is done.
 
+With --model-tunnel (run.py) the agent's sandbox also gets a reverse tunnel to the model server
+(scripts/harbor/model_tunnel.py), for agents that run inside the sandbox.
+
 The server is OPENSANDBOX_DOMAIN with OPENSANDBOX_API_KEY. It decides the container runtime, so
 this must be a Kata endpoint: a gVisor one rejects every network policy with HTTP 400.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
 import os
 import shlex
+from pathlib import Path
 from typing import Any
 
 from harbor.environments.base import ExecResult
@@ -48,18 +62,30 @@ from opensandbox.models.sandboxes import NetworkRule
 from scripts.common.opensandbox_sandbox import (  # noqa: F401
     OVERCOMMIT_COMMAND,
     RUN_LABEL_ENV,
+    save_sandbox_logs,
     RUN_LABEL_KEY,
+    USE_SERVER_PROXY,
     delete_run_sandboxes,
     joined_lines,
     replace_egress_policy,
+    sandbox_metadata,
 )
 from scripts.common.dockerfile_replay import DockerfileReplay, ImageConfig
+from scripts.harbor.model_tunnel import ModelTunnel, ModelTunnelConfig
 
-# Clients outside the cluster (a Clariden job, a laptop) reach sandboxes through the server.
-USE_SERVER_PROXY = True
 # Creating a sandbox can wait on a pull of a several-GB image (the SDK's default request is 30 s).
 REQUEST_TIMEOUT_SEC = 300
 READY_TIMEOUT_SEC = 1800
+# The pause between readiness checks of a new sandbox. A check that gets 503 is several requests,
+# and with hundreds of sandboxes waiting, Harbor's 2 s adds up to tens of requests a second.
+HEALTH_POLL_SEC = 10
+STORAGE_REQUEST_ENV = "OPENSANDBOX_STORAGE_REQUEST"
+CPU_REQUEST_ENV = "OPENSANDBOX_CPU_REQUEST"
+DOCKER_HUB_MIRROR_ENV = "OPENSANDBOX_DOCKER_HUB_MIRROR"
+IMAGE_COPIES_ENV = "OPENSANDBOX_IMAGE_COPIES"
+# Docker Hub repository -> the digest of our copy of its :latest.
+IMAGE_COPIES_FILE = Path(__file__).resolve().parents[2] / "configs" / "image_copies.json"
+DELETE_ABANDONED_TIMEOUT_SEC = 60
 
 
 def sandbox_network_policy(policy: NetworkPolicy) -> SandboxNetworkPolicy:
@@ -70,12 +96,64 @@ def sandbox_network_policy(policy: NetworkPolicy) -> SandboxNetworkPolicy:
     return SandboxNetworkPolicy(defaultAction="deny", egress=rules)
 
 
+async def delete_abandoned_sandbox(metadata: dict[str, str], config: Any) -> None:
+    """Deletes the sandbox of a create that failed. A request that timed out leaves it queued at
+    the server, with no id for Harbor to delete, while new requests join the queue behind it.
+    Never raises: the create's own error is the one to report."""
+    try:
+        await asyncio.wait_for(
+            delete_run_sandboxes(
+                metadata[RUN_LABEL_KEY], config.domain, config.api_key, {"session_id": metadata["session_id"]}
+            ),
+            DELETE_ABANDONED_TIMEOUT_SEC,
+        )
+    except Exception as error:
+        logging.getLogger(__name__).warning(
+            "could not delete the sandbox of a failed create (session_id=%s): %r", metadata.get("session_id"), error
+        )
+
+
+def mirrored_image(image: str, mirror: str) -> str:
+    """A Docker Hub image's name at the pull-through cache `mirror`; another registry's image as it is."""
+    first, slash, rest = image.partition("/")
+    if slash and first in ("docker.io", "index.docker.io", "registry-1.docker.io"):
+        image = rest
+    elif slash and ("." in first or ":" in first or first == "localhost"):
+        return image
+    # Official images ("debian") live under library/.
+    return f"{mirror}/{image}" if "/" in image else f"{mirror}/library/{image}"
+
+
+def copied_image(image: str, project: str) -> str | None:
+    """Our copy of a Docker Hub `:latest` image in the registry project `project`, by digest; None
+    if there is none."""
+    repository = image.removeprefix("docker.io/").removesuffix(":latest")
+    digest = json.loads(IMAGE_COPIES_FILE.read_text()).get(repository)
+    return f"{project}/{repository}@{digest}" if digest else None
+
+
 class SecureSandbox(Sandbox):
-    """Sandbox.create with secure_access, which Harbor's environment doesn't pass."""
+    """Sandbox.create with secure_access, which Harbor's environment doesn't pass, and without
+    leaving a sandbox behind when it fails; also the resource requests of
+    $OPENSANDBOX_STORAGE_REQUEST and $OPENSANDBOX_CPU_REQUEST."""
 
     @classmethod
     async def create(cls, *args: Any, **kwargs: Any) -> Sandbox:
-        return await super().create(*args, secure_access=True, **kwargs)
+        storage = os.environ.get(STORAGE_REQUEST_ENV)
+        cpu = os.environ.get(CPU_REQUEST_ENV)
+        if storage or cpu:
+            # Requests replace the server's defaults as a whole: unspecified fields stay at their limits.
+            requests = dict(kwargs["resource"])
+            if storage:
+                requests["ephemeral-storage"] = storage
+            if cpu:
+                requests["cpu"] = cpu
+            kwargs["resource_requests"] = requests
+        try:
+            return await super().create(*args, secure_access=True, **kwargs)
+        except BaseException:
+            await delete_abandoned_sandbox(kwargs["metadata"], kwargs["connection_config"])
+            raise
 
 
 class KataSandboxEnvironment(OpenSandboxEnvironment):
@@ -83,11 +161,13 @@ class KataSandboxEnvironment(OpenSandboxEnvironment):
         kwargs.setdefault("use_server_proxy", USE_SERVER_PROXY)
         kwargs.setdefault("request_timeout_sec", REQUEST_TIMEOUT_SEC)
         kwargs.setdefault("ready_timeout_sec", READY_TIMEOUT_SEC)
-        kwargs.setdefault("metadata", {RUN_LABEL_KEY: os.environ[RUN_LABEL_ENV]})
+        kwargs.setdefault("health_check_poll_interval_sec", HEALTH_POLL_SEC)
+        kwargs.setdefault("metadata", sandbox_metadata(os.environ[RUN_LABEL_ENV]))
         self._image_ref: str | None = None
         self._image = ImageConfig()
         self._image_uid: int | None = None
         self._creation_policy: NetworkPolicy | None = None
+        self._model_tunnel: ModelTunnel | None = None
         super().__init__(*args, **kwargs)
 
     def _load_opensandbox(self) -> dict[str, Any]:
@@ -111,6 +191,14 @@ class KataSandboxEnvironment(OpenSandboxEnvironment):
             }
         )
 
+    async def stop(self, delete: bool) -> None:
+        tunnel, self._model_tunnel = self._model_tunnel, None
+        if tunnel is not None:
+            await tunnel.close()
+        # Harbor's stop kills the sandbox, and its logs go with it.
+        await save_sandbox_logs(self._sandbox)
+        await super().stop(delete)
+
     async def start(self, force_build: bool) -> None:
         replay = DockerfileReplay(self, force_build)
         exports = await replay.export_stages()
@@ -124,6 +212,22 @@ class KataSandboxEnvironment(OpenSandboxEnvironment):
             self._image_uid = await self._uid(self._image.user)
         if self._creation_policy != self.network_policy:
             await self._apply_network_policy(self.network_policy)
+        config = ModelTunnelConfig.from_env()
+        # Only the agent's environment: a separate verifier's (session id ..__verifier__..) never calls the model.
+        if config is not None and "__verifier__" not in (self.session_id or ""):
+            self._model_tunnel = ModelTunnel(
+                config, self._tunnel_exec, self._tunnel_endpoint, self.logger, f" [{self.session_id}]"
+            )
+            await self._model_tunnel.open()
+
+    async def _tunnel_exec(self, command: str, env: dict[str, str] | None) -> tuple[int, str]:
+        result = await self.exec(command, cwd="/", env=env, user="root", timeout_sec=60)
+        return result.return_code, (result.stdout or "") + (result.stderr or "")
+
+    async def _tunnel_endpoint(self, port: int) -> tuple[str, dict[str, str]]:
+        endpoint = await self._sandbox.get_endpoint(port)
+        config = self._sandbox.connection_config
+        return f"{config.protocol}://{endpoint.endpoint}", endpoint.build_request_headers(config)
 
     async def _allow_overcommit(self) -> None:
         # The microVM's RAM is the task's memory limit, so Linux's default overcommit heuristic
@@ -136,7 +240,12 @@ class KataSandboxEnvironment(OpenSandboxEnvironment):
 
     def _resolve_image_spec(self, sdk: dict[str, Any]) -> Any:
         # The replay's FROM image, or the task's docker_image (no registry credentials here).
-        return self._image_ref
+        image, mirror = self._image_ref, os.environ.get(DOCKER_HUB_MIRROR_ENV)
+        if not image:
+            return image
+        copies = os.environ.get(IMAGE_COPIES_ENV)
+        copy = copied_image(image, copies) if copies else None
+        return copy or (mirrored_image(image, mirror) if mirror else image)
 
     async def _uid(self, user: str) -> int:
         """The uid of the Dockerfile's USER: commands here take a uid, not a name."""

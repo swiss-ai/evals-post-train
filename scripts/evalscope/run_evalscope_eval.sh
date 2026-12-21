@@ -32,7 +32,7 @@
 #     --model <served model> --api-base-url <url> [options]
 #
 # Required:
-#   --benchmark <b[,b]>        swe_bench, swe_bench_pro (comma-separated for both) or live_code_bench.
+#   --benchmark <b[,b]>        swe_bench, swe_bench_pro (comma-separated for both), or live_code_bench.
 #   --model <name>             Served model name at --api-base-url. The model must serve tool
 #                               calls (vLLM --enable-auto-tool-choice + parser, sglang
 #                               --tool-call-parser) for the default toolcall strategy; else
@@ -42,7 +42,10 @@
 #
 # Options:
 #   --name <name>              Run name for the work dir (default: derived from --model).
-#   --work-dir <path>          Output dir (default: logs/evalscope/<name>). Holds EvalScope's own
+#   --model-id <owner/model>   Write Every Eval Ever records of the complete results when the run is over
+#                              (docs/results.md); without it, a notice and no records.
+#   --artifacts-dir <path>, --model-serve-id <id>  The run folder is <path>/<id> (scripts/common/artifacts.py).
+#   --out-dir <path>          Output dir (default: <run folder>/results/evalscope/<name>). Holds EvalScope's own
 #                               outputs (predictions/, reviews/, reports/, logs/) plus summary.json.
 #   --sandbox docker|k8s|opensandbox  See above.
 #   --sandbox-config <json>    Merged into every sandbox's config, e.g.
@@ -54,11 +57,10 @@
 #                               only package indexes (allowlist, the default), not GitHub and the
 #                               other hosts that have each task's fix, as SWE-bench's leaderboard
 #                               checklist asks; public is open internet. Scoring keeps its network
-#                               (scripts/common/swe_bench_egress.py).
-#   --limit <n>                 First n samples per benchmark (smoke tests); a fraction < 1 is a
-#                               share of the dataset.
-#   --shuffle                   Shuffle each dataset (EvalScope's seed 42) before --limit, so a small
-#                               --limit covers several repos (SWE-bench Verified is sorted by repo).
+#                               (configs/agent_allowlists.json).
+#   --limit <n>                 A random subset of n samples per benchmark (EvalScope's seed 42: the
+#                               same subset on every run); a fraction < 1 is a share of the dataset.
+#   --shuffle                   Shuffle the whole dataset, also without --limit (a limit always shuffles).
 #   --max-concurrency <n>       Samples in flight at once = sandboxes alive at once (default: 4).
 #   --max-steps <n>             Agent loop step cap (default: the benchmark's, 250 for both).
 #   --strategy <name>           swe_bench_toolcall (the default, function calling) or
@@ -69,6 +71,11 @@
 #                               0.6 / 0.95; 'none' leaves one out). Over --generation-config.
 #   --sampling-profile <name>   A profile of the sampling config (e.g. greedy); --sampling-config
 #                               <file> reads another file instead.
+#   --enable-thinking, --no-enable-thinking, --reasoning-effort <level>
+#                               Thinking and reasoning effort of the model (same flags as the other launchers,
+#                               scripts/common/thinking.py). Unset: the model's server-side default. They set
+#                               EvalScope's reasoning_effort and the chat-template kwargs in extra_body, and win
+#                               over --generation-config. Not with --completions (no chat template there).
 #   --generation-config <json> Merged over the sampling defaults, e.g.
 #                               '{"max_tokens": 8192, "retries": 100, "retry_interval": 60}' (more
 #                               patient retries for a rate-limited endpoint; EvalScope's default is 5).
@@ -87,15 +94,20 @@
 #                               --model/--api-base-url): a check of the scoring pipeline, where every
 #                               instance should come out resolved.
 #   --wandb-entity <entity>     W&B entity and project to upload the results to (also WANDB_ENTITY,
-#   --wandb-project <project>   WANDB_PROJECT; default apertus/apertus-1.5-post-training-v0.1): one
+#   --wandb-project <project>   WANDB_PROJECT; default apertus/e-p-t-pool): one
 #                               run named --name, per benchmark its accuracy (share resolved),
 #                               n_samples, n_errors and a few sample instances. Uploaded whenever a
 #                               W&B key is available, also when some evaluations failed (n_errors >
 #                               0: the accuracy is then too low); not for --gold runs.
 #   --no-wandb                  Don't upload (also WANDB_MODE=disabled).
+#   --meta <key=value>, --checkpoint-metadata <file>
+#                               Optional arbitrary checkpoint metadata (repeatable --meta; numeric/bool/JSON
+#                               values keep their types): persisted to <out-dir>/checkpoint_metadata.json
+#                               and logged to W&B (scripts/common/checkpoint_metadata.py).
 #
 # Environment (keys also from scripts/secrets.env, see scripts/common/secrets.sh):
-#   TARGET_API_KEY   key for --api-base-url (default: CSCS_SERVING_API, as in run_inspect_eval.sh).
+#   TARGET_API_KEY   key for --api-base-url (default: the CSCS key for that URL,
+#                    see scripts/common/secrets.sh).
 #   EVALSCOPE_VENV   venv to run from (default: the cached venv of the lock, see
 #                    scripts/common/locked_venv.sh). SKIP_INSTALL=1 runs with the current python3 as is.
 #                    With EVAL_PREBUILT_ENV=1 (the prebuilt image, containers/Dockerfile.eval) it
@@ -140,24 +152,35 @@ GOLD=0
 API_BASE_URL=${API_BASE_URL:-""}
 NO_WANDB=0
 RUN_ARGS=()
+EEE_MODEL_ID=""
+LAUNCH_SETTINGS=""
+CHECKPOINT_META_ARGS=()
+CHECKPOINT_METADATA_JSON=""
+CHECKPOINT_METADATA_FILE=""
+LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
     case "$1" in
         --benchmark) BENCHMARK=$2; shift 2 ;;
         --model) MODEL=$2; shift 2 ;;
         --name) NAME=$2; shift 2 ;;
-        --work-dir) WORK_DIR=$2; shift 2 ;;
+        --model-id) EEE_MODEL_ID=$2; shift 2 ;;
+        --out-dir) WORK_DIR=$2; shift 2 ;;
+        --artifacts-dir) export ARTIFACTS_DIR=$2; shift 2 ;;
+        --model-serve-id) export MODEL_SERVE_ID=$2; shift 2 ;;
         --sandbox) SANDBOX=$2; shift 2 ;;
         --api-base-url) API_BASE_URL=$2; shift 2 ;;
         --gold) GOLD=1; shift ;;
         --wandb-entity) WANDB_ENTITY=$2; shift 2 ;;
         --wandb-project) WANDB_PROJECT=$2; shift 2 ;;
         --no-wandb) NO_WANDB=1; shift ;;
-        --shuffle|--completions) RUN_ARGS+=("$1"); shift ;;
+        --shuffle|--completions|--enable-thinking|--no-enable-thinking) RUN_ARGS+=("$1"); shift ;;
         --sandbox-config|--limit|--max-concurrency|--max-steps|--strategy|--command-timeout|\
         --generation-config|--dataset-revision|--subset|--extra-param|--api-timeout|--agent-network|\
-        --temperature|--top-p|--top-k|--min-p|--repetition-penalty|--sampling-profile|--sampling-config)
+        --temperature|--top-p|--top-k|--min-p|--repetition-penalty|--sampling-profile|--sampling-config|\
+        --reasoning-effort)
             RUN_ARGS+=("$1" "$2"); shift 2 ;;
+        --meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) die "Unknown argument: $1 (see --help)" ;;
     esac
@@ -179,6 +202,8 @@ fi
 
 # shellcheck source=scripts/common/secrets.sh
 source scripts/common/secrets.sh
+# shellcheck source=scripts/common/cache_dirs.sh
+source scripts/common/cache_dirs.sh
 # shellcheck source=scripts/common/wandb.sh
 source scripts/common/wandb.sh
 if (( NO_WANDB )); then
@@ -198,9 +223,14 @@ if [[ "$SANDBOX" == opensandbox ]]; then
     [[ -n "${OPENSANDBOX_API_KEY:-}" ]] || die "--sandbox opensandbox needs OPENSANDBOX_API_KEY (environment or scripts/secrets.env)"
     export OPENSANDBOX_API_KEY
 fi
+if (( ${#CHECKPOINT_META_ARGS[@]} > 0 )); then
+    CHECKPOINT_METADATA_JSON=$(python3 -m scripts.common.checkpoint_metadata --format json "${CHECKPOINT_META_ARGS[@]}") || exit 1
+fi
 
 NAME=${NAME:-$(echo "${MODEL:-gold}" | tr '/: ' '---')}
-WORK_DIR=${WORK_DIR:-"logs/evalscope/$NAME"}
+ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "${MODEL:-gold}") || exit 1
+eval "$ARTIFACTS_OUT"
+WORK_DIR=${WORK_DIR:-"$RUN_DIR/results/evalscope/$NAME"}
 
 if [[ "$GOLD" != "1" ]]; then
     # Same /v1 normalization as run_inspect_eval.sh.
@@ -210,7 +240,18 @@ if [[ "$GOLD" != "1" ]]; then
     MODEL_ARGS=(--model "$MODEL" --api-base-url "${API_BASE_URL%/}")
 fi
 
-export EVALSCOPE_API_KEY="${TARGET_API_KEY:-${CSCS_SERVING_API:-}}"
+export EVALSCOPE_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
+# shellcheck source=scripts/common/preflight.sh
+source scripts/common/preflight.sh
+preflight_done
+# Not for --gold: the reference patches are no model's result.
+[[ "$GOLD" == "1" ]] || LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$WORK_DIR" \
+    --framework evalscope --tasks "$BENCHMARK" --launcher scripts/evalscope/run_evalscope_eval.sh \
+    -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || exit 1
+if [[ -n "$CHECKPOINT_METADATA_JSON" ]]; then
+    CHECKPOINT_METADATA_FILE=$(python3 -m scripts.common.checkpoint_metadata \
+        --from-json "$CHECKPOINT_METADATA_JSON" --out-dir "$WORK_DIR" --format path) || exit 1
+fi
 
 if [[ "${SKIP_INSTALL:-0}" == "1" ]]; then
     PY=python3
@@ -238,7 +279,7 @@ mkdir -p "$WORK_DIR"
 # uploaded) for this one's.
 rm -f "$WORK_DIR/summary.json"
 CMD=("$PY" -m scripts.evalscope.run --benchmark "$BENCHMARK" "${MODEL_ARGS[@]}"
-     --work-dir "$WORK_DIR" --sandbox "$SANDBOX"
+     --out-dir "$WORK_DIR" --sandbox "$SANDBOX"
      ${RUN_ARGS[@]+"${RUN_ARGS[@]}"})
 echo "Running: ${CMD[*]}"
 # In the background with SIGTERM passed on (e.g. the sbatch's time-limit signal), so the
@@ -252,15 +293,24 @@ wait "$RUN_PID" || STATUS=$?
 while kill -0 "$RUN_PID" 2>/dev/null; do wait "$RUN_PID" || STATUS=$?; done
 trap - TERM INT
 echo ""
+if (( STATUS == 143 )); then
+    echo "The run was stopped: not uploading its partial scores ($WORK_DIR)." >&2
+    exit $STATUS
+fi
 if [[ ! -f "$WORK_DIR/summary.json" ]]; then
     echo "No $WORK_DIR/summary.json: the run did not finish (exit $STATUS), nothing to upload." >&2
     exit $STATUS
 fi
 echo "Done. Scores and run metadata: $WORK_DIR/summary.json"
 
+# shellcheck source=scripts/common/eee_export.sh
+source scripts/common/eee_export.sh
+eee_export "$PY"
+
 if (( WANDB_UPLOAD )); then
     UPLOAD_CMD=("$PY" -m scripts.results.update_wandb_evalscope --entity "$WANDB_ENTITY"
-                --project "$WANDB_PROJECT" --name "$NAME" --work-dir "$WORK_DIR")
+                --project "$WANDB_PROJECT" --name "$NAME" --out-dir "$WORK_DIR")
+    [[ -n "$CHECKPOINT_METADATA_FILE" ]] && UPLOAD_CMD+=(--checkpoint-metadata "$CHECKPOINT_METADATA_FILE")
     echo ""
     echo "Uploading results to wandb"
     echo "Running: ${UPLOAD_CMD[*]}"

@@ -13,11 +13,12 @@ export PYTHONNOUSERSITE=1
 
 EVAL_HARNESS_REF=${EVAL_HARNESS_REF:-HEAD}
 EVAL_HARNESS_REF=$(printf '%s' "$EVAL_HARNESS_REF" | tr -d '\r\n')
-EVAL_ENV_CACHE_ROOT=${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-/tmp}/eval-envs}
+EVAL_ENV_CACHE_ROOT=${EVAL_ENV_CACHE_ROOT:-${SCRATCH:-/tmp}/evals-post-train/eval-envs}
 EVAL_RUNTIME_REQUIREMENTS=${EVAL_RUNTIME_REQUIREMENTS:-${EVAL_REPO_ROOT:-$PWD}/requirements/lm-eval-runtime.txt}
 # requirements/apertus2.txt for CHAT_FORMAT=apertus2 runs only (their own overlay).
 EVAL_APERTUS2_REQUIREMENTS=${EVAL_APERTUS2_REQUIREMENTS:-}
-EVAL_BACKEND=${LM_EVAL_BACKEND:-vllm}
+# 1 installs megatron-core into the base environment (scripts/megatron_convert).
+EVAL_INSTALL_MEGATRON_CORE=${EVAL_INSTALL_MEGATRON_CORE:-0}
 HARNESS_URL="https://github.com/${EVAL_HARNESS_REPO}.git"
 BASE_VENV_ARGS=(--system-site-packages)
 EVAL_ENV_ISOLATED=${EVAL_ENV_ISOLATED:-false}
@@ -89,7 +90,7 @@ hash_stream() {
 
 BASE_KEY=$(
     {
-        printf '%s\n' "$EVAL_BACKEND"
+        printf 'megatron_core=%s\n' "$EVAL_INSTALL_MEGATRON_CORE"
         python -VV
         printf '%s\n' "--- requirements ---"
         cat "$EVAL_RUNTIME_REQUIREMENTS"
@@ -139,7 +140,7 @@ build_base() {
         [[ "$EVAL_RUNTIME_REQUIREMENTS" == *.lock ]] \
             && index_args=(--extra-index-url https://download.pytorch.org/whl/cpu)
         "$BASE_ENV/bin/python" -m pip install "${index_args[@]}" -r "$EVAL_RUNTIME_REQUIREMENTS"
-        if [[ "$EVAL_BACKEND" == "megatron_lm" ]]; then
+        if [[ "$EVAL_INSTALL_MEGATRON_CORE" == "1" ]]; then
             "$BASE_ENV/bin/python" -m pip install --no-deps megatron-core
         fi
         "$BASE_ENV/bin/python" -c "import accelerate, datasets, transformers, wandb"
@@ -194,6 +195,14 @@ build_overlay() {
 
 build_base
 build_overlay
+
+# A repeat policy's overrides name leaf tasks: check them against the suite before any eval job.
+if [[ -n "${EVAL_REPEAT_CONFIG:-}" && -n "${EVAL_REPEAT_TASKS:-}" ]]; then
+    (cd "${EVAL_REPO_ROOT:-$PWD}" && PYTHONPATH="$HARNESS_OVERLAY" "$BASE_ENV/bin/python" \
+        -m scripts.lm_eval_harness.repeat_config --policy "$EVAL_REPEAT_CONFIG" \
+        --suite "$EVAL_REPEAT_TASKS" --tasks "$(paste -sd, "$EVAL_REPEAT_TASKS")" \
+        --output /dev/null) >/dev/null
+fi
 
 manifest_tmp="${EVAL_ENV_MANIFEST}.tmp.$$"
 {

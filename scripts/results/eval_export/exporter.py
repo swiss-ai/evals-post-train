@@ -14,7 +14,10 @@ import hashlib
 import heapq
 import json
 import math
+import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -28,6 +31,16 @@ from typing import Any, Iterable
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_MAPPING_FILE = REPO_ROOT / "configs/eval_export/task_mappings.json"
 SELF_CONSISTENCY_SUFFIX = "_self_consistency"
+# The Every Eval Ever schema every record follows (github.com/evaleval/every_eval_ever, every_eval_ever/schemas/).
+EEE_SCHEMA_VERSION = "0.3.0"
+# model_info.additional_details, required since 0.3.0: who ran the model, and whether its weights are available.
+DEPLOYMENT_TYPES = ("self_deployed", "externally_managed", "unknown")
+MODEL_AVAILABILITY = ("open_weights", "closed_weights", "unknown")
+# Where 0.3.0 puts a record's sample rows: a JSONL file next to it, its path rooted at data/.
+SAMPLES_FILE_PATH = re.compile(
+    r"data/[^/]+/[^/]+/[^/]+/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}_samples\.jsonl",
+    re.IGNORECASE,
+)
 MANIFEST_FILENAME = "manifest.yaml"
 LEGACY_MANIFEST_FILENAME = "manifest.json"
 SELF_DEPLOYED_ENGINES = {"hf", "vllm", "sglang", "megatron_lm"}
@@ -129,6 +142,37 @@ KNOWN_METRICS: dict[str, dict[str, Any]] = {
 }
 
 
+# The harness's shares of replies that went wrong.
+FAILURE_DIAGNOSTICS = (
+    "generation_request_failed", "generation_parse_failed", "generation_truncated", "generation_think_truncated",
+    "generation_prompt_too_long", "generation_map_failed", "generation_unknown_output", "generation_unexpected_call",
+    "generation_call_counter_reused", "generation_prompt_mismatch", "generation_reasoning_unmatched",
+)
+# A path on the cluster or a laptop, and a host only reachable from inside: neither belongs in a published record.
+LOCAL_PATH = re.compile(r"(?<![\w.:/-])/(?:capstor|iopsstor|users|vast|scratch|home|Users|private|tmp|var)/[^\s\"',;}\])]*")
+INTERNAL_HOST = re.compile(
+    r"(?:https?://)?(?<![\w.-])(?:nid\d+|localhost|127\.0\.0\.1|0\.0\.0\.0|[\w-]+(?:\.[\w-]+)*\.svc\.cscs\.ch)(?![\w-])"
+    r"(?::\d+)?(?:/[^\s\"',;}\])]*)?"
+)
+
+
+def _publishable(value: Any) -> Any:
+    """`value` with local paths cut to their last part and internal hosts replaced."""
+    if isinstance(value, dict):
+        return {key: _publishable(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_publishable(item) for item in value]
+    if not isinstance(value, str):
+        return value
+
+    def short(match: re.Match) -> str:
+        path = match.group().rstrip("/")
+        # A user's own directory is named after them.
+        return "<local>" if re.search(r"/(users|Users|home|cscs)/[^/]+$", path) else f"<local>/{path.rsplit('/', 1)[1]}"
+
+    return INTERNAL_HOST.sub("<internal>", LOCAL_PATH.sub(short, value))
+
+
 class ExportError(RuntimeError):
     """An input or export invariant was violated."""
 
@@ -145,7 +189,7 @@ def _read_json(path: Path) -> dict[str, Any]:
     try:
         with path.open(encoding="utf-8") as handle:
             value = json.load(handle)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:  # ValueError: not JSON, or cut off inside a character
         raise ExportError(f"Could not read JSON from {path}: {exc}") from exc
     if not isinstance(value, dict):
         raise ExportError(f"Expected a JSON object in {path}")
@@ -319,7 +363,7 @@ def _format_subtask_split(
     if (
         split != "overall"
         and config.get("configless_split_is_overall")
-        and not _task_config(raw, task_name)
+        and not raw.get("configs", {}).get(task_name)
     ):
         split += "_overall"
     return split
@@ -502,7 +546,24 @@ def _metric_candidates(
     if not candidates:
         return None
 
-    repeats = _task_config(raw, task_name).get("repeats")
+    task_config = _task_config(raw, task_name)
+    policy = task_config.get("repeat_scoring") or {}
+    if policy.get("enabled"):
+        candidates = target_mapping.get("metric_candidates", candidates)
+        converted = []
+        for candidate in candidates:
+            base, sep, filter_name = candidate.partition(",")
+            if "_mean_repeats" not in base and "_pass@" not in base:
+                if not policy.get("mean", True):
+                    continue
+                base += "_mean_repeats"
+            if task_config.get("repeat_filter"):
+                sep, filter_name = ",", task_config["repeat_filter"]
+            converted.append(base + (sep + filter_name if sep else ""))
+        candidates = converted
+        if not candidates:
+            return None
+    repeats = task_config.get("repeats")
     expanded: list[str] = []
     for candidate in candidates:
         if "{repeats}" not in candidate:
@@ -624,7 +685,12 @@ def _numeric_metrics(results: dict[str, Any]) -> Iterable[tuple[str, float]]:
 
 def _task_config(raw: dict[str, Any], task_name: str) -> dict[str, Any]:
     value = raw.get("configs", {}).get(task_name, {})
-    return value if isinstance(value, dict) else {}
+    if not isinstance(value, dict):
+        value = {}
+    protocol = raw.get("repeat_protocols", {}).get(task_name)
+    if protocol:
+        value = {"repeats": protocol["repeats"], "repeat_scoring": protocol["policy"], **value}
+    return value
 
 
 def _generation_config(
@@ -699,7 +765,14 @@ def _generation_config(
     repeats = task_config.get("repeats")
     if isinstance(repeats, int) and repeats > 0:
         details["repeats"] = str(repeats)
-    if task_name.endswith(SELF_CONSISTENCY_SUFFIX):
+    policy = task_config.get("repeat_scoring") or {}
+    if policy.get("enabled"):
+        details["repeat_scoring"] = json.dumps(policy, sort_keys=True)
+        details["evaluation_variant"] = "repeat-scoring-v1"
+        protocol = raw.get("repeat_protocols", {}).get(task_name)
+        if protocol:
+            details["repeat_protocol"] = json.dumps(protocol, sort_keys=True)
+    elif task_name.endswith(SELF_CONSISTENCY_SUFFIX):
         details["evaluation_variant"] = "self_consistency"
     limit = raw.get("config", {}).get("limit")
     if limit is not None:
@@ -776,8 +849,11 @@ def _metric_config(
         "evaluation_description": (
             metric if filter_name == "none" else f"{metric} (filter: {filter_name})"
         ),
-        "lower_is_better": not bool(higher),
+        # The harness states no direction for its diagnostics.
+        "lower_is_better": not bool(higher) or metric in FAILURE_DIAGNOSTICS,
     }
+    # A repeat mean keeps the identity of the metric it averages.
+    metric = metric.removesuffix("_mean_repeats")
     known = KNOWN_METRICS.get(metric)
     pass_at_match = re.fullmatch(r"pass(?:@|_at_)(\d+)", metric)
     if known is None and pass_at_match:
@@ -813,13 +889,11 @@ def _metric_config(
         ).strip("_")
         value["metric_id"] = f"{metric_namespace}.{metric_suffix}"
         value["metric_name"] = metric
-    metric_defaults = task_mapping["eee"].get("metric_defaults")
-    if isinstance(metric_defaults, dict):
-        value.update(metric_defaults)
-        value["score_type"] = "continuous"
     overrides = task_mapping["eee"].get("metric_overrides", {})
     override = overrides.get(f"{metric},{filter_name}") or overrides.get(metric)
     if override:
+        # The mapping's defaults describe the metrics it names, not the harness's others (lengths, diagnostics).
+        value.update(task_mapping["eee"].get("metric_defaults", {}))
         template_values = {
             "benchmark": str(task_mapping["eee"]["benchmark"]),
             "split": str(task_mapping["eee"].get("split") or "overall"),
@@ -944,7 +1018,7 @@ def _sample_score(
         metric_name, separator, result_filter = result_key.partition(",")
         if separator and result_filter != sample_filter:
             continue
-        value = sample.get(metric_name)
+        value = sample.get(metric_name.removesuffix("_mean_repeats").partition("_pass@")[0])
         if isinstance(value, bool):
             return float(value), value
         if isinstance(value, (int, float)) and math.isfinite(value):
@@ -977,7 +1051,7 @@ def _convert_sample(
         ).encode()
     ).hexdigest()
     return {
-        "schema_version": "0.2.2",
+        "schema_version": EEE_SCHEMA_VERSION,
         "evaluation_id": evaluation_id,
         "model_id": model_id,
         "evaluation_name": canonical_name,
@@ -1005,6 +1079,7 @@ def _convert_sample(
             "prompt_hash": str(sample.get("prompt_hash", "")),
             "target_hash": str(sample.get("target_hash", "")),
             "filter": filter_name,
+            **({"repeat_index": str(sample["repeat_index"])} if "repeat_index" in sample else {}),
         },
     }
 
@@ -1035,6 +1110,22 @@ def _sample_priority(record: dict[str, Any]) -> int:
     return int.from_bytes(digest, byteorder="big")
 
 
+def _attempt_samples(sample):
+    indices = sample.get("repeat_indices")
+    if indices is None:
+        yield sample
+        return
+    for index in indices:
+        attempt = dict(sample)
+        attempt["doc_id"] = f"{sample['doc_id']}/repeat-{index}"
+        attempt["repeat_index"] = index
+        for key in sample.get("metrics", []):
+            attempt[key] = sample[key][index]
+        attempt["resps"] = [[request[index]] for request in sample.get("resps", [])]
+        attempt["filtered_resps"] = [request[index] for request in sample.get("filtered_resps", [])]
+        yield attempt
+
+
 def _load_samples(
     sample_path: Path,
     evaluation_id: str,
@@ -1053,30 +1144,31 @@ def _load_samples(
         for line_number, line in enumerate(handle, start=1):
             if not line.strip():
                 continue
-            source_rows += 1
             try:
                 sample = json.loads(line)
             except json.JSONDecodeError as exc:
                 raise ExportError(f"{sample_path}:{line_number}: {exc}") from exc
-            converted = _convert_sample(
-                sample,
-                evaluation_id,
-                model_id,
-                canonical_name,
-                metric_keys,
-            )
-            if converted is None:
-                continue
-            scorable_rows += 1
-            if max_samples is None:
-                rows.append(converted)
-                continue
-            priority = _sample_priority(converted)
-            item = (-priority, -line_number, line_number, converted)
-            if len(heap) < max_samples:
-                heapq.heappush(heap, item)
-            elif item > heap[0]:
-                heapq.heapreplace(heap, item)
+            for attempt in _attempt_samples(sample):
+                source_rows += 1
+                converted = _convert_sample(
+                    attempt,
+                    evaluation_id,
+                    model_id,
+                    canonical_name,
+                    metric_keys,
+                )
+                if converted is None:
+                    continue
+                scorable_rows += 1
+                if max_samples is None:
+                    rows.append(converted)
+                    continue
+                priority = _sample_priority(converted)
+                item = (-priority, -scorable_rows, scorable_rows, converted)
+                if len(heap) < max_samples:
+                    heapq.heappush(heap, item)
+                elif item > heap[0]:
+                    heapq.heapreplace(heap, item)
     if max_samples is not None:
         rows = [item[3] for item in sorted(heap, key=lambda item: item[2])]
     return rows, source_rows, scorable_rows
@@ -1099,10 +1191,11 @@ def _selected_metrics(
     task_mapping: dict[str, Any],
 ) -> list[tuple[str, float]]:
     candidates = _metric_candidates(raw, task_name, task_mapping["eee"])
-    if not candidates:
-        return list(_numeric_metrics(task_results))
-    selected = _hf_metric(task_results, candidates)
-    return [selected] if selected else list(_numeric_metrics(task_results))
+    selected = _hf_metric(task_results, candidates) if candidates else None
+    if selected:
+        return [selected]
+    # Derived pass@k scores are exported only when a mapping selects them.
+    return [(k, v) for k, v in _numeric_metrics(task_results) if "_pass@" not in k]
 
 
 def _yaml_string(value: str) -> str:
@@ -1172,8 +1265,8 @@ def _validate_record(record: dict[str, Any], path: str) -> list[str]:
     missing = sorted(required - record.keys())
     if missing:
         errors.append(f"{path}: missing top-level fields: {', '.join(missing)}")
-    if record.get("schema_version") != "0.2.2":
-        errors.append(f"{path}: expected EEE schema_version 0.2.2")
+    if record.get("schema_version") != EEE_SCHEMA_VERSION:
+        errors.append(f"{path}: expected EEE schema_version {EEE_SCHEMA_VERSION}")
     model = record.get("model_info", {})
     if not model.get("name") or not model.get("id"):
         errors.append(f"{path}: model_info requires name and id")
@@ -1181,11 +1274,23 @@ def _validate_record(record: dict[str, Any], path: str) -> list[str]:
         errors.append(f"{path}: model_info.id must use owner/model format")
     else:
         model_details = model.get("additional_details", {})
+        if model_details.get("deployment_type") not in DEPLOYMENT_TYPES:
+            errors.append(f"{path}: model_info.additional_details.deployment_type must be one of {DEPLOYMENT_TYPES}")
+        if model_details.get("model_availability") not in MODEL_AVAILABILITY:
+            errors.append(f"{path}: model_info.additional_details.model_availability must be one of {MODEL_AVAILABILITY}")
         if (
             model_details.get("model_availability") == "open_weights"
             and model_details.get("hf_model_url") != _hf_url(model["id"])
         ):
             errors.append(f"{path}: model_info requires the direct Hugging Face URL")
+    detailed = record.get("detailed_evaluation_results")
+    if detailed is not None and (
+        detailed.get("format") != "jsonl" or not SAMPLES_FILE_PATH.fullmatch(str(detailed.get("file_path", "")))
+    ):
+        errors.append(
+            f"{path}: detailed_evaluation_results must be a jsonl file at "
+            "data/<benchmark>/<developer>/<model>/<uuid>_samples.jsonl"
+        )
     results = record.get("evaluation_results")
     if not isinstance(results, list) or not results:
         errors.append(f"{path}: evaluation_results must be non-empty")
@@ -1257,8 +1362,8 @@ def _validate_instance(record: dict[str, Any], path: str) -> list[str]:
     missing = sorted(required - record.keys())
     if missing:
         errors.append(f"{path}: missing instance fields: {', '.join(missing)}")
-    if record.get("schema_version") != "0.2.2":
-        errors.append(f"{path}: expected instance schema_version 0.2.2")
+    if record.get("schema_version") != EEE_SCHEMA_VERSION:
+        errors.append(f"{path}: expected instance schema_version {EEE_SCHEMA_VERSION}")
     if record.get("interaction_type") != "single_turn":
         errors.append(f"{path}: lm-eval export must be single_turn")
     if not _uses_evaluation_name_scheme(record.get("evaluation_name")):
@@ -1298,6 +1403,7 @@ def export_results(
     exclude_tasks: Iterable[str] = (),
     aggregate_only_tasks: Iterable[str] = (),
     retrieved_timestamp: str | None = None,
+    source_details: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Export one completed lm-eval run and return its manifest."""
     if max_samples_per_task is not None:
@@ -1536,7 +1642,7 @@ def export_results(
                 )
 
         record: dict[str, Any] = {
-            "schema_version": mapping["eee_schema_version"],
+            "schema_version": EEE_SCHEMA_VERSION,
             "evaluation_id": evaluation_id,
             "evaluation_timestamp": evaluation_timestamp,
             "retrieved_timestamp": retrieved,
@@ -1558,6 +1664,8 @@ def export_results(
             },
             "evaluation_results": record_results,
         }
+        if source_details:
+            record["source_metadata"]["additional_details"] = dict(source_details)
         if source_organization_url:
             record["source_metadata"]["source_organization_url"] = (
                 source_organization_url
@@ -1619,6 +1727,7 @@ def export_results(
                 "total_rows": len(instance_rows),
             }
 
+        record = _publishable(record)
         validation_errors = _validate_record(record, str(record_path))
         if validation_errors:
             raise ExportError("\n".join(validation_errors))
@@ -1673,7 +1782,7 @@ def export_results(
         "retrieved_timestamp": retrieved,
         "mapping_file": str(mapping_file),
         "mapping_version": mapping["mapping_version"],
-        "eee_schema_version": mapping["eee_schema_version"],
+        "eee_schema_version": EEE_SCHEMA_VERSION,
         "records": records_manifest,
         "datastore_collection": datastore_collection,
         "max_samples_per_task": max_samples_per_task,
@@ -1692,8 +1801,22 @@ def export_results(
     return manifest
 
 
-def validate_export(output_dir: Path) -> list[str]:
-    """Validate the exporter manifest, aggregate records, and checksums."""
+def _task_export_dirs(output_dir: Path) -> list[Path]:
+    """Task export directories under `output_dir`: itself if it has a manifest, else nested task dirs with one."""
+    if (output_dir / MANIFEST_FILENAME).is_file() or (output_dir / LEGACY_MANIFEST_FILENAME).is_file():
+        return [output_dir]
+    if output_dir.is_dir():
+        nested = sorted(
+            {p.parent for p in output_dir.rglob(MANIFEST_FILENAME)}
+            | {p.parent for p in output_dir.rglob(LEGACY_MANIFEST_FILENAME)}
+        )
+        if nested:
+            return nested
+    return [output_dir]
+
+
+def _validate_one_export(output_dir: Path) -> list[str]:
+    """Validate one task export directory: manifest, aggregate records, checksums, and instance rows."""
     errors: list[str] = []
     manifest_path = _find_manifest(output_dir)
     try:
@@ -1712,12 +1835,7 @@ def validate_export(output_dir: Path) -> list[str]:
         errors.extend(_validate_record(record, str(record_path)))
         detailed = record.get("detailed_evaluation_results")
         if detailed:
-            detailed_path = Path(detailed["file_path"])
-            samples_path = (
-                output_dir / "eee" / detailed_path
-                if detailed_path.parts[:1] == ("data",)
-                else record_path.parent / detailed_path
-            )
+            samples_path = output_dir / "eee" / detailed.get("file_path", "")
             if not samples_path.is_file():
                 errors.append(f"{samples_path}: missing instance results")
             else:
@@ -1746,6 +1864,139 @@ def validate_export(output_dir: Path) -> list[str]:
         if hf_preview and not (output_dir / hf_preview).is_file():
             errors.append(f"{output_dir / hf_preview}: missing HF preview")
     return errors
+
+
+def validate_export(output_dir: Path) -> list[str]:
+    """Validate the exporter manifest, aggregate records, and checksums (one task export or a multi-task folder)."""
+    errors: list[str] = []
+    for task_dir in _task_export_dirs(output_dir):
+        errors.extend(_validate_one_export(task_dir))
+    return errors
+
+
+def find_official_validator(validator: str | None = None) -> str | None:
+    """Path to the official `every_eval_ever` executable, or None if not installed.
+
+    Uses `validator` if given, else EEE_VALIDATOR, else `every_eval_ever` on PATH.
+    Raises ExportError if an explicit `validator` or EEE_VALIDATOR is set but not executable.
+    """
+    chosen = validator if validator is not None else os.environ.get("EEE_VALIDATOR", "")
+    if chosen:
+        resolved = shutil.which(chosen)
+        if resolved:
+            return resolved
+        path = Path(chosen)
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+        raise ExportError(f"every_eval_ever validator is not executable: {chosen}")
+    return shutil.which("every_eval_ever")
+
+
+def _eee_files_by_root(output_dir: Path) -> dict[Path, list[Path]]:
+    """Map each `eee/` root under `output_dir` to its sorted aggregate `.json` and sample `.jsonl` files."""
+    data_dirs: list[Path] = []
+    if (output_dir / "eee" / "data").is_dir():
+        data_dirs.append(output_dir / "eee" / "data")
+    elif (output_dir / "data").is_dir():
+        data_dirs.append(output_dir / "data")
+    elif output_dir.is_dir():
+        data_dirs.extend(
+            sorted(p for p in output_dir.rglob("data") if p.is_dir() and p.parent.name == "eee")
+        )
+    grouped: dict[Path, list[Path]] = {}
+    for data_dir in data_dirs:
+        eee_root = data_dir.parent.resolve()
+        files = sorted(
+            path.resolve()
+            for path in data_dir.rglob("*")
+            if path.is_file() and path.suffix in (".json", ".jsonl")
+        )
+        if files:
+            grouped[eee_root] = files
+    return grouped
+
+
+def _format_validator_issue(item: Any) -> str:
+    if isinstance(item, dict):
+        loc = item.get("loc") or item.get("code")
+        msg = item.get("msg") or item.get("message")
+        if loc and msg:
+            return f"{loc}: {msg}"
+        if msg:
+            return str(msg)
+        return json.dumps(item, sort_keys=True)
+    return str(item)
+
+
+def official_validate(output_dir: Path, validator: str | None = None) -> tuple[int, list[str]]:
+    """Run the official `every_eval_ever validate` CLI on every record and sample file under `output_dir`.
+
+    Returns (number of files checked, errors and warnings). Both errors and warnings are returned because
+    `every_eval_ever validate` treats warnings as not merge-ready (exit 2).
+    """
+    executable = find_official_validator(validator)
+    if executable is None:
+        raise ExportError(
+            "every_eval_ever is not installed (install requirements/eee-runtime.lock or set EEE_VALIDATOR)"
+        )
+    grouped = _eee_files_by_root(output_dir)
+    total_files = 0
+    issues: list[str] = []
+    # Strip launcher PYTHONPATH (e.g. Inspect's sandbox_patches sitecustomize or lmms-eval's checkout)
+    # so it cannot shadow packages or trigger startup imports inside the validator's own venv.
+    validator_env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    for eee_root, files in grouped.items():
+        rel_paths = [path.relative_to(eee_root).as_posix() for path in files]
+        total_files += len(rel_paths)
+        done = subprocess.run(
+            [executable, "validate", "--format", "json", *rel_paths],
+            cwd=eee_root,
+            env=validator_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        parsed = None
+        if done.stdout.strip():
+            try:
+                parsed = json.loads(done.stdout)
+            except json.JSONDecodeError:
+                parsed = None
+        file_issues: list[str] = []
+        if isinstance(parsed, list):
+            for report in parsed:
+                if not isinstance(report, dict):
+                    continue
+                label = report.get("file") or str(eee_root)
+                for err in report.get("errors") or []:
+                    file_issues.append(f"{label}: {_format_validator_issue(err)}")
+                for warn in report.get("warnings") or []:
+                    file_issues.append(f"{label}: warning: {_format_validator_issue(warn)}")
+        if done.returncode != 0 and not file_issues:
+            detail = (done.stderr or done.stdout).strip() or f"exit code {done.returncode}"
+            file_issues.append(f"{eee_root}: every_eval_ever validate failed: {detail}")
+        issues.extend(file_issues)
+    return total_files, issues
+
+
+def _run_official_validation(output_dir: Path, *, required: bool = False, quiet_missing: bool = False) -> list[str]:
+    """Run official validation when available (or fail if `required`)."""
+    validator = find_official_validator()
+    if validator is None:
+        if required:
+            raise ExportError(
+                "every_eval_ever is not installed (install requirements/eee-runtime.lock or set EEE_VALIDATOR)"
+            )
+        if not quiet_missing:
+            print(
+                "Note: every_eval_ever not found; ran local checks only (docs/results.md).",
+                file=sys.stderr,
+            )
+        return []
+    count, issues = official_validate(output_dir, validator)
+    if not issues and count:
+        print(f"Validated {count} file(s) with every_eval_ever.")
+    return issues
 
 
 def check_remote_mappings(mapping_file: Path = DEFAULT_MAPPING_FILE) -> list[str]:
@@ -1876,10 +2127,34 @@ def _parser() -> argparse.ArgumentParser:
         help="Override record-creation epoch (mainly for reproducible rebuilds)",
     )
 
+    launches = subparsers.add_parser(
+        "launches",
+        help="export every task launched in a folder that has a complete result, with its launch settings",
+    )
+    launches.add_argument(
+        "directory", type=Path,
+        help="a run folder (<artifacts dir>/<served name>) or one launch's output folder",
+    )
+    launches.add_argument("--model-id", required=True, help="owner/model")
+    launches.add_argument("--model-name")
+
+    launch = subparsers.add_parser(
+        "launch", help="export the complete results of one launch, with its launch settings (what launchers run)"
+    )
+    launch.add_argument("settings", type=Path, help="the launch's <out dir>/launch_settings/<time>.json")
+    launch.add_argument("--model-id", required=True, help="owner/model")
+    launch.add_argument("--model-name")
+    launch.add_argument("--export-dir-file", type=Path, help=argparse.SUPPRESS)
+
     validate = subparsers.add_parser(
         "validate", help="validate an existing export directory"
     )
     validate.add_argument("output_dir", type=Path)
+    validate.add_argument(
+        "--official",
+        action="store_true",
+        help="require the official every_eval_ever validator (fail if not installed)",
+    )
 
     check = subparsers.add_parser(
         "check-mappings",
@@ -1939,13 +2214,46 @@ def main(argv: list[str] | None = None) -> None:
                     print(f"  {source} -> {target}")
             for warning in manifest["warnings"]:
                 print(f"Warning: {warning}")
+            if manifest["records"]:
+                official_errors = _run_official_validation(args.output_dir)
+                if official_errors:
+                    print("\n".join(official_errors), file=sys.stderr)
+                    raise SystemExit(1)
             print("No files were published.")
+        elif args.command in ("launch", "launches"):
+            from scripts.results.eval_export.launch_export import export_launch, export_launches
+
+            if args.command == "launch":
+                output_dir, exported, left_out = export_launch(args.settings, args.model_id, args.model_name)
+                if args.export_dir_file and exported:
+                    args.export_dir_file.write_text(str(output_dir), encoding="utf-8")
+            else:
+                output_dir, exported, left_out = export_launches(args.directory, args.model_id, args.model_name)
+            print(f"Exported {len(exported)} task(s) to {output_dir}")
+            for task, reason in left_out.items():
+                print(f"Left out {task}: {reason}")
+            if exported:
+                official_errors = _run_official_validation(
+                    output_dir, quiet_missing=bool(getattr(args, "export_dir_file", None))
+                )
+                if official_errors:
+                    print("\n".join(official_errors), file=sys.stderr)
+                    raise SystemExit(1)
+            print("No files were published.")
+            # A launch with nothing to export (a --limit run, an incomplete one, an unchecked judge's task) is no
+            # failure of the export: the lines above say why. A folder exported by hand with nothing in it is.
+            if not exported and args.command == "launches":
+                raise SystemExit(1)
         elif args.command == "validate":
             errors = validate_export(args.output_dir)
             if errors:
                 print("\n".join(errors), file=sys.stderr)
                 raise SystemExit(1)
-            print(f"Export is internally valid: {args.output_dir}")
+            official_errors = _run_official_validation(args.output_dir, required=args.official)
+            if official_errors:
+                print("\n".join(official_errors), file=sys.stderr)
+                raise SystemExit(1)
+            print(f"Export is valid: {args.output_dir}")
         else:
             errors = check_remote_mappings(args.mapping_file)
             if errors:

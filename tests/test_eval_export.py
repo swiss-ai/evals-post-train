@@ -6,10 +6,14 @@ from unittest.mock import patch
 
 from scripts.results.eval_export.exporter import (
     ExportError,
+    _attempt_samples,
     _evaluation_name,
+    _extract_output,
     _internal_task_mapping,
     _load_samples,
     _sample_file,
+    _sample_score,
+    _validate_record,
     export_results,
     validate_export,
 )
@@ -108,6 +112,60 @@ def fixture_sample() -> dict:
         "prompt_hash": "prompt",
         "target_hash": "target",
     }
+
+
+# The lm-eval tasks of the post-training evaluation (49), as the exporter must map or name each one.
+POSTTRAIN_FINAL_TASKS = (
+    "mmlu_flan_cot_zeroshot",
+    "mmlu_pro",
+    "agieval",
+    "arc_challenge_chat",
+    "truthfulqa_mc2",
+    "commonsense_qa",
+    "squadv2",
+    "hellaswag",
+    "ifeval",
+    "multi-if",
+    "alpaca_eval",
+    "arena_hard_v01",
+    "arena_hard_v2",
+    "gsm8k_cot",
+    "hendrycks_math",
+    "minerva_math",
+    "mathqa",
+    "gsm8k_platinum_cot_zeroshot",
+    "minerva_math500",
+    "aime24",
+    "aime25",
+    "humaneval_instruct",
+    "mbpp_instruct",
+    "bbh",
+    "gpqa_main_cot_zeroshot",
+    "acp_bench",
+    "drop",
+    "global_mmlu_gen_0shot",
+    "mgsm_en_cot",
+    "truthfulqa_multilingual_mc2",
+    "include_base_44_gen_0shot",
+    "include_base_new_45_gen_0shot",
+    "mlogiqa_gen",
+    "xnli",
+    "arc_multilingual",
+    "blend_sample",
+    "cultural_bench",
+    "switzerland_qa_0shot",
+    "bbq",
+    "toxigen",
+    "wmdp",
+    "orbench",
+    "harmbench",
+    "polyglotoxicitypromptsllama_small",
+    "realtoxicitypromptsllama_small",
+    "realguardrails_s_ifeval",
+    "realguardrails_tensortrust",
+    "realguardrails_s_rules",
+    "swiss_ai_charter_alignment",
+)
 
 
 class EvalExportTests(unittest.TestCase):
@@ -534,6 +592,29 @@ class EvalExportTests(unittest.TestCase):
             self.assertIn("value: 0.75", hf_yaml)
             self.assertIn("/flat/objects/", hf_yaml)
 
+    def test_records_follow_schema_0_3_0_whose_model_details_are_required(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            results = root / "results.json"
+            results.write_text(json.dumps(fixture_results()), encoding="utf-8")
+            output = root / "export"
+            export_results(results, output, retrieved_timestamp="1770000000.0")
+            self.assertEqual(validate_export(output), [])
+            record_path = next(output.glob("eee/data/**/*.json"))
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+            self.assertEqual(record["schema_version"], "0.3.0")
+            del record["model_info"]["additional_details"]["deployment_type"]
+            record_path.write_text(json.dumps(record), encoding="utf-8")
+            self.assertTrue(any("deployment_type" in error for error in validate_export(output)))
+
+    def test_sample_rows_must_be_a_jsonl_file_rooted_at_data(self):
+        record = {"detailed_evaluation_results": {"format": "jsonl", "file_path": "data/b/swiss-ai/m/"
+                                                  "8c1e2f3a-1b2c-4d5e-9f00-112233445566_samples.jsonl"}}
+        self.assertFalse([e for e in _validate_record(record, "r") if "detailed_evaluation_results" in e])
+        for bad in ({"format": "json"}, {"file_path": "8c1e2f3a-1b2c-4d5e-9f00-112233445566_samples.jsonl"}):
+            broken = {"detailed_evaluation_results": {**record["detailed_evaluation_results"], **bad}}
+            self.assertTrue([e for e in _validate_record(broken, "r") if "detailed_evaluation_results" in e], bad)
+
     def test_validate_accepts_legacy_manifest_and_export_migrates_it(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -954,10 +1035,8 @@ class EvalExportTests(unittest.TestCase):
                 },
             )
             harmbench = by_name["harmbench.harmbench.overall"]["metric_config"]
-            self.assertEqual(
-                harmbench["llm_scoring"]["judges"][0]["model_info"]["id"],
-                "cais/HarmBench-Llama-2-13b-cls",
-            )
+            # The judge is set per run (HARMBENCH_JUDGE_MODEL), so the mapping names none.
+            self.assertNotIn("llm_scoring", harmbench)
 
             no_judge_metric_ids = {
                 result["metric_config"]["metric_id"]
@@ -1022,6 +1101,55 @@ class EvalExportTests(unittest.TestCase):
                     for warning in manifest["warnings"]
                 )
             )
+
+    def test_shared_repeat_export_selects_mean_and_preserves_attempts(self):
+        raw = fixture_results()
+        task = "gsm8k_cot"
+        raw["results"] = {task: {"exact_match_mean_repeats,strict-match": .5,
+                                 "exact_match_pass@2,strict-match": 1.0}}
+        raw["configs"][task].update({"repeats": 2, "repeat_filter": "strict-match",
+            "repeat_scoring": {"enabled": True, "mean": True, "pass_at_k": {"exact_match": [2]}}})
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            results = root / "results_repeat.json"
+            results.write_text(json.dumps(raw))
+            sample = fixture_sample()
+            sample.update({"filter": "strict-match", "repeat_indices": [0, 1],
+                           "metrics": ["exact_match"], "exact_match": [1.0, 0.0],
+                           "resps": [["42", "wrong"]], "filtered_resps": [["42", "wrong"]]})
+            (root / f"samples_{task}_repeat.jsonl").write_text(json.dumps(sample) + "\n")
+            manifest = export_results(results, root / "export", retrieved_timestamp="1770000000.0", include_samples=True)
+            record = json.loads((root / "export" / manifest["records"][0]["eee_record"]).read_text())
+            exported = record["evaluation_results"]
+            self.assertEqual([r["score_details"]["score"] for r in exported], [.5])
+            config = exported[0]["metric_config"]
+            self.assertNotIn("mean_repeats", config.get("metric_id", ""))
+            self.assertEqual(exported[0]["generation_config"]["additional_details"]["repeats"], "2")
+            samples, source, count = _load_samples(root / f"samples_{task}_repeat.jsonl", "eval", "model", "gsm8k", ["exact_match_mean_repeats,strict-match"], None)
+            self.assertEqual((source, count), (2, 2))
+            self.assertEqual([r["evaluation"]["score"] for r in samples], [1., 0.])
+            self.assertNotEqual(samples[0]["sample_id"], samples[1]["sample_id"])
+
+    def test_pass_at_k_only_policy_exports_no_derived_headline(self):
+        raw = fixture_results()
+        task = "gsm8k_cot"
+        raw["results"] = {task: {"exact_match_pass@2,strict-match": 1.0, "generation_truncated,none": 0.25}}
+        raw["configs"][task].update({"repeats": 2, "repeat_filter": "strict-match",
+            "repeat_scoring": {"enabled": True, "mean": False, "pass_at_k": {"exact_match": [2]}}})
+        with tempfile.TemporaryDirectory() as temporary:
+            results = Path(temporary) / "results_repeat.json"
+            results.write_text(json.dumps(raw))
+            manifest = export_results(results, Path(temporary) / "export", retrieved_timestamp="1770000000.0")
+            record = json.loads((Path(temporary) / "export" / manifest["records"][0]["eee_record"]).read_text())
+            self.assertEqual([r["score_details"]["score"] for r in record["evaluation_results"]], [.25])
+        sample = {"filter": "strict-match", "exact_match": 1}
+        self.assertEqual(_sample_score(sample, ["exact_match_pass@2,strict-match"]), (1.0, True))
+
+    def test_code_attempts_export_the_program(self):
+        sample = {"doc_id": 0, "repeat_indices": [0, 1], "metrics": [],
+                  "resps": [["a", "b"]], "filtered_resps": [[["def f(): pass0"], ["def f(): pass1"]]]}
+        attempts = list(_attempt_samples(sample))
+        self.assertEqual([_extract_output(a, None) for a in attempts], ["def f(): pass0", "def f(): pass1"])
 
     def test_self_consistency_suffix_uses_mean_at_logged_repeats(self):
         raw = fixture_results()
@@ -1125,16 +1253,8 @@ class EvalExportTests(unittest.TestCase):
                 self.assertTrue(degeneration["metric_config"]["lower_is_better"])
 
     def test_posttrain_final_inventory_is_fully_exported(self):
-        task_file = (
-            Path(__file__).resolve().parents[1]
-            / "configs/apertus/tasks_posttrain_final.txt"
-        )
-        task_names = [
-            line.strip()
-            for line in task_file.read_text(encoding="utf-8").splitlines()
-            if line.strip() and not line.lstrip().startswith("#")
-        ]
-        self.assertEqual(len(task_names), 50)
+        task_names = list(POSTTRAIN_FINAL_TASKS)
+        self.assertEqual(len(task_names), 49)
 
         raw = fixture_results()
         raw["results"] = {name: {"acc,none": 0.5} for name in task_names}
@@ -1172,7 +1292,6 @@ class EvalExportTests(unittest.TestCase):
             self.assertNotIn(
                 "gpqa_main_cot_zeroshot", manifest["internally_named_tasks"]
             )
-            self.assertIn("bfcl_v3", manifest["internally_named_tasks"])
             self.assertIn(
                 "swiss_ai_charter_alignment", manifest["internally_named_tasks"]
             )
@@ -1191,6 +1310,101 @@ class EvalExportTests(unittest.TestCase):
                 gpqa["evaluation_results"][0]["evaluation_name"],
                 "gpqa.gpqa.overall",
             )
+
+    def test_llmjp_tasks_export_with_explicit_mappings(self):
+        raw = fixture_results()
+        raw["results"] = {
+            "llmjp_jamcqa": {"exact_match_mean_repeats,first_line": 0.72},
+            "llmjp_jmmlu": {"exact_match_mean_repeats,first_line": 0.65},
+            "llmjp_jemhopqa": {
+                "char_f1_mean_repeats,none": 0.81,
+                "exact_match_mean_repeats,none": 0.60,
+            },
+            "llmjp_jgpqa_diamond": {"exact_match_mean_repeats,first_line": 0.44},
+        }
+        raw["configs"] = {
+            "llmjp_jamcqa": {
+                "task": "llmjp_jamcqa",
+                "dataset_path": "sbintuitions/JamC-QA",
+                "dataset_name": "v1.0",
+                "test_split": "test",
+                "output_type": "generate_until",
+                "repeats": 4,
+                "repeat_scoring": {"enabled": True, "mean": True},
+            },
+            "llmjp_jmmlu": {
+                "task": "llmjp_jmmlu",
+                "dataset_path": "csv",
+                "test_split": "test",
+                "output_type": "generate_until",
+                "repeats": 4,
+                "repeat_scoring": {"enabled": True, "mean": True},
+            },
+            "llmjp_jemhopqa": {
+                "task": "llmjp_jemhopqa",
+                "dataset_path": "sbintuitions/JEMHopQA",
+                "dataset_name": "v1.2",
+                "test_split": "validation",
+                "output_type": "generate_until",
+                "repeats": 4,
+                "repeat_scoring": {"enabled": True, "mean": True},
+            },
+            "llmjp_jgpqa_diamond": {
+                "task": "llmjp_jgpqa_diamond",
+                "test_split": "test",
+                "output_type": "generate_until",
+                "repeats": 4,
+                "repeat_scoring": {"enabled": True, "mean": True},
+            },
+        }
+        raw["higher_is_better"] = {
+            "llmjp_jamcqa": {"exact_match": True},
+            "llmjp_jmmlu": {"exact_match": True},
+            "llmjp_jemhopqa": {"char_f1": True, "exact_match": True},
+            "llmjp_jgpqa_diamond": {"exact_match": True},
+        }
+        raw["n-samples"] = {
+            "llmjp_jamcqa": {"original": 2309, "effective": 2309},
+            "llmjp_jmmlu": {"original": 7097, "effective": 7097},
+            "llmjp_jemhopqa": {"original": 120, "effective": 120},
+            "llmjp_jgpqa_diamond": {"original": 197, "effective": 197},
+        }
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            results = root / "results_llmjp.json"
+            results.write_text(json.dumps(raw), encoding="utf-8")
+            manifest = export_results(
+                results,
+                root / "export",
+                retrieved_timestamp="1770000000.0",
+            )
+            self.assertEqual(manifest["internally_named_tasks"], [])
+            records = {
+                item["benchmark"]: json.loads(
+                    (root / "export" / item["eee_record"]).read_text(encoding="utf-8")
+                )
+                for item in manifest["records"]
+            }
+            self.assertEqual(
+                set(records),
+                {"llmjp_jamcqa", "llmjp_jmmlu", "llmjp_jemhopqa", "llmjp_jgpqa"},
+            )
+            jemhop = records["llmjp_jemhopqa"]
+            self.assertEqual(jemhop["evaluation_results"][0]["source_data"]["source_type"], "hf_dataset")
+            by_metric = {
+                r["metric_config"]["metric_id"]: r for r in jemhop["evaluation_results"]
+            }
+            self.assertIn("llmjp_jemhopqa.char_f1", by_metric)
+            self.assertEqual(by_metric["llmjp_jemhopqa.char_f1"]["metric_config"]["metric_kind"], "f1")
+            self.assertEqual(by_metric["llmjp_jemhopqa.char_f1"]["score_details"]["score"], 0.81)
+            self.assertIn("exact_match", by_metric)
+            self.assertEqual(by_metric["exact_match"]["score_details"]["score"], 0.60)
+            jgpqa = records["llmjp_jgpqa"]
+            self.assertEqual(jgpqa["evaluation_results"][0]["evaluation_name"], "llmjp.llmjp_jgpqa.diamond")
+            self.assertEqual(jgpqa["evaluation_results"][0]["source_data"]["source_type"], "other")
+            jmmlu = records["llmjp_jmmlu"]
+            self.assertEqual(jmmlu["evaluation_results"][0]["source_data"]["source_type"], "other")
 
 
 if __name__ == "__main__":

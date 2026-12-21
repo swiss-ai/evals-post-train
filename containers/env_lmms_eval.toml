@@ -1,0 +1,12 @@
+# The environment of scripts/lmms_eval/run_lmms_eval.sbatch: MLLM-eval-suite's vision eval image, which has
+# lmms-eval's dependencies in /opt/venv (lmms-eval itself is the pin in requirements/lmms-eval.txt). The model
+# is not loaded here: the job only sends requests. The image is a file on the store, not a pinned tag.
+image = "/capstor/store/cscs/swissai/infra01/multimodal-eval/MLLM-eval-suite/sqsh/apertus-vllm-vision-eval-prod.sqsh"
+
+mounts = [
+  "/users/${USER}",
+  "/capstor",
+  "/iopsstor",
+]
+
+writable = true

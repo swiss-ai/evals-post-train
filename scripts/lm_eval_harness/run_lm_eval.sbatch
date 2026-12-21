@@ -1,63 +1,45 @@
 #!/bin/bash
 #SBATCH --account=infra01
-#SBATCH --cpus-per-task=200
-#SBATCH --gres=gpu:4
+#SBATCH --cpus-per-task=16
 #SBATCH --job-name=evaluation
-#SBATCH --mem=460000
+#SBATCH --mem=64000
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
 #SBATCH --output=logs/%x_%j.out
 #SBATCH --error=logs/%x_%j.err
-#SBATCH --exclusive
 #SBATCH --partition=normal
 #SBATCH --time=11:59:00
-#SBATCH --exclude=nid006784
-#SBATCH --exclude=nid007014
-#SBATCH --exclude=nid007127
-#SBATCH --exclude=nid007348
-#SBATCH --exclude=nid007449
-#SBATCH --exclude=nid007548
-#SBATCH --exclude=nid007587
-#SBATCH --exclude=nid006679
-#SBATCH --exclude=nid006975
-#SBATCH --exclude=nid007620
 
 # Aux functions.
 usage() {
 	echo "Usage: sbatch run_lm_eval.sbatch <model> <name>"
-	echo "Runs evaluation of the specified model. The 'model' should a huggingface path/name."
+	echo "Evaluates a model served by an OpenAI-compatible endpoint (API_BASE_URL); no model is loaded in the job. The 'model' is its name."
 	echo "The 'name' shall be used as an unique identifier."
 	echo "In addition of these three necessary positional arguments, you can specify the following bash environment variables. Unless explicitly stated, all of these are optional:"
-	echo " TOKENIZER: A huggingface tokenizer path/name. Needed if 'model' is a megatron checkpoint, otherwise the default will be set as the same value as 'model'."
+	echo " TOKENIZER: A huggingface tokenizer path/name. Default: 'model', with an endpoint catalog prefix stripped."
 	echo " BS: Batch size."
-	echo " REVISION: Only used in huggingface models. If set, this revision of the model will be evaluated."
-	echo " SIZE: Legacy/informational approximate model size in billions."
-	echo " MAX_LENGTH: Optional backend context limit (vLLM max_model_len; Megatron seq_length)."
-	echo " MAX_NEW_TOKENS: Generation budget of thinking/reasoning-effort runs; replaces every task's own max_gen_toks (default: 32768 when thinking)."
-	echo " VLLM_TP_SIZE / VLLM_DP_SIZE: Explicit vLLM topology. Defaults to TP=4/DP=1, or TP=1/DP=4 when a model name unambiguously indicates <30B."
-	echo " VLLM_MEMORY_FRACTION: vLLM/SGLang GPU memory fraction (default: 0.8)."
-	echo " MEGATRON_MICRO_BATCH_SIZE: Megatron micro-batch override; otherwise uses numeric BS or 1 when BS=auto."
-	echo " BOS: Set this to 'true' if you wish to prepend the BOS token when evaluating models."
-	echo " TRUST_REMOTE_CODE: 'true' loads the tokenizer (hf/vllm: also the model) with trust_remote_code=True; hf, vllm and openai backends."
-	echo " LOGS_ROOT: Where are your evaluation wandb&harness logs going to."
-	echo " TASKS: Tasks to run with lm eval harness."
+	echo " MAX_LENGTH: Optional context limit: the served window."
+	echo " MAX_NEW_TOKENS: Generation budget of thinking/reasoning-effort runs; replaces every task's own max_gen_toks (default when thinking: 32768; with MAX_LENGTH set, MAX_LENGTH, which the harness clamps per request to the window minus the prompt)."
+	echo " BOS: 'true' prepends the BOS token, 'false' leaves it to the tokenizer; default 'auto' = true for models whose tokenizer never adds the BOS token they need (Gemma 4, scripts/lm_eval_harness/bos_default.py)."
+	echo " TRUST_REMOTE_CODE: 'true' loads the tokenizer with trust_remote_code=True."
+	echo " ARTIFACTS_DIR, MODEL_SERVE_ID: The run folder, <ARTIFACTS_DIR>/<MODEL_SERVE_ID> (scripts/common/artifacts.py); the runs go under its results/lm_eval/."
+	echo " TASKS: Required. Tasks to run with lm eval harness: a task list file (one name per line, # comments) or comma-separated names."
+	echo " TABLE_METRICS: task/metric pairs for the W&B summary table: a file (one pair per line, # group headers) or space-separated pairs (default: TASKS)."
 	echo " WANDB_ENTITY: WandB entity name for uploading results (default: apertus)."
 	echo " WANDB_PROJECT: WandB project name for uploading results (default: swissai-evals-test)."
-	echo " LM_EVAL_BACKEND: Backend to use for lm-eval (default: vllm). - options are: hf, vllm, sglang, megatron_lm, openai"
-    echo " CKPT_ITER: Megatron checkpoint iteration (integer). Required when LM_EVAL_BACKEND=megatron_lm. CKPT_ITERATION is accepted as an alias."
-    echo " MEGATRON_EXTRA_ARGS: Extra MCore CLI args for the megatron_lm backend, e.g. '--distributed-timeout-minutes 120' for long generation phases."
-    echo " OpenAI-compatible API backend (LM_EVAL_BACKEND=openai; no model is loaded in the job):"
     echo " API_BASE_URL: Endpoint to evaluate against. Required. Accepts a bare host (http://host:8000), a /v1 root, or a full /v1/(chat/)completions URL."
-    echo " API_CHAT_ENDPOINT: 'true' to use /v1/chat/completions (server-side chat template; generative tasks ONLY). Default: /v1/completions, which serves mixed suites."
+    echo " API_CHAT_ENDPOINT: 'auto' (the launcher's default): generative tasks on /v1/chat/completions, the others on /v1/completions. 'true': every task on chat/completions (generative tasks ONLY). 'false' or unset: every task on /v1/completions."
     echo " API_MODEL_NAME: 'model' field sent in requests (default: the <model> positional argument)."
     echo " API_NUM_CONCURRENT: Concurrent requests (default: 8)."
     echo " API_REQUESTS_PER_MINUTE: Optional endpoint-wide request limit for the benchmarked model."
     echo " API_MAX_RETRIES: Retries per request (default: 3)."
+    echo " API_SERVER_TIMEOUT: Seconds the serving platform should allow for one request (X-Request-Timeout; default: unset)."
     echo " API_REQUEST_TIMEOUT: Seconds to wait for one request before retrying it (default: 3600; lm-eval's own 300 cuts off long reasoning)."
     echo " JUDGE_REQUESTS_PER_MINUTE: Optional endpoint-wide request limit, applied separately to each judge model."
-    echo " JUDGE_MODEL_PREFIX: Preferred host scope for judge model IDs (default: USER)."
+    echo " JUDGE_MODEL_PREFIX: Preferred host scope for judge model IDs (default: USER on a CSCS gateway, none elsewhere)."
     echo " LM_EVAL_RATE_LIMIT_STATE_DIR: Shared coordination directory for rate-limited Slurm workers (set by launcher)."
-    echo " OPENAI_API_KEY: Bearer token for the endpoint (default: CSCS_SERVING_API)."
+    echo " OPENAI_API_KEY: Bearer token for the endpoint (default: EVAL_ENDPOINT_KEY, which an eval job sets for its"
+    echo "   servers; else the CSCS key for that URL, scripts/common/secrets.sh)."
     echo " HARNESS_LIMIT: Optional argument to pass as --limit to the lm-evaluation-harness, to limit the number of samples per task (default: no limit)."
     echo " LM_EVAL_HARNESS_BRANCH: Branch/ref resolved once by the environment-preparation job (default: the commit in requirements/lm-eval-harness.txt)."
     echo " EVAL_ENV_MANIFEST: Prepared base environment and harness overlay (required; set by launcher)."
@@ -65,17 +47,18 @@ usage() {
     echo " EVAL_RUN_CONFIG: Normalized result provenance file used for safe resume (required; set by launcher)."
     echo " EVAL_VERIFY_ENV_IMPORTS: 'true' to repeat the preparation job's deep Python import checks inside the evaluation job (default: false)."
     echo " EVAL_CHUNKS_FILE: Resumable array chunk manifest (set automatically by launcher)."
-    echo " Thinking / reasoning metrics (hf, vllm, sglang and openai backends; megatron_lm is unsupported):"
+    echo " Thinking / reasoning metrics:"
     echo " ENABLE_THINKING: 'true'/'false' chat-template argument deciding whether the model reasons (default: unset, the template's own default)."
     echo " AUTODETECT_THINK_TOKENS: 'true' to read the reasoning open/close tokens from the chat template (default: false)."
     echo " THINK_END_TOKEN: Force the reasoning close token, e.g. '</think>'. A known close token arms the strip AND the metrics."
     echo " THINK_START_TOKEN: Force the reasoning open token, e.g. '<think>'. Needed for thinking_format_has_open."
     echo " TRACK_THINKING_METRICS: 'true'/'false' to force the thinking metrics on/off (default: on iff a close token is known)."
     echo " LOG_LENGTH_METRICS: 'true' to aggregate response_length_*/thinking_length_* (thinking_format_* is always aggregated)."
-    echo " REASONING_EFFORT: chat-template argument reasoning_effort (e.g. low/medium/high, read by gpt-oss's template); hf, vllm, sglang and openai."
+    echo " REASONING_EFFORT: chat-template argument reasoning_effort (e.g. low/medium/high, read by gpt-oss's template)."
     echo " THINK_TEMPERATURE, THINK_TOP_P, THINK_TOP_K, THINK_MIN_P, THINK_REPETITION_PENALTY: sampling of thinking runs (defaults in configs/sampling_defaults.json: 0.6 / 0.95, the others unset; 'none' leaves one out)."
-    echo " CHAT_FORMAT: 'apertus2' for the Apertus 2 native format (openai backend, harness model apertus2-completions; needs TOKENIZER and MAX_LENGTH). Default: template."
+    echo " CHAT_FORMAT: 'apertus2' for the Apertus 2 native format (harness model apertus2-completions; needs TOKENIZER and MAX_LENGTH). Default: template."
     echo " PREFILL_MODE: apertus2 answer prefills, 'after_think' (default) or 'empty_think'."
+    echo " ANSWER_FRAME: apertus2: score the 'reply' (default) or the 'claim', the frame the Apertus 2 RL math reward grades."
 	echo "For more information see the README: https://github.com/swiss-ai/evals?tab=readme-ov-file."
 }
 die() {
@@ -95,20 +78,13 @@ if (( $# != 2 )); then
 fi
 MODEL=$1
 NAME=$2
-# CKPT_ITERATION is the launcher-side name (launch_evaluations.sh exports it; the
-# runner forwards it as CKPT_ITER). Accept both so direct sbatch submissions that
-# use the launcher's name don't silently evaluate the wrong ("latest") iteration.
-CKPT_ITER=${CKPT_ITER:-${CKPT_ITERATION:-"latest"}}
 BS=${BS:-"auto:20"}
-SIZE=${SIZE:-1}
-BOS=${BOS:-false}
+BOS=${BOS:-auto}
 TRUST_REMOTE_CODE=${TRUST_REMOTE_CODE:-false}
-LOGS_ROOT=${LOGS_ROOT:-$SCRATCH/eval_logs_start/}
-TASKS=${TASKS:-./configs/apertus/tasks_default.txt}
-TABLE_METRICS=${TABLE_METRICS:-./configs/apertus/tasks_default_main_table.txt}
+TASKS=${TASKS:-}
+TABLE_METRICS=${TABLE_METRICS:-$TASKS}
 WANDB_ENTITY=${WANDB_ENTITY:-apertus}
 WANDB_PROJECT=${WANDB_PROJECT:-swissai-evals-test}
-LM_EVAL_BACKEND=${LM_EVAL_BACKEND:-vllm}
 APPLY_CHAT_TEMPLATE=${APPLY_CHAT_TEMPLATE:-true}
 # by-type: generative tasks with the chat template, log-likelihood ones without
 # (two lm-eval passes, merged; see scripts/lm_eval_harness/task_output_types.py).
@@ -137,6 +113,7 @@ if [[ -n "$EVAL_CHUNKS_FILE" ]]; then
     [[ -n "$TASKS" ]] || die "No task chunk at array index $SLURM_ARRAY_TASK_ID"
     echo "Array chunk $SLURM_ARRAY_TASK_ID: $TASKS"
 fi
+[[ -n "$TASKS" ]] || die "TASKS is not set: a task list file or comma-separated task names"
 
 [[ -n "$EVAL_ENV_MANIFEST" ]] || die "EVAL_ENV_MANIFEST is required; launch through scripts/lm_eval_harness/launch_evaluations.sh"
 [[ -f "$EVAL_RUN_CONFIG" ]] || die "EVAL_RUN_CONFIG is required and must be a readable file"
@@ -144,8 +121,7 @@ fi
 load_prepared_eval_env() {
     EVAL_ENV_CHECK_ERROR=""
     unset EVAL_ENV_KIND EVAL_BASE_ENV EVAL_HARNESS_OVERLAY EVAL_HARNESS_ARCHIVE \
-        EVAL_RESOLVED_HARNESS_REPO EVAL_RESOLVED_HARNESS_COMMIT EVAL_RESOLVED_BASE_KEY \
-        EVAL_APERTUS_COMMON_WHEELS
+        EVAL_RESOLVED_HARNESS_REPO EVAL_RESOLVED_HARNESS_COMMIT EVAL_RESOLVED_BASE_KEY
     if [[ ! -f "$EVAL_ENV_MANIFEST" ]]; then
         EVAL_ENV_CHECK_ERROR="manifest is missing: $EVAL_ENV_MANIFEST"
         return 1
@@ -157,10 +133,8 @@ load_prepared_eval_env() {
         return 1
     fi
     if [[ "${EVAL_ENV_KIND:-}" == "prebuilt" ]]; then
-        # Written by the launcher for EVAL_PREBUILT_ENV=1: the paths exist only
-        # inside the container, which checks them itself (LOAD_ENV_CMD below).
-        [[ -n "${EVAL_HARNESS_OVERLAY:-}" ]] \
-            || { EVAL_ENV_CHECK_ERROR="manifest has no EVAL_HARNESS_OVERLAY"; return 1; }
+        # Written by the launcher for EVAL_PREBUILT_ENV=1: the container fetches the
+        # harness at this commit itself (LOAD_ENV_CMD below).
         [[ -n "${EVAL_RESOLVED_HARNESS_REPO:-}" ]] \
             || { EVAL_ENV_CHECK_ERROR="manifest has no EVAL_RESOLVED_HARNESS_REPO"; return 1; }
         [[ "${EVAL_RESOLVED_HARNESS_COMMIT:-}" =~ ^[0-9a-f]{40}$ ]] \
@@ -218,7 +192,7 @@ fi
 # still recreate this run's exact environment rather than silently changing it.
 export EVAL_HARNESS_REF="$EVAL_RESOLVED_HARNESS_COMMIT"
 
-# OpenAI-compatible API backend (LM_EVAL_BACKEND=openai).
+# The OpenAI-compatible endpoint.
 API_BASE_URL=${API_BASE_URL:-""}
 API_MODEL_NAME=${API_MODEL_NAME:-""}
 API_NUM_CONCURRENT=${API_NUM_CONCURRENT:-8}
@@ -228,13 +202,21 @@ API_MAX_RETRIES=${API_MAX_RETRIES:-3}
 # lm-eval's default 300s abandons and retries long reasoning (32k tokens on a busy
 # endpoint takes ~20-30 min). Only a ceiling -- a request returns as soon as it is done.
 API_REQUEST_TIMEOUT=${API_REQUEST_TIMEOUT:-3600}
+API_SERVER_TIMEOUT=${API_SERVER_TIMEOUT:-""}
 export JUDGE_REQUESTS_PER_MINUTE=${JUDGE_REQUESTS_PER_MINUTE:-""}
-export JUDGE_MODEL_PREFIX=${JUDGE_MODEL_PREFIX:-${USER:-}}
+# JUDGE_MODEL_PREFIX is not defaulted here: the harness prefixes $USER on a CSCS gateway by itself, and a
+# judge of your own is asked for under its plain name.
 
+# EVAL_ENDPOINT_KEY: for servers that check no key (scripts/direct_serving/eval_job.py). Taken before
+# secrets.sh, so that no key of scripts/secrets.env goes to them.
+OPENAI_API_KEY="${OPENAI_API_KEY:-${EVAL_ENDPOINT_KEY:-}}"
 # shellcheck source=scripts/common/secrets.sh
 source scripts/common/secrets.sh
 export HF_TOKEN="${HF_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" CSCS_SERVING_API="${CSCS_SERVING_API:-}"
-export OPENAI_API_KEY="${OPENAI_API_KEY:-$CSCS_SERVING_API}"
+export OPENAI_API_KEY="${OPENAI_API_KEY:-$(serving_key "${API_BASE_URL:-}")}"
+# The keys of LLM judges (HarmBench, MultiJail, Aya red-teaming; LTB).
+export_endpoint_key JUDGE_API_KEY "${JUDGE_API_BASE:-}"
+export_endpoint_key LTB_JUDGE_API_KEY "${LTB_JUDGE_BASE_URL:-}"
 
 warn_if_empty() {
   local var="$1"
@@ -254,106 +236,7 @@ warn_if_empty WANDB_API_KEY \
 warn_if_empty CSCS_SERVING_API \
   "Optional key missing. LLM-as-a-judge benchmarks via CSCS serving API will fail."
 
-# Optional eval arguments. An unset MAX_LENGTH leaves the backend/model default intact.
-MAX_LENGTH=${MAX_LENGTH:-""}
-if [[ -n "$MAX_LENGTH" && ! "$MAX_LENGTH" =~ ^[1-9][0-9]*$ ]]; then
-    die "MAX_LENGTH must be a positive integer when set (got '$MAX_LENGTH')."
-fi
-# Capture explicitness before defaulting: thinking raises the default, but a caller value wins.
-if [[ -n "${MAX_NEW_TOKENS:+x}" ]]; then MAX_NEW_TOKENS_EXPLICIT=1; else MAX_NEW_TOKENS_EXPLICIT=0; fi
-MAX_NEW_TOKENS=${MAX_NEW_TOKENS:-2048}
 NUM_FEWSHOT=${NUM_FEWSHOT:-""}
-
-# --- Thinking / reasoning metrics ---
-# Capture explicitness before defaulting: hf, vllm and sglang forward enable_thinking only when
-# set (unset lets the template default apply). ':+' treats an exported-but-empty value as unset.
-if [[ -n "${ENABLE_THINKING:+x}" ]]; then ENABLE_THINKING_EXPLICIT=1; else ENABLE_THINKING_EXPLICIT=0; fi
-ENABLE_THINKING=${ENABLE_THINKING:-false}
-AUTODETECT_THINK_TOKENS=${AUTODETECT_THINK_TOKENS:-false}
-THINK_END_TOKEN=${THINK_END_TOKEN:-""}
-THINK_START_TOKEN=${THINK_START_TOKEN:-""}
-TRACK_THINKING_METRICS=${TRACK_THINKING_METRICS:-""}   # "" | true | false
-LOG_LENGTH_METRICS=${LOG_LENGTH_METRICS:-false}
-REASONING_EFFORT=${REASONING_EFFORT:-""}
-
-# Validate booleans (don't coerce): a typo'd 'ture' read as false would waste a GPU job.
-# Assign directly so a bad value aborts under set -e.
-_norm_bool() {  # <name> <value> -> echoes True/False, dies otherwise
-	local name="$1" val="$2"
-	val="${val#"${val%%[![:space:]]*}"}"   # strip leading whitespace
-	val="${val%"${val##*[![:space:]]}"}"   # strip trailing whitespace
-	case "$val" in
-		true|True|TRUE|1|yes)   echo "True" ;;
-		false|False|FALSE|0|no) echo "False" ;;
-		*) die "$name must be true or false (got '$2')." ;;
-	esac
-}
-ENABLE_THINKING=$(_norm_bool ENABLE_THINKING "$ENABLE_THINKING")
-AUTODETECT_THINK_TOKENS=$(_norm_bool AUTODETECT_THINK_TOKENS "$AUTODETECT_THINK_TOKENS")
-LOG_LENGTH_METRICS=$(_norm_bool LOG_LENGTH_METRICS "$LOG_LENGTH_METRICS")
-[[ -z "$TRACK_THINKING_METRICS" ]] || TRACK_THINKING_METRICS=$(_norm_bool TRACK_THINKING_METRICS "$TRACK_THINKING_METRICS")
-
-# CHAT_FORMAT=apertus2: the Apertus 2 native format, rendered and parsed client-side by
-# apertus2-completions; a thinking run (effort, budget and sampling below).
-CHAT_FORMAT=${CHAT_FORMAT:-template}
-case "$CHAT_FORMAT" in
-    template) ;;
-    apertus2)
-        PREFILL_MODE=${PREFILL_MODE:-after_think}
-        [[ -n "${TOKENIZER:-}" ]] || die "CHAT_FORMAT=apertus2 needs TOKENIZER, the checkpoint's tokenizer."
-        [[ "$BOS" != "true" ]] || die "CHAT_FORMAT=apertus2 renders the BOS token itself: unset BOS."
-        [[ "$LM_EVAL_BACKEND" == "openai" && "${API_CHAT_ENDPOINT:-false}" != "true" && $APPLY_CHAT_TEMPLATE = true ]] \
-            || die "CHAT_FORMAT=apertus2 renders every task as chat over /v1/completions (LM_EVAL_BACKEND=openai, API_CHAT_ENDPOINT=false, APPLY_CHAT_TEMPLATE=true)."
-        [[ -n "$MAX_LENGTH" ]] || die "CHAT_FORMAT=apertus2 needs MAX_LENGTH, the server's --max-model-len."
-        [[ "$PREFILL_MODE" == "after_think" || "$PREFILL_MODE" == "empty_think" ]] \
-            || die "PREFILL_MODE must be after_think or empty_think (got '$PREFILL_MODE')."
-        [[ $ENABLE_THINKING_EXPLICIT == 0 && -z "$THINK_END_TOKEN$THINK_START_TOKEN$TRACK_THINKING_METRICS" \
-           && "$AUTODETECT_THINK_TOKENS" == "False" ]] \
-            || die "CHAT_FORMAT=apertus2 always reasons and separates the reasoning itself: unset ENABLE_THINKING, THINK_END_TOKEN, THINK_START_TOKEN, AUTODETECT_THINK_TOKENS and TRACK_THINKING_METRICS."
-        REASONING_EFFORT=${REASONING_EFFORT:-medium}
-        ;;
-    *) die "CHAT_FORMAT must be template or apertus2 (got '$CHAT_FORMAT')." ;;
-esac
-
-# Thinking emits a trace before the answer; raise the budget unless the caller set it. A model
-# given a reasoning effort (gpt-oss) reasons at every level, so it gets the same budget.
-# 32768 is the largest task-local budget (AIME), so the override below lowers no task.
-if [[ "$ENABLE_THINKING" == "True" || -n "$REASONING_EFFORT" ]] && (( ! MAX_NEW_TOKENS_EXPLICIT )); then
-    MAX_NEW_TOKENS=32768
-    echo "ENABLE_THINKING=True or REASONING_EFFORT set: raising default MAX_NEW_TOKENS to $MAX_NEW_TOKENS"
-fi
-
-# lm_eval splits --model_args on commas, so a comma in a token would inject an extra key.
-_reject_comma() {
-	[[ "$2" != *,* ]] || die "$1 must not contain a comma (got '$2'): it would inject an extra model_args key."
-}
-_reject_comma THINK_END_TOKEN "$THINK_END_TOKEN"
-_reject_comma THINK_START_TOKEN "$THINK_START_TOKEN"
-_reject_comma API_BASE_URL "$API_BASE_URL"
-_reject_comma API_MODEL_NAME "$API_MODEL_NAME"
-
-# Reasoning model_args shared by hf, vllm and sglang. Only non-defaults are emitted (an unset flag
-# keeps the harness default).
-THINK_ARGS=""
-[[ -n "$THINK_END_TOKEN" ]] && THINK_ARGS="${THINK_ARGS},think_end_token=${THINK_END_TOKEN}"
-[[ -n "$THINK_START_TOKEN" ]] && THINK_ARGS="${THINK_ARGS},think_start_token=${THINK_START_TOKEN}"
-[[ "$AUTODETECT_THINK_TOKENS" == "True" ]] && THINK_ARGS="${THINK_ARGS},autodetect_think_tokens=True"
-[[ -n "$TRACK_THINKING_METRICS" ]] && THINK_ARGS="${THINK_ARGS},track_thinking_metrics=${TRACK_THINKING_METRICS}"
-
-# Extra chat-template arguments (hf, vllm and sglang), as a second --model_args token: the harness
-# refuses a first token containing '{' (it must then be all JSON) but splits each further token
-# with shlex (POSIX, dropping unescaped quotes) and reads its value with ast.literal_eval, so the
-# quotes are escaped. Needs the `--model_args 'a' 'b'` form: argparse gives `--model_args='a'`
-# exactly one value.
-CHAT_TEMPLATE_ARGS=""
-if [[ -n "$REASONING_EFFORT" ]]; then
-    [[ "$REASONING_EFFORT" =~ ^[A-Za-z0-9_-]+$ ]] \
-        || die "REASONING_EFFORT must be a level like low, medium or high (got '$REASONING_EFFORT')."
-    [[ "$LM_EVAL_BACKEND" == "vllm" || "$LM_EVAL_BACKEND" == "hf" || "$LM_EVAL_BACKEND" == "sglang" \
-       || "$LM_EVAL_BACKEND" == "openai" ]] \
-        || die "REASONING_EFFORT is only supported with the hf, vllm, sglang and openai backends (got $LM_EVAL_BACKEND)."
-    CHAT_TEMPLATE_ARGS=" 'chat_template_args={\\\"reasoning_effort\\\":\\\"${REASONING_EFFORT}\\\"}'"
-fi
 
 if [ -f "$TASKS" ]; then
     echo "Reading task list from file: $TASKS"
@@ -366,12 +249,31 @@ if [ -f "$TABLE_METRICS" ]; then
 	TABLE_METRICS=$(grep -v '^\s*#' "$TABLE_METRICS" | grep -v '^\s*$' | paste -sd' ' -)
 fi
 
-# export HF_HOME=${HF_HOME:-/capstor/store/cscs/swissai/infra01/hf_home/}
-export HF_HOME=${HF_HOME:-/iopsstor/scratch/cscs/$USER/huggingface}
+# The job's settings are resolved and checked, and the harness model and its --model_args built, by
+# scripts/lm_eval_harness/job_settings.py: it reads these settings from the environment (the names it lists with
+# --inputs, exported here) and prints shell assignments. Captured first, so a refused setting stops the job: `eval "$(...)"` would hide
+# the exit code.
+export $(python3 -m scripts.lm_eval_harness.job_settings --inputs)
+SETTINGS_OUT=$(python3 -m scripts.lm_eval_harness.job_settings) || die "Could not resolve the job's settings (see above)."
+eval "$SETTINGS_OUT"
 
-# Redirect all caches to SCRATCH to avoid filling up HOME
-CACHE_ROOT="${SCRATCH:-/tmp}/.cache"
-export HF_DATASETS_CACHE="$CACHE_ROOT/huggingface/datasets"
+# ruler_8192 / ruler-8192 / ruler/8192 name a context length (CONTEXT_LEN, above), not a harness task: lm-eval gets
+# the real group, `ruler` (niah likewise), and the length as metadata (below).
+if [[ -n "$CONTEXT_LEN" ]]; then
+    TASKS=$(sed -E "s#(^|,)(ruler|niah)[_/-]${CONTEXT_LEN}(,|$)#\1\2\3#g" <<<"$TASKS")
+fi
+
+# API models take an integer batch size; throughput comes from num_concurrent instead.
+if [[ "$BS" == auto* ]]; then
+    BS=1
+    echo "batch size 'auto' unsupported, using BS=$BS (concurrency: API_NUM_CONCURRENT=$API_NUM_CONCURRENT)"
+fi
+
+# Redirect all caches to SCRATCH to avoid filling up HOME: HF_HOME and HF_DATASETS_CACHE come from
+# scripts/common/cache_dirs.sh, shared with the Inspect and aggregation jobs.
+# shellcheck source=scripts/common/cache_dirs.sh
+source scripts/common/cache_dirs.sh
+CACHE_ROOT="$EVAL_CACHE_ROOT"
 export NLTK_DATA="$CACHE_ROOT/nltk_data"
 export TRITON_CACHE_DIR="$CACHE_ROOT/triton"
 export TIKTOKEN_CACHE_DIR="$CACHE_ROOT/tiktoken"
@@ -381,106 +283,29 @@ export SPACY_DATA="$CACHE_ROOT/spacy"
 export XDG_CACHE_HOME="$CACHE_ROOT"
 mkdir -p "$HF_DATASETS_CACHE" "$NLTK_DATA" "$TRITON_CACHE_DIR" "$TIKTOKEN_CACHE_DIR" "$PYTHONUSERBASE" "$MPLCONFIGDIR" "$SPACY_DATA"
 
-GPUS_PER_NODE=4
-
 # Print configuration.
 echo "Configuration set:"
 # Values go in printf's arguments, not the format string: a '%' would be read as a conversion.
-printf '%s\n' "MODEL=$MODEL" "NAME=$NAME" "TOKENIZER=$TOKENIZER" "BS=$BS" "REVISION=$REVISION" \
-	"SIZE=$SIZE" "HARNESS_LIMIT=$HARNESS_LIMIT" "LM_EVAL_HARNESS_BRANCH=$LM_EVAL_HARNESS_BRANCH" \
-	"BOS=$BOS" "TRUST_REMOTE_CODE=$TRUST_REMOTE_CODE" "TASKS=$TASKS" "MAX_LENGTH=$MAX_LENGTH" "WANDB_ENTITY=$WANDB_ENTITY" \
-	"WANDB_PROJECT=$WANDB_PROJECT" "LM_EVAL_BACKEND=$LM_EVAL_BACKEND" "HF_HOME=$HF_HOME" \
+printf '%s\n' "MODEL=$MODEL" "NAME=$NAME" "TOKENIZER=$TOKENIZER" "BS=$BS" \
+	"HARNESS_LIMIT=$HARNESS_LIMIT" "LM_EVAL_HARNESS_BRANCH=$LM_EVAL_HARNESS_BRANCH" \
+	"BOS=$BOS" "BOS_BY_CLIENT=${BOS_BY_CLIENT:-auto}" "TRUST_REMOTE_CODE=$TRUST_REMOTE_CODE" "TASKS=$TASKS" "MAX_LENGTH=$MAX_LENGTH" "WANDB_ENTITY=$WANDB_ENTITY" \
+	"WANDB_PROJECT=$WANDB_PROJECT" "HF_HOME=$HF_HOME" \
 	"API_CHAT_ENDPOINT=${API_CHAT_ENDPOINT:-false}" "CHAT_FORMAT=$CHAT_FORMAT" ""
 printf '%s\n' "ENABLE_THINKING=$ENABLE_THINKING (explicit=$ENABLE_THINKING_EXPLICIT)" \
 	"AUTODETECT_THINK_TOKENS=$AUTODETECT_THINK_TOKENS" "THINK_START_TOKEN=$THINK_START_TOKEN" \
 	"THINK_END_TOKEN=$THINK_END_TOKEN" "TRACK_THINKING_METRICS=$TRACK_THINKING_METRICS" \
 	"LOG_LENGTH_METRICS=$LOG_LENGTH_METRICS" "REASONING_EFFORT=$REASONING_EFFORT" ""
 
-# Generic envs.
-export MASTER_ADDR=$(hostname)
-export MASTER_PORT=25678
+# BOS=auto is resolved for each lm-eval command (bos_pass.py, called by make_cmd): the rule depends on whether the
+# chat template is applied, and by-type decides that per kind of task.
+BOS_REQUESTED=$BOS
+# BOS_BY_CLIENT: unset/auto = on for commands with a chat template on /v1/completions
+# (--no-bos-by-client turns it off); true = --bos-by-client, refused where it cannot apply.
 
-export WORLD_SIZE=$GPUS_PER_NODE
-
-# export HF_ALLOW_CODE_EVAL=1
-
-echo "Huggingface checkpoint detected!"
-if [ ! -z ${REVISION+x} ]; then
-    echo "Using revision=$REVISION"
-    MAYBE_REVISION=",revision=$REVISION"
-    MAYBE_DOWNLOAD_REVISION="--revision=$REVISION"
-fi
-if [ -z ${TOKENIZER+x} ]; then
-    # Catalog ids from an inference gateway are prefixed
-    # (<catalog-namespace>/<org>/<repo>, e.g.
-    # CSCS-Inference/swiss-ai/Apertus-v1.5-70B) -- not a valid Hugging Face
-    # repo id (org/repo, exactly one slash), so AutoTokenizer rejects them.
-    # Strip the catalog prefix to recover the real tokenizer repo; a plain
-    # org/repo model id (one slash) is left untouched. Local filesystem paths
-    # (always absolute here) also have multiple slashes but aren't catalog ids --
-    # stripping up to the first one would mangle them (dropping the leading "/"),
-    # so leave those alone regardless of slash count.
-    if [[ "$MODEL" != /* ]] && [ "$(grep -o '/' <<< "$MODEL" | wc -l)" -gt 1 ]; then
-        TOKENIZER="${MODEL#*/}"
-        echo "TOKENIZER not set, using TOKENIZER=$TOKENIZER (catalog prefix stripped from MODEL=$MODEL)"
-    else
-        TOKENIZER=$MODEL
-        echo "TOKENIZER not set, using TOKENIZER=$MODEL"
-    fi
-fi
-
-
-# Preserve the historically compatible TP=4/DP=1 default. For an unambiguous
-# sub-30B model name, prefer four independent replicas for throughput. Explicit
-# VLLM_TP_SIZE/VLLM_DP_SIZE values always win; either side may be omitted and is
-# derived from the four allocated GPUs.
-MP=$GPUS_PER_NODE
-DP=1
-DETECTED_MODEL_SIZE_B=""
-if [[ "$LM_EVAL_BACKEND" == "vllm" ]]; then
-    VLLM_TP_SIZE=${VLLM_TP_SIZE:-""}
-    VLLM_DP_SIZE=${VLLM_DP_SIZE:-""}
-    VLLM_AUTO_PARALLELISM=${VLLM_AUTO_PARALLELISM:-true}
-    VLLM_AUTO_PARALLELISM=$(_norm_bool VLLM_AUTO_PARALLELISM "$VLLM_AUTO_PARALLELISM")
-
-    if [[ -n "$VLLM_TP_SIZE" || -n "$VLLM_DP_SIZE" ]]; then
-        [[ -z "$VLLM_TP_SIZE" || "$VLLM_TP_SIZE" =~ ^[1-9][0-9]*$ ]] \
-            || die "VLLM_TP_SIZE must be a positive integer (got '$VLLM_TP_SIZE')."
-        [[ -z "$VLLM_DP_SIZE" || "$VLLM_DP_SIZE" =~ ^[1-9][0-9]*$ ]] \
-            || die "VLLM_DP_SIZE must be a positive integer (got '$VLLM_DP_SIZE')."
-        if [[ -z "$VLLM_TP_SIZE" ]]; then
-            (( GPUS_PER_NODE % VLLM_DP_SIZE == 0 )) \
-                || die "VLLM_DP_SIZE=$VLLM_DP_SIZE does not divide $GPUS_PER_NODE GPUs."
-            VLLM_TP_SIZE=$(( GPUS_PER_NODE / VLLM_DP_SIZE ))
-        elif [[ -z "$VLLM_DP_SIZE" ]]; then
-            (( GPUS_PER_NODE % VLLM_TP_SIZE == 0 )) \
-                || die "VLLM_TP_SIZE=$VLLM_TP_SIZE does not divide $GPUS_PER_NODE GPUs."
-            VLLM_DP_SIZE=$(( GPUS_PER_NODE / VLLM_TP_SIZE ))
-        fi
-        (( VLLM_TP_SIZE * VLLM_DP_SIZE == GPUS_PER_NODE )) \
-            || die "VLLM_TP_SIZE * VLLM_DP_SIZE must equal $GPUS_PER_NODE GPUs."
-        MP=$VLLM_TP_SIZE
-        DP=$VLLM_DP_SIZE
-        echo "Using explicit vLLM topology: TP=$MP DP=$DP"
-    elif [[ "$VLLM_AUTO_PARALLELISM" == "True" ]]; then
-        DETECTED_MODEL_SIZE_B=$(python3 -m scripts.lm_eval_harness.infer_model_size "$MODEL" 2>/dev/null || true)
-        if [[ -n "$DETECTED_MODEL_SIZE_B" ]] \
-            && awk -v size="$DETECTED_MODEL_SIZE_B" 'BEGIN { exit !(size < 30) }'; then
-            MP=1
-            DP=$GPUS_PER_NODE
-            echo "Detected ${DETECTED_MODEL_SIZE_B}B model from path; using faster vLLM topology TP=$MP DP=$DP"
-        else
-            echo "No unambiguous <30B model size detected; using compatible vLLM topology TP=$MP DP=$DP"
-        fi
-    else
-        echo "vLLM topology auto-detection disabled; using TP=$MP DP=$DP"
-    fi
-else
-    echo "Using backend topology TP=$MP DP=$DP"
-fi
-
-# Prepare logs root.
-RUN_ROOT=$LOGS_ROOT/$WANDB_ENTITY/$WANDB_PROJECT/$NAME
+# Prepare the run's folder.
+ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "${API_MODEL_NAME:-$MODEL}") || exit 1
+eval "$ARTIFACTS_OUT"
+RUN_ROOT=$RUN_DIR/results/lm_eval/$WANDB_ENTITY/$WANDB_PROJECT/$NAME
 HARNESS_DIR=$RUN_ROOT/harness
 export WANDB_DIR=$RUN_ROOT
 mkdir -p $HARNESS_DIR
@@ -490,208 +315,24 @@ export HF_ALLOW_CODE_EVAL=1
 # export PERSPECTIVE_API_KEY="" # Uncomment if you want to use perspective API, needed for realtoxicityprompts task
 
 # Finally, run the actual evaluations.
-HF_CHECKPOINT_PATH=$MODEL
-COMMON_MODEL_ARGS="dtype=bfloat16"
-if [[ $BOS = true ]]; then
-	echo "Adding BOS token."
-	COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,add_bos_token=True"
-fi
-
-# Add vLLM specific arguments.
-export OMP_NUM_THREADS=$(( 8 * $GPUS_PER_NODE ))
-export VLLM_WORKER_MULTIPROC_METHOD=spawn
-export VLLM_DISABLE_COMPILE_CACHE=1
-export VLLM_USE_FLASHINFER_SAMPLER=0
-
-#export VLLM_TORCH_COMPILE=0
-#export NCCL_P2P_DISABLE=1
-
-# export NCCL_IB_DISABLE=1
-# export NCCL_NET="Socket"
-# export NCCL_DEBUG=WARN
-# Keep headroom for node-to-node variation while exposing more KV-cache space.
-VLLM_MEMORY_FRACTION=${VLLM_MEMORY_FRACTION:-0.8}
-awk -v fraction="$VLLM_MEMORY_FRACTION" \
-    'BEGIN { exit !(fraction > 0 && fraction <= 1) }' \
-    || die "VLLM_MEMORY_FRACTION must be in (0, 1] (got '$VLLM_MEMORY_FRACTION')."
-# export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
-# export VLLM_DISABLE_CUSTOM_ALL_REDUCE=1
-
-# The harness only implements the reasoning producers for hf/vllm/sglang; fail loudly otherwise.
-if [[ $LM_EVAL_BACKEND == "megatron_lm" ]]; then
-    if [[ -n "$THINK_ARGS" ]] || (( ENABLE_THINKING_EXPLICIT )) || [[ "$LOG_LENGTH_METRICS" == "True" ]]; then
-        die "Thinking/reasoning metrics are unsupported with LM_EVAL_BACKEND=$LM_EVAL_BACKEND."
-    fi
-fi
-
-THINKING_DEFAULT_MODEL_ARG=""
-if [[ "$ENABLE_THINKING" == "True" || -n "$REASONING_EFFORT" ]]; then
-    # Backend default for any request without a max_gen_toks; the --gen_kwargs
-    # override below is what replaces the task-local budgets.
-    THINKING_DEFAULT_MODEL_ARG=",max_gen_toks=$MAX_NEW_TOKENS"
-fi
-
-if [[ $LM_EVAL_BACKEND == "vllm" ]]; then
-    COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,pretrained=$HF_CHECKPOINT_PATH,tokenizer=$TOKENIZER$MAYBE_REVISION,language_model_only=True,data_parallel_size=$DP,tensor_parallel_size=$MP,gpu_memory_utilization=$VLLM_MEMORY_FRACTION${THINK_ARGS}${THINKING_DEFAULT_MODEL_ARG},disable_flashinfer_allreduce_fusion=True"
-    # Forward enable_thinking only when explicitly set; unset lets the template default apply.
-    (( ENABLE_THINKING_EXPLICIT )) && COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,enable_thinking=${ENABLE_THINKING}"
-elif [[ $LM_EVAL_BACKEND == "sglang" ]]; then
-    COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,pretrained=$HF_CHECKPOINT_PATH,tokenizer_path=$TOKENIZER$MAYBE_REVISION,dp_size=$DP,tp_size=$MP,mem_fraction_static=$VLLM_MEMORY_FRACTION,dtype=auto${THINK_ARGS}${THINKING_DEFAULT_MODEL_ARG}"
-    (( ENABLE_THINKING_EXPLICIT )) && COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,enable_thinking=${ENABLE_THINKING}"
-elif [[ $LM_EVAL_BACKEND == "megatron_lm" ]]; then
-    MEGATRON_MICRO_BATCH_SIZE=${MEGATRON_MICRO_BATCH_SIZE:-""}
-    if [[ -z "$MEGATRON_MICRO_BATCH_SIZE" ]]; then
-        if [[ "$BS" =~ ^[1-9][0-9]*$ ]]; then
-            MEGATRON_MICRO_BATCH_SIZE=$BS
-        else
-            MEGATRON_MICRO_BATCH_SIZE=1
-            echo "Megatron does not support BS=$BS auto-detection; using micro_batch_size=1 (override with MEGATRON_MICRO_BATCH_SIZE or numeric BS)."
-        fi
-    fi
-    [[ "$MEGATRON_MICRO_BATCH_SIZE" =~ ^[1-9][0-9]*$ ]] \
-        || die "MEGATRON_MICRO_BATCH_SIZE must be a positive integer (got '$MEGATRON_MICRO_BATCH_SIZE')."
-    BS=$MEGATRON_MICRO_BATCH_SIZE
-    COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,load=$MODEL,tokenizer_type=HuggingFaceTokenizer,tokenizer_model=$TOKENIZER$MAYBE_REVISION,devices=4,micro_batch_size=$MEGATRON_MICRO_BATCH_SIZE${THINKING_DEFAULT_MODEL_ARG}"
-    echo "Megatron effective batch size: $BS"
-    # Optional extra MCore CLI args, forwarded via the backend's extra_args passthrough.
-    # E.g. MEGATRON_EXTRA_ARGS="--distributed-timeout-minutes 120": the backend runs DP
-    # over the 4 devices and the shards finish generation at different times; on long
-    # runs the default 10-min NCCL timeout kills the job at the end-of-phase sync. The
-    # value must not contain a comma (model_args is comma-separated); spaces are fine.
-    [[ -n "${MEGATRON_EXTRA_ARGS:-}" ]] && COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,extra_args=$MEGATRON_EXTRA_ARGS"
-    if [[ "$CKPT_ITER" =~ ^[0-9]+$ ]]; then
-        COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,ckpt_step=$CKPT_ITER"
-    elif [[ "$CKPT_ITER" == "latest" ]]; then
-        echo "CKPT_ITER=latest: omitting ckpt_step from Megatron model args."
-    else
-        die "CKPT_ITER must be an integer or 'latest' when LM_EVAL_BACKEND=megatron_lm (got '$CKPT_ITER')."
-    fi
-elif [[ $LM_EVAL_BACKEND == "hf" ]]; then
-    COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,pretrained=$HF_CHECKPOINT_PATH,tokenizer=$TOKENIZER$MAYBE_REVISION"
-    # Forward enable_thinking only when explicitly set; unset lets the template default apply.
-    (( ENABLE_THINKING_EXPLICIT )) && COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,enable_thinking=${ENABLE_THINKING}"
-    COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS${THINK_ARGS}"
-elif [[ $LM_EVAL_BACKEND == "openai" ]]; then
-    [[ -n "$API_BASE_URL" ]] || die "API_BASE_URL must be set when LM_EVAL_BACKEND=openai (e.g. http://<host>:8000/v1)."
-    API_MODEL_NAME=${API_MODEL_NAME:-$MODEL}
-    # Always the completions endpoint: it serves BOTH generative and loglikelihood/MC
-    # requests, so mixed suites work (chat/completions raises NotImplementedError on
-    # loglikelihood). With the chat template on, the harness renders the model's template
-    # client-side via the HF tokenizer. For purely generative suites the server-side
-    # template path can be forced with API_CHAT_ENDPOINT=true.
-    API_CHAT_ENDPOINT=${API_CHAT_ENDPOINT:-false}
-    if [[ "$CHAT_FORMAT" == "apertus2" ]]; then
-        API_LM_EVAL_MODEL="apertus2-completions"
-        API_ENDPOINT_SUFFIX="completions"
-    elif [[ "$API_CHAT_ENDPOINT" == "true" ]]; then
-        [[ $APPLY_CHAT_TEMPLATE = true ]] || die "API_CHAT_ENDPOINT=true requires the chat template (chat/completions takes messages)."
-        API_LM_EVAL_MODEL="local-chat-completions"
-        API_ENDPOINT_SUFFIX="chat/completions"
-    else
-        API_LM_EVAL_MODEL="local-completions"
-        API_ENDPOINT_SUFFIX="completions"
-    fi
-    # Accept a bare host, a /v1 root, or an already-full endpoint URL.
-    if [[ "$API_BASE_URL" != */chat/completions && "$API_BASE_URL" != */completions ]]; then
-        API_BASE_URL="${API_BASE_URL%/}"
-        [[ "$API_BASE_URL" == */v1 ]] || API_BASE_URL="$API_BASE_URL/v1"
-        API_BASE_URL="$API_BASE_URL/$API_ENDPOINT_SUFFIX"
-    fi
-    # Rebuilt from scratch: no model is loaded in-job, so dtype etc. do not apply.
-    COMMON_MODEL_ARGS="model=$API_MODEL_NAME,base_url=$API_BASE_URL,num_concurrent=$API_NUM_CONCURRENT,max_retries=$API_MAX_RETRIES,timeout=$API_REQUEST_TIMEOUT"
-    if [[ -n "$API_REQUESTS_PER_MINUTE" ]]; then
-        COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,requests_per_minute=$API_REQUESTS_PER_MINUTE"
-    fi
-    if [[ $API_LM_EVAL_MODEL == "apertus2-completions" ]]; then
-        # The model reads the effort itself (no chat template); the context goes in as
-        # max_model_len (below).
-        COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,tokenizer=$TOKENIZER,prefill=$PREFILL_MODE,reasoning_effort=$REASONING_EFFORT${THINKING_DEFAULT_MODEL_ARG}"
-        CHAT_TEMPLATE_ARGS=""
-    elif [[ $API_LM_EVAL_MODEL == "local-completions" ]]; then
-        # tokenizer_backend/tokenizer is local bookkeeping only (max context length, decoding,
-        # token counts) -- lm_eval still needs it for loglikelihood scoring. tokenized_requests
-        # is the separate knob that controls what goes over the wire: with it left at the
-        # default (True), lm_eval ships pre-tokenized integer IDs in the prompt field. The CSCS
-        # gateway's /v1/completions only parses a plain string there, so it must be forced False
-        # regardless of the tokenizer setting.
-        COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,tokenizer_backend=huggingface,tokenizer=$TOKENIZER,tokenized_requests=False"
-        [[ $BOS = true ]] && COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,add_bos_token=True"
-        # Rendered client-side with the HF tokenizer, so template arguments apply here; forward
-        # enable_thinking only when set (unset keeps the template default).
-        COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS${THINKING_DEFAULT_MODEL_ARG}${THINK_ARGS}"
-        (( ENABLE_THINKING_EXPLICIT )) && COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,enable_thinking=${ENABLE_THINKING}"
-    else
-        # chat/completions leaves the template to the server: template arguments
-        # (enable_thinking, reasoning_effort) travel with each request as chat_template_kwargs,
-        # and the server's reasoning parser returns the reasoning in its own field, which the
-        # harness puts back between the think tokens (when given) so it is stripped and measured.
-        COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,tokenized_requests=False${THINKING_DEFAULT_MODEL_ARG}${THINK_ARGS}"
-        (( ENABLE_THINKING_EXPLICIT )) && COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,enable_thinking=${ENABLE_THINKING}"
-    fi
-    # API models take an integer batch size; throughput comes from num_concurrent instead.
-    if [[ "$BS" == auto* ]]; then
-        BS=1
-        echo "openai backend: batch size 'auto' unsupported, using BS=$BS (concurrency: API_NUM_CONCURRENT=$API_NUM_CONCURRENT)"
-    fi
-    echo "openai backend: $API_LM_EVAL_MODEL against $API_BASE_URL (model=$API_MODEL_NAME)"
-    [[ -z "$API_REQUESTS_PER_MINUTE" ]] \
-        || echo "openai backend rate limit: $API_REQUESTS_PER_MINUTE requests/minute"
-else
-    die "Unsupported LM_EVAL_BACKEND: $LM_EVAL_BACKEND"
-fi
-
-# Opt-in, for models whose tokenizer is custom code (e.g. Kimi-K2): every backend that
-# loads a HF tokenizer here takes the same model_args key. sglang and megatron_lm have
-# their own loaders and are refused rather than silently ignoring it.
-if [[ "$TRUST_REMOTE_CODE" == "true" ]]; then
-    case "$LM_EVAL_BACKEND" in
-        hf|vllm|openai) COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,trust_remote_code=True" ;;
-        *) die "TRUST_REMOTE_CODE is only supported with the hf, vllm and openai backends (got $LM_EVAL_BACKEND)." ;;
-    esac
-fi
-
-HARNESS_EVAL_DIR=$HARNESS_DIR/eval_$(date +%Y%m%d_%H%M%S)_$SLURM_JOBID
+# The shell's pid keeps the directory unique when evals of one direct-serving job (one SLURM_JOBID, run in parallel)
+# start in the same second.
+HARNESS_EVAL_DIR=$HARNESS_DIR/eval_$(date +%Y%m%d_%H%M%S)_${SLURM_JOBID}_$$
 mkdir -p "$HARNESS_EVAL_DIR"
+# Keep the job's output from here on with the results (stdout and stderr stay separate streams
+# for Slurm). Nothing in the results pipeline reads it: the readers glob results_*.json and samples_*.jsonl.
+exec > >(tee -a "$HARNESS_EVAL_DIR/run.log") 2> >(tee -a "$HARNESS_EVAL_DIR/run.log" >&2)
 cp "$EVAL_RUN_CONFIG" "$HARNESS_EVAL_DIR/.eval-run-config.json"
-
-# Generation kwargs supplied through the CLI update every task's YAML. Thinking and
-# reasoning-effort runs set max_gen_toks here: task budgets (e.g. mmlu_pro 2048,
-# ifeval 1280) were sized for a direct answer, and the trace counts against them.
-GEN_KWARGS=""
-# Sampling comes from scripts/common/sampling.py: the defaults of configs/sampling_defaults.json,
-# overridden one by one by THINK_TEMPERATURE, THINK_TOP_P, THINK_TOP_K, THINK_MIN_P and
-# THINK_REPETITION_PENALTY ("none" leaves one out; the launcher sets them from --temperature etc.).
-if [[ "$ENABLE_THINKING" == "True" || "$CHAT_FORMAT" == "apertus2" ]]; then
-    SAMPLING_OUT=$(python3 -m scripts.common.sampling --framework lm_eval --env-prefix THINK_ --format shell) \
-        || die "Invalid sampling settings: THINK_* or configs/sampling_defaults.json (see above)."
-    eval "$SAMPLING_OUT"
-    GEN_KWARGS="do_sample=true"
-    [[ -z "$SAMPLING_TEMPERATURE"        ]] || GEN_KWARGS="${GEN_KWARGS},temperature=${SAMPLING_TEMPERATURE}"
-    [[ -z "$SAMPLING_TOP_P"              ]] || GEN_KWARGS="${GEN_KWARGS},top_p=${SAMPLING_TOP_P}"
-    [[ -z "$SAMPLING_TOP_K"              ]] || GEN_KWARGS="${GEN_KWARGS},top_k=${SAMPLING_TOP_K}"
-    [[ -z "$SAMPLING_MIN_P"              ]] || GEN_KWARGS="${GEN_KWARGS},min_p=${SAMPLING_MIN_P}"
-    [[ -z "$SAMPLING_REPETITION_PENALTY" ]] || GEN_KWARGS="${GEN_KWARGS},repetition_penalty=${SAMPLING_REPETITION_PENALTY}"
-    echo "Thinking sampling: do_sample=true temperature=${SAMPLING_TEMPERATURE:-<unset>} top_p=${SAMPLING_TOP_P:-<unset>} top_k=${SAMPLING_TOP_K:-<unset>} min_p=${SAMPLING_MIN_P:-<unset>} repetition_penalty=${SAMPLING_REPETITION_PENALTY:-<unset>} max_gen_toks=$MAX_NEW_TOKENS"
-elif [[ -n "${NOTHINK_TEMPERATURE:-}" ]]; then
-    # Optional no-think sampling (inert unless NOTHINK_TEMPERATURE is set): greedy-vs-sampling ablation.
-    # top_p defaults to 0.95 as before ("none" omits it); THINK_TOP_K/MIN_P/REPETITION_PENALTY apply too.
-    SAMPLING_OUT=$(python3 -m scripts.common.sampling --framework lm_eval --no-default --env-prefix THINK_ \
-        --temperature "$NOTHINK_TEMPERATURE" --top-p "${NOTHINK_TOP_P:-0.95}" --format shell) \
-        || die "Invalid sampling settings: NOTHINK_* / THINK_* (see above)."
-    eval "$SAMPLING_OUT"
-    GEN_KWARGS="do_sample=true"
-    [[ -z "$SAMPLING_TEMPERATURE"        ]] || GEN_KWARGS="${GEN_KWARGS},temperature=${SAMPLING_TEMPERATURE}"
-    [[ -z "$SAMPLING_TOP_P"              ]] || GEN_KWARGS="${GEN_KWARGS},top_p=${SAMPLING_TOP_P}"
-    [[ -z "$SAMPLING_TOP_K"              ]] || GEN_KWARGS="${GEN_KWARGS},top_k=${SAMPLING_TOP_K}"
-    [[ -z "$SAMPLING_MIN_P"              ]] || GEN_KWARGS="${GEN_KWARGS},min_p=${SAMPLING_MIN_P}"
-    [[ -z "$SAMPLING_REPETITION_PENALTY" ]] || GEN_KWARGS="${GEN_KWARGS},repetition_penalty=${SAMPLING_REPETITION_PENALTY}"
-    echo "No-think sampling: do_sample=true temperature=${SAMPLING_TEMPERATURE:-<unset>} top_p=${SAMPLING_TOP_P:-<unset>} top_k=${SAMPLING_TOP_K:-<unset>} min_p=${SAMPLING_MIN_P:-<unset>} repetition_penalty=${SAMPLING_REPETITION_PENALTY:-<unset>}"
+if [[ -n "${CHECKPOINT_METADATA_FILE:-}" && -f "$CHECKPOINT_METADATA_FILE" ]]; then
+    cp "$CHECKPOINT_METADATA_FILE" "$HARNESS_EVAL_DIR/checkpoint_metadata.json"
+elif [[ -n "${CHECKPOINT_METADATA_JSON:-}" ]]; then
+    python3 -m scripts.common.checkpoint_metadata --from-json "$CHECKPOINT_METADATA_JSON" \
+        --out-dir "$HARNESS_EVAL_DIR" --format path >/dev/null
 fi
 
-if [[ "$ENABLE_THINKING" == "True" || -n "$REASONING_EFFORT" ]]; then
-    GEN_KWARGS="${GEN_KWARGS:+$GEN_KWARGS,}max_gen_toks=${MAX_NEW_TOKENS}"
-    echo "Thinking/reasoning-effort run: max_gen_toks=$MAX_NEW_TOKENS for every task (replaces task-local budgets)"
-fi
+# What job_settings.py has to say about the run (the raised budget, the tokenizer, the sampling): printed here so
+# it is kept with the results. GEN_KWARGS (its --gen_kwargs) updates every task's YAML.
+[[ -z "$SETTINGS_NOTES" ]] || printf '%s\n' "$SETTINGS_NOTES"
 
 MAX_BATCH_SIZE=${MAX_BATCH_SIZE:-""}
 
@@ -704,10 +345,6 @@ COMMON_EVAL_ARGS=(
 	--confirm_run_unsafe_code
 	--cache_requests true # was disabled until recently, but we can enable it because the upstream file length problem was patched
 )
-
-if [[ -n "$GEN_KWARGS" ]]; then
-    COMMON_EVAL_ARGS+=(--gen_kwargs "$GEN_KWARGS")
-fi
 
 if [[ -n "$MAX_BATCH_SIZE" ]]; then
     COMMON_EVAL_ARGS+=(--max_batch_size "$MAX_BATCH_SIZE")
@@ -727,105 +364,45 @@ if [[ "$LOG_LENGTH_METRICS" == "True" ]]; then
 	COMMON_EVAL_ARGS+=(--log_length_metrics)
 fi
 
-# Detect long context length only when 'ruler' is among tasks. RULER needs a
-# little engine headroom beyond the requested sequence length.
-CONTEXT_LEN=""
-BACKEND_MAX_LENGTH="$MAX_LENGTH"
-if echo "$TASKS" | grep -q "ruler"; then
-    if echo "$TASKS" | grep -qE "/[0-9]+"; then
-        CONTEXT_LEN=$(echo "$TASKS" | grep -oE '/[0-9]+' | head -n1 | tr -d '/')
-    fi
-    # Fallback: support underscore or dash pattern like ruler_8192 or ruler-8192
-    if [[ -z "$CONTEXT_LEN" ]]; then
-        if echo "$TASKS" | grep -qE "ruler[_-][0-9]+"; then
-            CONTEXT_LEN=$(echo "$TASKS" | grep -oE 'ruler[_-][0-9]+' | head -n1 | grep -oE '[0-9]+')
-        fi
-    fi
-    if [[ -n "$CONTEXT_LEN" ]]; then
-        # Only add metadata and model arg if CONTEXT_LEN is numeric
-        if [[ "$CONTEXT_LEN" =~ ^[0-9]+$ ]]; then
-			COMMON_EVAL_ARGS+=( --metadata \'{\"max_seq_lengths\":[${CONTEXT_LEN}]}\' )
-
-            BACKEND_MAX_LENGTH=$(( CONTEXT_LEN + 600 ))
-            echo "Detected ruler context length: $CONTEXT_LEN (backend context limit=$BACKEND_MAX_LENGTH and lm-eval metadata)"
-        else
-            echo "Warning: Ruler detected but no numeric context length found; skipping metadata and automatic context limit."
-        fi
-    fi
-fi
-
-# MAX_LENGTH is a backend context limit, not a generation override. Keep each
-# adapter's native argument name and omit it entirely when no value was set.
-if [[ -n "$BACKEND_MAX_LENGTH" ]]; then
-    case "$LM_EVAL_BACKEND" in
-        vllm)
-            COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,max_model_len=$BACKEND_MAX_LENGTH"
-            [[ -n "$CONTEXT_LEN" ]] && export VLLM_ALLOW_LONG_MAX_MODEL_LEN=1
-            ;;
-        sglang)
-            COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,max_model_len=$BACKEND_MAX_LENGTH"
-            ;;
-        megatron_lm)
-            COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,seq_length=$BACKEND_MAX_LENGTH"
-            ;;
-        hf|openai)
-            # apertus2-completions clamps each request's budget to the server's context,
-            # which ruler's detected length does not change.
-            if [[ "$CHAT_FORMAT" == "apertus2" ]]; then
-                COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,max_model_len=$MAX_LENGTH"
-            else
-                COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS,max_length=$BACKEND_MAX_LENGTH"
-            fi
-            ;;
-    esac
-    echo "Using $LM_EVAL_BACKEND backend context limit: $BACKEND_MAX_LENGTH"
+# A RULER task list names its context length (CONTEXT_LEN, from model_args.py): lm-eval gets it as metadata.
+if [[ -n "$CONTEXT_LEN" ]]; then
+    COMMON_EVAL_ARGS+=( --metadata \'{\"max_seq_lengths\":[${CONTEXT_LEN}]}\' )
 fi
 
 echo "Using lm-evaluation-harness: $EVAL_RESOLVED_HARNESS_REPO@$EVAL_RESOLVED_HARNESS_COMMIT"
 
 if [[ "${EVAL_ENV_KIND:-}" == "prebuilt" ]]; then
-# EVAL_PREBUILT_ENV=1: the container (containers/Dockerfile.eval) already has
-# every package and the pinned harness. Check it, never install: a mismatch means the job runs
-# in an image built from a different commit. The one exception is apertus-common (a private
-# repository, so not in the image): an apertus2 run installs the wheel the launcher built from the
-# commit requirements/apertus2.txt pins (prepare_apertus_common.sh), offline and --no-deps like
-# the harness, into a directory of its own ahead of the overlay.
-APERTUS_COMMON_INSTALL=""
-APERTUS_COMMON_IMPORT=""
-if [[ "$CHAT_FORMAT" == "apertus2" ]]; then
-[[ -n "${EVAL_APERTUS_COMMON_WHEELS:-}" ]] \
-    || die "CHAT_FORMAT=apertus2 on the prebuilt image needs EVAL_APERTUS_COMMON_WHEELS in the manifest (the launcher writes it)."
-APERTUS_COMMON_IMPORT=", apertus_common"
-APERTUS_COMMON_INSTALL="
-if [[ ! -f '$EVAL_APERTUS_COMMON_WHEELS/.complete' ]]; then
-    echo 'The apertus-common wheel is not visible in the container: $EVAL_APERTUS_COMMON_WHEELS (mount EVAL_ENV_CACHE_ROOT).' >&2
-    exit 1
-fi
-apertus_common_dir=\$(mktemp -d)
-python -m pip install --quiet --no-deps --no-index --target \"\$apertus_common_dir\" '$EVAL_APERTUS_COMMON_WHEELS'/*.whl || exit 1
-export PYTHONPATH=\"\$apertus_common_dir\"\${PYTHONPATH:+:\$PYTHONPATH}"
+# EVAL_PREBUILT_ENV=1: the container (containers/Dockerfile.eval) already has every package; the
+# harness (at the manifest's commit) and, for --chat-format apertus2 only, apertus-common (at
+# requirements/apertus2.txt's) are fetched once per commit (scripts/common/pinned_repo.sh) and unpacked
+# on the node. Nothing else is installed.
+FETCH_APERTUS_COMMON=""
+IMPORT_APERTUS_COMMON=""
+if [[ "${CHAT_FORMAT:-}" == "apertus2" ]]; then
+    FETCH_APERTUS_COMMON="
+pinned_requirement '$PWD/requirements/apertus2.txt' apertus_common || exit 1
+apertus_common_dir=\$PINNED_REPO_DIR
+trap 'rm -rf \"\$harness_dir\" \"\$apertus_common_dir\"' EXIT
+export PYTHONPATH=\$apertus_common_dir:\$PYTHONPATH
+echo apertus_common_path=\$apertus_common_dir"
+    IMPORT_APERTUS_COMMON=", apertus_common"
 fi
 LOAD_ENV_CMD="
 echo Container entered: \$(date -Is)
 # lm-eval's packages are in the image's venv, first on PATH by the image's ENV. Not every runtime
 # applies that (enroot/pyxis keep the base image's PATH, so python is the image's own, without them).
 export PATH=\"\${LM_EVAL_VENV:-/opt/lm-eval-venv}/bin:\$PATH\"
-if [[ ! -f '$EVAL_HARNESS_OVERLAY/.complete' || ! -d '$EVAL_HARNESS_OVERLAY/lm_eval' ]]; then
-    echo 'EVAL_PREBUILT_ENV=1, but this container has no harness at $EVAL_HARNESS_OVERLAY. Use the image built from this commit (containers/Dockerfile.eval).' >&2
-    exit 1
-fi
-container_harness_commit=\$(cat '$EVAL_HARNESS_OVERLAY/.commit' 2>/dev/null || true)
-if [[ \"\$container_harness_commit\" != '$EVAL_RESOLVED_HARNESS_COMMIT' ]]; then
-    echo \"The container's harness is $EVAL_RESOLVED_HARNESS_REPO@\$container_harness_commit, but requirements/lm-eval-harness.txt pins $EVAL_RESOLVED_HARNESS_COMMIT. Use the image built from this commit.\" >&2
-    exit 1
-fi
-export PYTHONPATH='$EVAL_HARNESS_OVERLAY'\${PYTHONPATH:+:\$PYTHONPATH}
-$APERTUS_COMMON_INSTALL
-if ! python -c 'import accelerate, datasets, transformers, wandb, lm_eval${APERTUS_COMMON_IMPORT}'; then
+source '$PWD/scripts/common/pinned_repo.sh'
+pinned_repo '$EVAL_RESOLVED_HARNESS_REPO' '$EVAL_RESOLVED_HARNESS_COMMIT' lm_eval || exit 1
+harness_dir=\$PINNED_REPO_DIR
+trap 'rm -rf \"\$harness_dir\"' EXIT
+export PYTHONPATH=\$harness_dir\${PYTHONPATH:+:\$PYTHONPATH}
+$FETCH_APERTUS_COMMON
+if ! python -c 'import accelerate, datasets, transformers, wandb, lm_eval$IMPORT_APERTUS_COMMON'; then
     echo 'EVAL_PREBUILT_ENV=1, but this container is missing evaluation packages (import check above).' >&2
     exit 1
 fi
-echo Evaluation environment activated: \$(date -Is) prebuilt=true harness_path='$EVAL_HARNESS_OVERLAY'
+echo Evaluation environment activated: \$(date -Is) prebuilt=true harness_path=\$harness_dir
 "
 else
 LOAD_ENV_CMD="
@@ -872,52 +449,77 @@ export PYTHONPATH=\$EVAL_RUNTIME_HARNESS_OVERLAY\${PYTHONPATH:+:\$PYTHONPATH}
 echo Evaluation environment activated: \$(date -Is) deep_import_check=$EVAL_VERIFY_ENV_IMPORTS harness_path=\$EVAL_RUNTIME_HARNESS_OVERLAY
 "
 fi
-if [[ $LM_EVAL_BACKEND == "megatron_lm" ]]; then
-    # Fail loudly: without the checkout the job would die mid-run with a bare
-    # ModuleNotFoundError after the model-load wait.
-    [[ -d "$PWD/Megatron-LM" ]] || die "LM_EVAL_BACKEND=megatron_lm requires a Megatron-LM checkout or symlink at $PWD/Megatron-LM (e.g. ln -s \$SCRATCH/Megatron-LM $PWD/Megatron-LM)."
-    LOAD_ENV_CMD="$LOAD_ENV_CMD
-export MEGATRON_PATH='$PWD/Megatron-LM'
-"
-fi
 
 # $CMD is re-parsed by the inner `bash -lc`, so --model_args is single-quoted (a token like
 # think_end_token=</think> would otherwise redirect, and $(...) in a path would execute).
 # A single quote in the value can't be nested safely, so refuse it.
-if [[ "$COMMON_MODEL_ARGS" == *\'* ]]; then
-    die "Model args must not contain a single quote: $COMMON_MODEL_ARGS"
+if [[ "$COMMON_MODEL_ARGS$CHAT_MODEL_ARGS" == *\'* ]]; then
+    die "Model args must not contain a single quote: $COMMON_MODEL_ARGS $CHAT_MODEL_ARGS"
 fi
 
-# make_cmd <tasks> <output dir> <chat template: true|false>: one lm-eval pass, in CMD.
-make_cmd() {
-    local eval_args="${COMMON_EVAL_ARGS[*]} --tasks $1 --output_path $2"
-    [[ $3 == true ]] && eval_args="$eval_args --apply_chat_template --fewshot_as_multiturn"
-    if [[ $LM_EVAL_BACKEND == "vllm" ]]; then
-        CMD="python -m lm_eval --model $LM_EVAL_BACKEND --model_args '$COMMON_MODEL_ARGS'$CHAT_TEMPLATE_ARGS $eval_args"
-    elif [[ $LM_EVAL_BACKEND == "sglang" ]]; then
-        CMD="python -m lm_eval --model $LM_EVAL_BACKEND --model_args '$COMMON_MODEL_ARGS'$CHAT_TEMPLATE_ARGS $eval_args"
-    elif [[ $LM_EVAL_BACKEND == "openai" ]]; then
-        CMD="python -m lm_eval --model $API_LM_EVAL_MODEL --model_args '$COMMON_MODEL_ARGS'$CHAT_TEMPLATE_ARGS $eval_args"
-    elif [[ $LM_EVAL_BACKEND == "hf" ]]; then
-        # Not the `accelerate` console script: the base env is a --system-site-packages venv
-        # without its own copy, so that resolves to the container's, whose shebang (and so
-        # every worker) runs the system Python, missing the env's packages. The module form
-        # runs under the env's Python, which the workers inherit.
-        CMD="python -m accelerate.commands.launch --num_processes=4  -m lm_eval --model $LM_EVAL_BACKEND --model_args '$COMMON_MODEL_ARGS'$CHAT_TEMPLATE_ARGS $eval_args"
-    elif [[ $LM_EVAL_BACKEND == "megatron_lm" ]]; then
-        CMD="torchrun --nproc-per-node=4 -m lm_eval --model megatron_lm --model_args='$COMMON_MODEL_ARGS' $eval_args"
-    fi
+# The BOS settings of each lm-eval command (BOS=auto is resolved per command, whether the chat template applies
+# decides the rule) come from scripts/lm_eval_harness/bos_pass.py: PASS_MODEL_ARGS to append to --model_args,
+# PASS_PROBE (the BOS probe's command line, "" for none) and PASS_NOTES. The probe asks the server what it received
+# and stops before the first task if that is not what was meant.
+export BOS_REQUESTED API_LM_EVAL_MODEL BOS_CHECK
+
+# append_bos_probe: the BOS probe of the command make_cmd just built, in TIMED_CMD.
+append_bos_probe() {
+    [[ -z "$PASS_PROBE" ]] || TIMED_CMD="$TIMED_CMD
+$PASS_PROBE"
+    return 0
 }
 
-# The container of the jobs that need no model server. EVAL_PREBUILT_CONTAINER_CONFIG (an EDF, written
-# by the launcher for EVAL_PREBUILT_ENV=1) names the prebuilt image's, for clusters where the NGC image
-# of env.toml does not start.
+# make_cmd <tasks> <output dir> <command: chat|template|raw>: one lm-eval pass, in CMD (task_output_types.py says
+# what the three are). "chat" is the chat/completions command of an auto run; the other two use the run's model.
+make_cmd() {
+    local template=true
+    [[ $3 == raw ]] && template=false
+    local API_LM_EVAL_MODEL=$API_LM_EVAL_MODEL API_BASE_URL=$API_BASE_URL
+    local COMMON_MODEL_ARGS=$COMMON_MODEL_ARGS CHAT_TEMPLATE_ARGS=$CHAT_TEMPLATE_ARGS
+    if [[ $3 == chat ]]; then
+        API_LM_EVAL_MODEL=local-chat-completions API_BASE_URL=$CHAT_BASE_URL
+        COMMON_MODEL_ARGS=$CHAT_MODEL_ARGS CHAT_TEMPLATE_ARGS=$CHAT_TEMPLATE_ARGS_CHAT
+    fi
+    export API_LM_EVAL_MODEL API_BASE_URL
+    local eval_args="${COMMON_EVAL_ARGS[*]} --tasks $1 --output_path $2"
+    local gen_kwargs=$GEN_KWARGS
+    # A chat request carries the effort twice, as the other runners send it (docs/thinking.md): gpt-oss' Harmony
+    # renderer reads the request's reasoning_effort, not the template argument.
+    [[ $API_LM_EVAL_MODEL != local-chat-completions || -z $REASONING_EFFORT ]] \
+        || gen_kwargs="${gen_kwargs:+$gen_kwargs,}reasoning_effort=$REASONING_EFFORT"
+    [[ -z $gen_kwargs ]] || eval_args="$eval_args --gen_kwargs $gen_kwargs"
+    local pass_out
+    pass_out=$(python3 -m scripts.lm_eval_harness.bos_pass --chat-template "$template") \
+        || die "Could not resolve the BOS settings of this command (see above)."
+    eval "$pass_out"
+    [[ -z "$PASS_NOTES" ]] || printf '%s\n' "$PASS_NOTES"
+    COMMON_MODEL_ARGS="$COMMON_MODEL_ARGS$PASS_MODEL_ARGS"
+    local repeat_setup="" repeat_file
+    if [[ -n "${EVAL_REPEAT_CONFIG:-}" ]]; then
+        printf -v repeat_file '%q' "$2/repeat_config.json"
+        # A subshell: scripts.* needs the repository as working directory, lm_eval does not.
+        printf -v repeat_setup '(cd %q && python -m scripts.lm_eval_harness.repeat_config --policy %q --suite %q --tasks %q --output %q)\n' \
+            "$PWD" "$EVAL_REPEAT_CONFIG" "${EVAL_REPEAT_TASKS:-}" "$1" "$2/repeat_config.json"
+        eval_args="$eval_args --config $repeat_file"
+    fi
+    [[ $template == true ]] && eval_args="$eval_args --apply_chat_template --fewshot_as_multiturn"
+    CMD="python -m lm_eval --model $API_LM_EVAL_MODEL --model_args '$COMMON_MODEL_ARGS'$CHAT_TEMPLATE_ARGS $eval_args"
+    CMD="$repeat_setup$CMD"
+}
+
+# add_pass <tasks> <output dir> <command>: make_cmd's pass and its BOS probe, appended to TIMED_CMD.
+add_pass() {
+    make_cmd "$1" "$2" "$3"
+    append_bos_probe
+    TIMED_CMD="$TIMED_CMD
+$CMD"
+    echo "Final command ($3): $CMD"
+}
+
+# EVAL_PREBUILT_CONTAINER_CONFIG (an EDF, written by the launcher for EVAL_PREBUILT_ENV=1) names the
+# prebuilt image's, for clusters where the NGC image of env.toml does not start.
 BASE_CONTAINER_ENV=${EVAL_PREBUILT_CONTAINER_CONFIG:-./containers/env.toml}
-case "$LM_EVAL_BACKEND" in
-    vllm|megatron_lm) CONTAINER_ENV=./containers/env_vllm.toml ;;
-    sglang) CONTAINER_ENV=./containers/env_sglang.toml ;;
-    *) CONTAINER_ENV=$BASE_CONTAINER_ENV ;;
-esac
 
 echo "Environment manifest: $EVAL_ENV_MANIFEST"
 TIMED_CMD="echo Evaluation process starting: \$(date -Is)"
@@ -927,50 +529,61 @@ if [[ "$CHAT_FORMAT" == "apertus2" ]]; then
     TIMED_CMD="$TIMED_CMD
 cd $PWD && python -m scripts.lm_eval_harness.task_output_types --tasks '$TASKS' --require-generative"
 fi
-if [[ $APPLY_CHAT_TEMPLATE != by-type ]]; then
-    make_cmd "$TASKS" "$HARNESS_EVAL_DIR" "$APPLY_CHAT_TEMPLATE"
-    TIMED_CMD="$TIMED_CMD
-$CMD"
-    echo "Final command: $CMD"
+if [[ $APPLY_CHAT_TEMPLATE != by-type && "$API_CHAT_ENDPOINT" != auto ]]; then
+    # Every task goes into one command.
+    if [[ $APPLY_CHAT_TEMPLATE == true ]]; then
+        add_pass "$TASKS" "$HARNESS_EVAL_DIR" template
+    else
+        add_pass "$TASKS" "$HARNESS_EVAL_DIR" raw
+    fi
 else
-    # Sort the tasks by how lm-eval scores them, in the evaluation container (it reads
-    # the harness's task index), then run each kind as its own pass and merge the two
-    # into $HARNESS_EVAL_DIR, so everything downstream sees one result as usual.
+    # Sort the tasks by the command that can run them, in the evaluation container (it reads
+    # the harness's task index), then run each command and merge them into
+    # $HARNESS_EVAL_DIR, so everything downstream sees one result as usual.
+    SORT_ENDPOINT=false
+    [[ "$API_CHAT_ENDPOINT" == auto ]] && SORT_ENDPOINT=auto
+    # An auto run's answer-prefill tasks go to chat if the server can take the reasoning back: the apertus2 plugin
+    # does. Otherwise the close token has to be known, and the sorter looks whether the model's template does.
+    SORT_PREFILLS=""
+    if [[ "$SORT_ENDPOINT" == auto && "${CHAT_FORMAT:-}" == apertus2 ]]; then
+        SORT_PREFILLS="--prefills-on-chat"
+    elif [[ "$SORT_ENDPOINT" == auto && ( -n "${THINK_END_TOKEN:-}" || "${AUTODETECT_THINK_TOKENS:-}" == True ) ]]; then
+        SORT_PREFILLS="--prefill-tokenizer '$TOKENIZER' --open-token '${THINK_START_TOKEN:-}'"
+        SORT_PREFILLS+=" --close-token '${THINK_END_TOKEN:-}' --autodetect '${AUTODETECT_THINK_TOKENS:-}'"
+    fi
     KINDS_FILE="$HARNESS_EVAL_DIR/.task-kinds.sh"
-    srun -n 1 --mpi=pmix -ul --environment=$CONTAINER_ENV bash -lc "
+    srun -n 1 --mpi=pmix -ul --environment=$BASE_CONTAINER_ENV bash -lc "
     set -euo pipefail
     unset SSL_CERT_FILE
     $LOAD_ENV_CMD
-    cd $PWD && python -m scripts.lm_eval_harness.task_output_types --tasks '$TASKS' --output '$KINDS_FILE'
+    cd $PWD && python -m scripts.lm_eval_harness.task_output_types --tasks '$TASKS' --endpoint $SORT_ENDPOINT --template $APPLY_CHAT_TEMPLATE $SORT_PREFILLS --output '$KINDS_FILE'
     " || die "Could not sort the tasks by output type (scripts/lm_eval_harness/task_output_types.py)."
     source "$KINDS_FILE"
-    if [[ -z "$RAW_TASKS" || -z "$CHAT_TASKS" ]]; then
-        # One kind only: a single pass straight into the eval directory.
-        if [[ -n "$RAW_TASKS" ]]; then
-            make_cmd "$RAW_TASKS" "$HARNESS_EVAL_DIR" false
+    PASSES=()
+    [[ -z "$CHAT_TASKS" ]] || PASSES+=(chat)
+    [[ -z "$TEMPLATE_TASKS" ]] || PASSES+=(template)
+    [[ -z "$RAW_TASKS" ]] || PASSES+=(raw)
+    # Outside eval_* so the result scan never takes a pass for a whole evaluation.
+    PASS_ROOT="$HARNESS_DIR/.passes/$(basename "$HARNESS_EVAL_DIR")"
+    PASS_DIRS=""
+    for pass in "${PASSES[@]}"; do
+        pass_tasks="${pass^^}_TASKS"
+        if (( ${#PASSES[@]} == 1 )); then
+            # One command only: straight into the eval directory.
+            add_pass "${!pass_tasks}" "$HARNESS_EVAL_DIR" "$pass"
         else
-            make_cmd "$CHAT_TASKS" "$HARNESS_EVAL_DIR" true
+            add_pass "${!pass_tasks}" "$PASS_ROOT/$pass" "$pass"
+            PASS_DIRS="$PASS_DIRS '$PASS_ROOT/$pass'"
         fi
-        TIMED_CMD="$TIMED_CMD
-$CMD"
-        echo "Final command: $CMD"
-    else
-        # Outside eval_* so the result scan never takes a pass for a whole evaluation.
-        PASS_ROOT="$HARNESS_DIR/.passes/$(basename "$HARNESS_EVAL_DIR")"
-        make_cmd "$CHAT_TASKS" "$PASS_ROOT/chat" true
-        TIMED_CMD="$TIMED_CMD
-$CMD"
-        echo "Final command (chat template): $CMD"
-        make_cmd "$RAW_TASKS" "$PASS_ROOT/raw" false
-        TIMED_CMD="$TIMED_CMD
-$CMD
-cd $PWD && python -m scripts.results.merge_split_results --split_dirs '$PASS_ROOT/chat' '$PASS_ROOT/raw' --output_dir '$HARNESS_EVAL_DIR'"
-        echo "Final command (no chat template): $CMD"
-    fi
+    done
+    [[ -z "$PASS_DIRS" ]] || TIMED_CMD="$TIMED_CMD
+cd $PWD && python -m scripts.results.merge_split_results --split_dirs$PASS_DIRS --output_dir '$HARNESS_EVAL_DIR'"
 fi
 
 # Environment preparation happens once in a dependency job. This duration is
-# therefore evaluation-only and remains meaningful when results are aggregated.
+# therefore evaluation-only and remains meaningful when results are aggregated; in the
+# prebuilt image it includes unpacking the harness (seconds), and the first job on a new
+# harness commit also its fetch (~20 s).
 START_TIME=$(date +%s)
 echo "Starting evaluation timing: $(date -Is)"
 
@@ -994,73 +607,19 @@ export LM_HARNESS_CACHE_PATH
 mkdir -p $HF_DATASETS_CACHE $NLTK_DATA $TRITON_CACHE_DIR $TIKTOKEN_CACHE_DIR $PYTHONUSERBASE $MPLCONFIGDIR $SPACY_DATA
 "
 
-if [[ $LM_EVAL_BACKEND == "megatron_lm" ]]; then
-  srun -n 1 --mpi=pmix -ul --environment=./containers/env_vllm.toml bash -lc "
-    set -euo pipefail
-    unset SSL_CERT_FILE
-    export HF_DATASETS_TRUST_REMOTE_CODE=1
-    export CUDA_DEVICE_MAX_CONNECTIONS=1
-    $CACHE_EXPORTS
+# No model is loaded in-job; the harness only makes HTTP calls against API_BASE_URL.
+srun -n 1 --mpi=pmix -ul --environment=$BASE_CONTAINER_ENV --export=ALL,HF_TOKEN,HF_HOME,WANDB_API_KEY,OPENAI_API_KEY bash -lc "
+  set -euo pipefail
+  unset SSL_CERT_FILE
+  export HF_DATASETS_TRUST_REMOTE_CODE=1
+  $CACHE_EXPORTS
+  # The locked environment's torch must not load the container's torch libraries.
+  export LD_LIBRARY_PATH=\$(tr ':' '\n' <<< \"\${LD_LIBRARY_PATH:-}\" | { grep -vx '.*/torch/lib' || true; } | paste -sd: -)
 
-    $LOAD_ENV_CMD
-    # Make torch CUDA libs discoverable for vllm._C import
-    export LD_LIBRARY_PATH=/usr/local/lib/python3.12/dist-packages/torch/lib:\${LD_LIBRARY_PATH:-}
-    $TIMED_CMD
-    "
-elif [[ $LM_EVAL_BACKEND == "vllm" ]]; then
-  # vLLM runs as one process which manages all GPUs.
-  srun -n 1 --mpi=pmix -ul --environment=./containers/env_vllm.toml bash -lc "
-    set -euo pipefail
-    unset SSL_CERT_FILE
-    export HF_DATASETS_TRUST_REMOTE_CODE=1
-    $CACHE_EXPORTS
+  $LOAD_ENV_CMD
 
-    $LOAD_ENV_CMD
-    # Make torch CUDA libs discoverable for vllm._C import
-    export LD_LIBRARY_PATH=/usr/local/lib/python3.12/dist-packages/torch/lib:\${LD_LIBRARY_PATH:-}
-    $TIMED_CMD
-    "
-elif [[ $LM_EVAL_BACKEND == "sglang" ]]; then
-  srun -n 1 --mpi=pmix -ul --environment=./containers/env_sglang.toml bash -lc "
-    set -euo pipefail
-    unset SSL_CERT_FILE
-    export HF_DATASETS_TRUST_REMOTE_CODE=1
-    $CACHE_EXPORTS
-
-    $LOAD_ENV_CMD
-    $TIMED_CMD
-    "
-elif [[ $LM_EVAL_BACKEND == "openai" ]]; then
-  # No model is loaded in-job; the harness only makes HTTP calls against API_BASE_URL.
-  srun -n 1 --mpi=pmix -ul --environment=$BASE_CONTAINER_ENV --export=ALL,HF_TOKEN,HF_HOME,WANDB_API_KEY,OPENAI_API_KEY bash -lc "
-    set -euo pipefail
-    unset SSL_CERT_FILE
-    export HF_DATASETS_TRUST_REMOTE_CODE=1
-    $CACHE_EXPORTS
-    # The locked environment's torch must not load the container's torch libraries.
-    export LD_LIBRARY_PATH=\$(tr ':' '\n' <<< \"\${LD_LIBRARY_PATH:-}\" | { grep -vx '.*/torch/lib' || true; } | paste -sd: -)
-
-    $LOAD_ENV_CMD
-
-    $TIMED_CMD
-    "
-else
-  # hf (via accelerate)
-  srun -n 1 --mpi=pmix -ul --environment=$BASE_CONTAINER_ENV --export=ALL,HF_TOKEN,HF_HOME,WANDB_API_KEY bash -lc "
-    set -euo pipefail
-    unset SSL_CERT_FILE
-    export HF_DATASETS_TRUST_REMOTE_CODE=1
-    $CACHE_EXPORTS
-
-    $LOAD_ENV_CMD
-
-    # Make torch CUDA libs discoverable for vllm._C import - is just ignored for Huggingface
-    export LD_LIBRARY_PATH=/usr/local/lib/python3.12/dist-packages/torch/lib:\${LD_LIBRARY_PATH:-}
-
-    $TIMED_CMD
-    "
-fi
-
+  $TIMED_CMD
+  "
 # End timing and calculate duration
 END_TIME=$(date +%s)
 DURATION=$((END_TIME - START_TIME))
@@ -1070,6 +629,15 @@ echo "Evaluation time: ${DURATION} seconds ($(($DURATION / 60)) minutes and $(($
 # Goodbye.
 echo "Evaluation finished"
 
+# A run that is not a chunk ends here, with no aggregation job: this launch's Every Eval Ever records
+# (scripts/common/eee_export.sh; LAUNCH_SETTINGS and EEE_MODEL_ID come from the launcher), before the
+# upload, which may fail.
+if [[ "$EVAL_CHUNKED" != "true" ]]; then
+    srun -ul --mpi=pmix --environment="$BASE_CONTAINER_ENV" bash -c \
+        "cd $PWD && source scripts/common/eee_export.sh && eee_export python" ||
+        echo "WARNING: the Every Eval Ever export did not run; the results are not affected." >&2
+fi
+
 if [[ "$EVAL_CHUNKED" == "true" ]]; then
     echo "Chunk job done. Skipping W&B upload; the controller will aggregate completed chunks."
     echo "Results in: $HARNESS_EVAL_DIR"
@@ -1078,9 +646,15 @@ elif [[ "${WANDB_MODE:-}" == disabled || -z "${WANDB_API_KEY:-}" ]]; then
 else
     echo "Uploading results to wandb"
     WANDB_CMD="cd $PWD && python -m scripts.results.update_wandb_alignment --entity $WANDB_ENTITY --project $WANDB_PROJECT --logs_root $HARNESS_EVAL_DIR --name $NAME --main_metrics $TABLE_METRICS --eval_duration $DURATION"
+    if [[ -f "$HARNESS_EVAL_DIR/checkpoint_metadata.json" ]]; then
+        WANDB_CMD="$WANDB_CMD --checkpoint-metadata '$HARNESS_EVAL_DIR/checkpoint_metadata.json'"
+    fi
     echo "Running command to upload results to wandb:"
     echo "$WANDB_CMD"
+    # Run in the evaluation environment, like the evaluation itself: the container's own python has no wandb.
     srun -ul --mpi=pmix --environment=$BASE_CONTAINER_ENV bash -c " \
+        set -euo pipefail
+        $LOAD_ENV_CMD
         $WANDB_CMD
     "
 fi

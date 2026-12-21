@@ -136,7 +136,8 @@ class EvalStateTests(unittest.TestCase):
             env = os.environ | {
                 "TASKS": str(task_file),
                 "TABLE_METRICS": str(task_file),
-                "LOGS_ROOT": str(Path(tmp) / "logs"),
+                "ARTIFACTS_DIR": str(Path(tmp) / "artifacts"),
+                "MODEL_SERVE_ID": "model",
                 "WANDB_ENTITY": "test",
                 "WANDB_PROJECT": "test",
                 "EVAL_DRY_RUN": "true",
@@ -146,7 +147,6 @@ class EvalStateTests(unittest.TestCase):
                 "EVAL_MAX_RETRIES": "1",
                 "EVAL_FORCE_TASKS": "",
                 "SBATCH_SCRIPT": "scripts/lm_eval_harness/run_lm_eval.sbatch",
-                "LM_EVAL_BACKEND": "vllm",
                 # The environment-preparation path, even inside the prebuilt image.
                 "EVAL_PREBUILT_ENV": "0",
             }
@@ -192,14 +192,14 @@ class EvalStateTests(unittest.TestCase):
                 "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                 "TASKS": str(task_file),
                 "TABLE_METRICS": str(task_file),
-                "LOGS_ROOT": str(Path(tmp) / "logs"),
+                "ARTIFACTS_DIR": str(Path(tmp) / "artifacts"),
+                "MODEL_SERVE_ID": "model",
                 "WANDB_ENTITY": "test",
                 "WANDB_PROJECT": "test",
                 "EVAL_FAILURE_POLICY": "resume",
                 "EVAL_CHUNK_SIZE": "2",
                 "EVAL_FORCE_TASKS": "",
                 "SBATCH_SCRIPT": "scripts/lm_eval_harness/run_lm_eval.sbatch",
-                "LM_EVAL_BACKEND": "vllm",
                 "EVAL_PREBUILT_ENV": "0",
                 "JUDGE_MODE": "none",
             }
@@ -223,6 +223,27 @@ class EvalStateTests(unittest.TestCase):
         self.assertEqual(len(submitted), 1, submitted)
         self.assertIn("prepare_eval_env.sbatch", submitted[0])
 
+    def test_aggregator_gets_the_incomplete_tasks_and_both_slurm_logs(self) -> None:
+        completed = subprocess.run(
+            [
+                "bash",
+                "-c",
+                "set -euo pipefail; source scripts/lm_eval_harness/evaluation_orchestrator.sh; "
+                "_eval_set_slurm_logs; _eval_submit_aggregator model name dirs.txt incomplete.txt",
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+            env=os.environ | {"ARTIFACTS_DIR": "/a", "MODEL_SERVE_ID": "m", "EVAL_DRY_RUN": "true"},
+            check=True,
+            text=True,
+            capture_output=True,
+        )
+        self.assertIn(
+            "sbatch --output=/a/m/logs/%j/%x.out --error=/a/m/logs/%j/%x.err --parsable "
+            "--export=ALL,EVAL_DIRS_FILE=dirs.txt,EVAL_INCOMPLETE_TASKS_FILE=incomplete.txt "
+            "scripts/lm_eval_harness/aggregate_chunks.sbatch model name\n",
+            completed.stderr,
+        )
+
     def test_merge_prefers_newer_metrics_and_samples(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -236,7 +257,7 @@ class EvalStateTests(unittest.TestCase):
                 (older, 1, "old"),
                 (newer, 2, "new"),
             ):
-                (directory / "results_test.json").write_text(
+                (directory / f"results_{sample}.json").write_text(
                     json.dumps(
                         {
                             "results": {"alpha": {"score": score}},
@@ -245,7 +266,7 @@ class EvalStateTests(unittest.TestCase):
                     ),
                     encoding="utf-8",
                 )
-                (directory / "samples_alpha_test.jsonl").write_text(
+                (directory / f"samples_alpha_{sample}.jsonl").write_text(
                     sample, encoding="utf-8"
                 )
 
@@ -254,8 +275,15 @@ class EvalStateTests(unittest.TestCase):
                 next(output.glob("results_*.json")).read_text(encoding="utf-8")
             )
             self.assertEqual(merged["results"]["alpha"]["score"], 2)
+            # Each split has its own timestamp; the merged samples carry that of the
+            # merged results file, which is how the W&B upload finds them.
             self.assertEqual(
-                (output / "samples_alpha_test.jsonl").read_text(encoding="utf-8"),
+                [path.name for path in output.glob("samples_*.jsonl")],
+                ["samples_alpha_old.jsonl"],
+            )
+            self.assertTrue((output / "results_old.json").exists())
+            self.assertEqual(
+                (output / "samples_alpha_old.jsonl").read_text(encoding="utf-8"),
                 "new",
             )
 
@@ -266,7 +294,7 @@ class EvalStateTests(unittest.TestCase):
                 next(partial.glob("results_*.json")).read_text(encoding="utf-8")
             )
             self.assertNotIn("alpha", partial_results["results"])
-            self.assertFalse((partial / "samples_alpha_test.jsonl").exists())
+            self.assertEqual(list(partial.glob("samples_*.jsonl")), [])
 
 
 if __name__ == "__main__":

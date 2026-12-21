@@ -350,7 +350,7 @@ class InstallTest(unittest.TestCase):
 class TaskConfigTest(unittest.TestCase):
     def _cfg(self, benchmark, *extra):
         args = run.parse_args(
-            ["--benchmark", benchmark, "--model", "m", "--api-base-url", "http://x/v1", "--work-dir", "/w", *extra]
+            ["--benchmark", benchmark, "--model", "m", "--api-base-url", "http://x/v1", "--out-dir", "/w", *extra]
         )
         names = run.selected_benchmarks(args.benchmark)
         return run.build_task_config(args, names, run.resolved_revisions(names, args.dataset_revision))
@@ -396,7 +396,8 @@ class TaskConfigTest(unittest.TestCase):
         self.assertEqual(cfg["agent_config"], {"mode": "native", "strategy": "swe_bench_backticks", "max_steps": 100})
         self.assertEqual(cfg["limit"], 2)
         self.assertEqual(
-            cfg["dataset_args"]["swe_bench_pro"], {"hf_dataset_revision": "abc123", "extra_params": {"eval_timeout": 7200}}
+            cfg["dataset_args"]["swe_bench_pro"],
+            {"hf_dataset_revision": "abc123", "extra_params": {"eval_timeout": 7200}, "shuffle": True},  # --limit shuffles
         )
         self.assertEqual(cfg["sandbox"]["default_config"], {"memory_limit": "8g"})
 
@@ -407,34 +408,39 @@ class TaskConfigTest(unittest.TestCase):
 
     def test_shuffle(self):
         self.assertNotIn("shuffle", self._cfg("swe_bench")["dataset_args"]["swe_bench_verified_agentic"])
+        self.assertTrue(self._cfg("swe_bench", "--limit", "2")["dataset_args"]["swe_bench_verified_agentic"]["shuffle"])
         self.assertTrue(self._cfg("swe_bench", "--shuffle")["dataset_args"]["swe_bench_verified_agentic"]["shuffle"])
 
     def test_generation_config_uses_the_sampling_defaults(self):
         # EvalScope's own default is greedy; ours is configs/sampling_defaults.json.
-        self.assertEqual(self._cfg("swe_bench")["generation_config"], {"temperature": 0.6, "top_p": 0.95})
+        self.assertEqual(self._cfg("swe_bench")["generation_config"], {"stream": True, "temperature": 0.6, "top_p": 0.95})
         cfg = self._cfg("swe_bench", "--generation-config", '{"retries": 100}')
-        self.assertEqual(cfg["generation_config"], {"temperature": 0.6, "top_p": 0.95, "retries": 100})
+        self.assertEqual(cfg["generation_config"], {"stream": True, "temperature": 0.6, "top_p": 0.95, "retries": 100})
         cfg = self._cfg("swe_bench", "--generation-config", '{"temperature": 0.3}')
-        self.assertEqual(cfg["generation_config"], {"temperature": 0.3, "top_p": 0.95})
+        self.assertEqual(cfg["generation_config"], {"stream": True, "temperature": 0.3, "top_p": 0.95})
 
     def test_sampling_flags(self):
         cfg = self._cfg("swe_bench", "--temperature", "1", "--top-p", "none", "--top-k", "20", "--min-p", "0.05",
                         "--repetition-penalty", "1.05")
         self.assertEqual(
             cfg["generation_config"],
-            {"temperature": 1.0, "top_k": 20, "repetition_penalty": 1.05, "extra_body": {"min_p": 0.05}},
+            {"stream": True, "temperature": 1.0, "top_k": 20, "repetition_penalty": 1.05, "extra_body": {"min_p": 0.05}},
         )
         # Flags win over --generation-config; extra_body is merged, not replaced.
         cfg = self._cfg("swe_bench", "--temperature", "0.9", "--min-p", "0.1", "--generation-config",
                         '{"temperature": 0.2, "extra_body": {"chat_template_kwargs": {"x": 1}}}')
         self.assertEqual(
             cfg["generation_config"],
-            {"temperature": 0.9, "top_p": 0.95, "extra_body": {"chat_template_kwargs": {"x": 1}, "min_p": 0.1}},
+            {"stream": True, "temperature": 0.9, "top_p": 0.95, "extra_body": {"chat_template_kwargs": {"x": 1}, "min_p": 0.1}},
         )
         cfg = self._cfg("swe_bench", "--sampling-profile", "greedy")
-        self.assertEqual(cfg["generation_config"], {"temperature": 0.0})
+        self.assertEqual(cfg["generation_config"], {"stream": True, "temperature": 0.0})
         with self.assertRaises(SystemExit):
             self._cfg("swe_bench", "--top-p", "3")
+
+    def test_generations_are_streamed_unless_turned_off(self):
+        cfg = self._cfg("swe_bench", "--generation-config", '{"stream": false}')
+        self.assertFalse(cfg["generation_config"]["stream"])
 
     def test_evaluation_errors(self):
         def sample(instance_id, completed, error=""):
@@ -460,6 +466,23 @@ class TaskConfigTest(unittest.TestCase):
                 run.evaluation_errors(work_dir), {"gold/swe_bench_pro_default": {"count": 1, "instances": ["lost"]}}
             )
 
+    def test_review_progress(self):
+        def sample(value, status="success"):
+            return json.dumps({"sample_score": {"score": {"value": {"acc": value}, "status": status}}})
+
+        with tempfile.TemporaryDirectory() as work_dir:
+            reviews = Path(work_dir, "reviews", "m")
+            reviews.mkdir(parents=True)
+            Path(reviews, "live_code_bench_v6.jsonl.rerun-abc").write_text(
+                "\n".join([sample(1.0), sample(0.0), sample(0.0, "error"), '{"sample_sc'])
+            )
+            old = Path(reviews, "live_code_bench_v5.jsonl")
+            old.write_text(sample(1.0) + "\n")
+            os.utime(old, (1, 1))
+            self.assertEqual(
+                run.review_progress(work_dir, since=100.0), {"m/live_code_bench_v6": {"done": 3, "passed": 1, "failed": 1}}
+            )
+
     def test_only_the_two_benchmarks(self):
         for bad in ("gsm8k", "swe_bench_verified_agentic", ""):
             with self.assertRaises(SystemExit):
@@ -468,13 +491,13 @@ class TaskConfigTest(unittest.TestCase):
             run.resolved_revisions(["swe_bench"], ["swe_bench_pro=abc"])
 
     def test_gold_needs_no_model(self):
-        args = run.parse_args(["--benchmark", "swe_bench", "--work-dir", "/w", "--gold"])
+        args = run.parse_args(["--benchmark", "swe_bench", "--out-dir", "/w", "--gold"])
         cfg = run.build_task_config(args, ["swe_bench"], run.resolved_revisions(["swe_bench"], []))
         self.assertEqual((cfg["model"], cfg["eval_type"]), ("gold", "mock_llm"))
         self.assertNotIn("api_url", cfg)
         self.assertNotIn("api_key", cfg)
         with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
-            run.parse_args(["--benchmark", "swe_bench", "--work-dir", "/w", "--model", "m"])
+            run.parse_args(["--benchmark", "swe_bench", "--out-dir", "/w", "--model", "m"])
 
 
 class ShellWrapperTest(unittest.TestCase):
@@ -513,7 +536,7 @@ class ShellWrapperTest(unittest.TestCase):
             completed, argv = self._run(
                 "--benchmark", "swe_bench_pro",
                 "--model", "org/m", "--api-base-url", "http://host:8000", "--sandbox", "k8s",
-                "--limit", "2", "--extra-param", "eval_timeout=7200", "--work-dir", work,
+                "--limit", "2", "--extra-param", "eval_timeout=7200", "--out-dir", work,
                 env={"TARGET_API_KEY": "k"},
             )
         self.assertEqual(completed.returncode, 0, completed.stderr)
@@ -527,7 +550,7 @@ class ShellWrapperTest(unittest.TestCase):
 
     def test_gold_is_not_uploaded(self):
         with tempfile.TemporaryDirectory() as work:
-            completed, argv = self._run("--benchmark", "swe_bench", "--gold", "--wandb-entity", "e", "--work-dir", work,
+            completed, argv = self._run("--benchmark", "swe_bench", "--gold", "--wandb-entity", "e", "--out-dir", work,
                                         env={"WANDB_API_KEY": "k"})
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn("W&B upload: off (--gold", completed.stdout)
@@ -535,7 +558,7 @@ class ShellWrapperTest(unittest.TestCase):
 
     def test_gold(self):
         with tempfile.TemporaryDirectory() as work:
-            completed, argv = self._run("--benchmark", "swe_bench", "--gold", "--work-dir", work)
+            completed, argv = self._run("--benchmark", "swe_bench", "--gold", "--out-dir", work)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn("--gold", argv)
         self.assertNotIn("--model", argv)
@@ -551,7 +574,7 @@ if __name__ == "__main__":
 
 class LiveCodeBenchTest(unittest.TestCase):
     def _cfg(self, *extra, benchmark="live_code_bench"):
-        args = run.parse_args(["--benchmark", benchmark, "--work-dir", "/w", "--model", "m", "--api-base-url", "http://x/v1", *extra])
+        args = run.parse_args(["--benchmark", benchmark, "--out-dir", "/w", "--model", "m", "--api-base-url", "http://x/v1", *extra])
         names = run.selected_benchmarks(benchmark)
         return run.build_task_config(args, names, run.resolved_revisions(names, args.dataset_revision))
 
@@ -583,7 +606,7 @@ class LiveCodeBenchTest(unittest.TestCase):
             run.dataset_hub(["swe_bench", "live_code_bench"])
 
     def test_gold_and_k8s_are_refused(self):
-        base = ["--benchmark", "live_code_bench", "--work-dir", "/w"]
+        base = ["--benchmark", "live_code_bench", "--out-dir", "/w"]
         with mock.patch.object(run, "swe_bench_scoring", create=True), self.assertRaises(SystemExit) as gold:
             run.main([*base, "--gold"])
         self.assertIn("reference solutions", str(gold.exception))
@@ -594,7 +617,7 @@ class LiveCodeBenchTest(unittest.TestCase):
 
 class CompletionsFlagTest(unittest.TestCase):
     def _cfg(self, *extra):
-        args = run.parse_args(["--benchmark", "live_code_bench", "--work-dir", "/w", "--model", "m", "--api-base-url", "http://x/v1", *extra])
+        args = run.parse_args(["--benchmark", "live_code_bench", "--out-dir", "/w", "--model", "m", "--api-base-url", "http://x/v1", *extra])
         return run.build_task_config(args, ["live_code_bench"], run.resolved_revisions(["live_code_bench"], []))
 
     def test_default_is_the_chat_backend(self):
@@ -615,5 +638,5 @@ class CompletionsFlagTest(unittest.TestCase):
 
     def test_completions_is_refused_for_the_swe_benchmarks(self):
         with self.assertRaises(SystemExit) as refused:
-            run.main(["--benchmark", "swe_bench", "--work-dir", "/w", "--model", "m", "--api-base-url", "http://x/v1", "--completions"])
+            run.main(["--benchmark", "swe_bench", "--out-dir", "/w", "--model", "m", "--api-base-url", "http://x/v1", "--completions"])
         self.assertIn("only live_code_bench", str(refused.exception))

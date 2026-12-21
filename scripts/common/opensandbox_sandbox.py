@@ -22,8 +22,8 @@ What the Docker manager does and how it maps here (as in scripts/common/k8s_sand
   with the same ToolResult status/output/error shapes ms-enclave's ShellExecutor returns. A
   command whose stream ended without a result is an error, never exit code 0.
 - The network policy: public, except an agent's sandbox when install() was given
-  agent_allowed_hosts (SWE-bench: scripts/common/swe_bench_egress.py): deny by default plus an
-  allow rule per host, enforced by the egress sidecar. The agent's sandboxes are told apart by
+  agent_allowed_hosts (configs/agent_allowlists.json, loaded by scripts/common/agent_egress.py):
+  deny by default plus an allow rule per host, enforced by the egress sidecar. The agent's sandboxes are told apart by
   an environment variable EvalScope's agent environment adds (AGENT_ROLE_ENV, removed again
   before the sandbox is created); scoring sandboxes keep their network.
 - delete_sandbox: kills the sandbox. A runner that dies leaves its sandboxes until their timeout
@@ -31,22 +31,27 @@ What the Docker manager does and how it maps here (as in scripts/common/k8s_sand
 
 The server is OPENSANDBOX_DOMAIN (default: Breithorn's Kata endpoint; a gVisor one rejects
 network policies) with OPENSANDBOX_API_KEY. OPENSANDBOX_RUN_LABEL sets the run label (default:
-random).
+random). Every sandbox also carries created-by=<user name of the runner>: the server is shared.
+OPENSANDBOX_LOG_DIR, if set, gets each sandbox's diagnostic events and logs as
+<sandbox id>.log just before it is killed.
 """
 
 from __future__ import annotations
 
 import asyncio
+import getpass
 import io
 import os
 import shlex
 import tarfile
 import time
+import urllib.request
 import uuid
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+from scripts.common.endpoints import endpoint
 from scripts.common.k8s_sandbox import (
     _HOSTS_LOCALHOST_IPV4_ONLY,
     _TIMEOUT_EXIT_CODES,
@@ -57,10 +62,11 @@ from scripts.common.k8s_sandbox import (
     untar_bytes,
 )
 
-# Breithorn's Kata endpoint; the default (gVisor) one cannot enforce network policies.
-DEFAULT_DOMAIN = "opensandbox-kata.breithorn.svc.cscs.ch"
+# Breithorn's Kata endpoint (configs/endpoints.json); the default (gVisor) one cannot enforce network policies.
+DEFAULT_DOMAIN = endpoint("opensandbox_kata")["domain"]
 RUN_LABEL_ENV = "OPENSANDBOX_RUN_LABEL"
 RUN_LABEL_KEY = "sandbox-run"
+CREATED_BY_KEY = "created-by"
 # Set by install(agent_allowed_hosts=...): what an agent's sandbox may reach (None: everything).
 AGENT_ALLOWED_HOSTS: Optional[tuple] = None
 # Marks an agent's sandbox config (EnclaveAgentEnvironment); never reaches the sandbox.
@@ -80,6 +86,62 @@ DEFAULT_COMMAND_TIMEOUT_SEC = 3600
 OVERCOMMIT_COMMAND = "echo 1 > /proc/sys/vm/overcommit_memory"
 
 
+def sandbox_metadata(run_label: str) -> Dict[str, str]:
+    """What every sandbox carries: its run, and whose it is (the server is shared)."""
+    return {RUN_LABEL_KEY: run_label, CREATED_BY_KEY: getpass.getuser()}
+
+
+# A sandbox's logs go with it when it is killed: with this set, each one's diagnostic
+# events and logs (the server's /diagnostics, scope "all") are saved to <dir>/<sandbox id>.log
+# just before (save_sandbox_logs). Off unless set; a failure to save never stops a run.
+LOG_DIR_ENV = "OPENSANDBOX_LOG_DIR"
+SAVE_LOGS_TIMEOUT_SEC = 30
+
+
+async def save_sandbox_logs(sandbox: Any) -> None:
+    """Writes the sandbox's diagnostic events and logs to $OPENSANDBOX_LOG_DIR/<id>.log; called
+    before the sandbox is killed. Does nothing without OPENSANDBOX_LOG_DIR, and never raises."""
+    directory = os.environ.get(LOG_DIR_ENV)
+    if not directory or sandbox is None:
+        return
+    try:
+        events, logs = await asyncio.wait_for(
+            asyncio.gather(
+                _diagnostic_text(sandbox.get_diagnostic_events),
+                _diagnostic_text(sandbox.get_diagnostic_logs),
+            ),
+            SAVE_LOGS_TIMEOUT_SEC,
+        )
+        path = Path(directory)
+        path.mkdir(parents=True, exist_ok=True)
+        (path / f"{sandbox.id}.log").write_text(f"----- events -----\n{events}\n\n----- logs -----\n{logs}\n")
+    except Exception as exc:  # noqa: BLE001 - saving logs must never stop the run
+        print(f"opensandbox: could not save the logs of sandbox {getattr(sandbox, 'id', '?')}: {exc}", flush=True)
+
+
+async def _diagnostic_text(get: Any) -> str:
+    content = await get("all")
+    text = getattr(content, "content", None) or ""
+    url = getattr(content, "content_url", None)
+    if not text and url:
+        # A link of its own (presigned): fetched without the server's key.
+        text = await asyncio.to_thread(_fetch_text, url)
+    if getattr(content, "truncated", False):
+        text += "\n[the server cut this short]"
+    return text
+
+
+def _fetch_text(url: str) -> str:
+    with urllib.request.urlopen(url, timeout=20) as resp:
+        return resp.read().decode("utf-8", "replace")
+
+
+# Commands, files and the model tunnel go to a sandbox through the sandbox gateway the server names
+# (Breithorn: sandboxes.breithorn.svc.cscs.ch, reachable from Clariden and laptops), not through the
+# server's own proxy: that holds one of its 100 connections for every command still running.
+USE_SERVER_PROXY = False
+
+
 def domain() -> str:
     return os.environ.get("OPENSANDBOX_DOMAIN") or DEFAULT_DOMAIN
 
@@ -87,13 +149,12 @@ def domain() -> str:
 def connection_config(request_timeout_sec: float = REQUEST_TIMEOUT_SEC) -> Any:
     from opensandbox.config import ConnectionConfig
 
-    # The SDK's default protocol is http; the server uses https. Clients outside the cluster (a
-    # Clariden job, a laptop) reach sandboxes through the server.
+    # The SDK's default protocol is http; the server uses https.
     return ConnectionConfig(
         domain=domain(),
         api_key=os.environ["OPENSANDBOX_API_KEY"],
         protocol="https",
-        use_server_proxy=True,
+        use_server_proxy=USE_SERVER_PROXY,
         request_timeout=timedelta(seconds=request_timeout_sec),
     )
 
@@ -174,7 +235,7 @@ class OpenSandboxSandboxManager:
             timeout=timedelta(seconds=SANDBOX_TIMEOUT_SEC),
             ready_timeout=timedelta(seconds=READY_TIMEOUT_SEC),
             env=env or None,
-            metadata={RUN_LABEL_KEY: self._run_label, "sandbox-id": sandbox_id},
+            metadata={**sandbox_metadata(self._run_label), "sandbox-id": sandbox_id},
             resource=resources(config),
             platform=platform_spec(config),
             network_policy=network_policy(agent),
@@ -209,6 +270,7 @@ class OpenSandboxSandboxManager:
         if box is None:
             return False
         try:
+            await save_sandbox_logs(box.sandbox)
             await box.sandbox.kill()
         finally:
             await box.sandbox.close()
@@ -462,9 +524,14 @@ async def replace_egress_policy(sandbox: Any, policy: Any) -> None:
         raise RuntimeError(f"sandbox {sandbox.id}: egress policy is {applied}, not {wanted}")
 
 
-async def delete_run_sandboxes(run_label: str, server: Optional[str] = None, api_key: Optional[str] = None) -> int:
-    """Kills every sandbox of the run; returns how many. Lists all pages before the first kill,
-    which would shift them."""
+async def delete_run_sandboxes(
+    run_label: str,
+    server: Optional[str] = None,
+    api_key: Optional[str] = None,
+    metadata: Optional[Dict[str, str]] = None,
+) -> int:
+    """Kills every sandbox of the run (with metadata: only those that carry it too); returns how many. Lists all pages before the first kill,
+    which would shift them. A kill that fails does not stop the others; it raises after them."""
     from opensandbox.config import ConnectionConfig
     from opensandbox.manager import SandboxManager
     from opensandbox.models.sandboxes import SandboxFilter
@@ -481,13 +548,16 @@ async def delete_run_sandboxes(run_label: str, server: Optional[str] = None, api
         page_number = 1
         while True:
             page = await manager.list_sandbox_infos(
-                SandboxFilter(metadata={RUN_LABEL_KEY: run_label}, page_size=100, page=page_number)
+                SandboxFilter(metadata={RUN_LABEL_KEY: run_label, **(metadata or {})}, page_size=100, page=page_number)
             )
             live += [info.id for info in page.sandbox_infos if info.status.state not in ("Failed", "Terminated")]
             if not page.pagination.has_next_page:
                 break
             page_number += 1
-        await asyncio.gather(*(manager.kill_sandbox(sandbox_id) for sandbox_id in live))
+        results = await asyncio.gather(*(manager.kill_sandbox(i) for i in live), return_exceptions=True)
+        errors = [r for r in results if isinstance(r, BaseException)]
+        if errors:
+            raise RuntimeError(f"{len(errors)} of {len(live)} sandboxes could not be deleted, first: {errors[0]!r}")
         return len(live)
     finally:
         await manager.close()
