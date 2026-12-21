@@ -137,23 +137,13 @@ scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/aa_omnisc
   --model-role grader=openai-api/swissai/CSCS-Inference/swiss-ai/Apertus-v1.5-8B --limit 5
 
 # HLE-Diamond (scripts/inspect_ai/tasks/hle_diamond.py; pinned cais/hle-diamond, gated on HF so
-# HF_TOKEN is required). Defaults to task_set=text-only-v1 (728 text-only questions), official
-# by_type prompts, and JSON-parsed judge output (pass -T use_response_schema=true for strict
-# JSON-schema decoding on servers that support it, or -T task_set=all -T include_images=true
-# for multimodal models):
+# HF_TOKEN is required). Defaults to text-only questions (-T include_multi_modal=false, 728 of
+# 1,000), official centerforaisafety/hle prompts, and JSON-parsed judge output (pass
+# -T use_response_schema=true for strict JSON-schema decoding on servers that support it, or
+# -T include_multi_modal=true for all 1,000 questions including images):
 scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/hle_diamond.py \
   --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
   --model-role grader=openai-api/swissai/Qwen/Qwen3-32B --limit 5
-
-# GDP.pdf (scripts/inspect_ai/tasks/gdp_pdf.py; pinned tolo6474/GDP.pdf, 75 text-only tasks by
-# default or -T task_set=all for all 100). Reads pre-extracted LiteParse per-page OCR text from
-# -T prepared_texts=<dir>/texts.jsonl (or GDP_PDF_TEXTS); prepare once in an env with
-# `liteparse==2.5.0` via `python scripts/inspect_ai/prepare_gdp_pdf.py --out-dir <dir>`. Reports
-# all_pass (headline), mean_pass, and unparsed_grade_rate:
-scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/gdp_pdf.py \
-  --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
-  --model-role grader=openai-api/swissai/Qwen/Qwen3-32B \
-  --task-arg prepared_texts=/path/to/gdp_pdf_prepared/texts.jsonl --limit 2
 
 # BrowseComp on the live web (scripts/inspect_ai/tasks/browsecomp_search.py; see "BrowseComp" below).
 # It needs TAVILY_API_KEY and a "grader" role, Qwen3-32B, and the model arguments of BrowseComp-Plus:

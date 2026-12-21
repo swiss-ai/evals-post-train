@@ -23,7 +23,7 @@ from scripts.inspect_ai.tasks.hle_diamond import (
     SYSTEM_MC,
     _build_dataset,
     compute_calibration_error,
-    filter_task_set,
+    filter_rows,
     hle_diamond_scorer,
     hle_system_prompt,
     parse_judgment,
@@ -90,17 +90,19 @@ class DatasetTests(unittest.TestCase):
                 "partition": "knowledge",
             },
         ]
-        self.assertEqual(len(filter_task_set(rows, "text-only-v1")), 1)
-        self.assertEqual(len(filter_task_set(rows, "all")), 2)
+        self.assertEqual(len(filter_rows(rows, include_multi_modal=False)), 1)
+        self.assertEqual(len(filter_rows(rows, include_multi_modal=True)), 2)
 
         with tempfile.TemporaryDirectory() as tmp:
             pq_path = Path(tmp) / "test.parquet"
             pq.write_table(pa.Table.from_pylist(rows), pq_path)
-            ds_text = _build_dataset(task_set="text-only-v1", parquet_path=str(pq_path))
+            ds_text = _build_dataset(include_multi_modal=False, parquet_path=str(pq_path))
             self.assertEqual([s.id for s in ds_text], ["q1"])
-            ds_all = _build_dataset(task_set="all", include_images=True, parquet_path=str(pq_path))
+            ds_all = _build_dataset(include_multi_modal=True, parquet_path=str(pq_path))
             self.assertEqual([s.id for s in ds_all], ["q1", "q2"])
             self.assertIsInstance(ds_all[1].input, list)
+            ds_dropped = _build_dataset(include_multi_modal=True, drop_images=True, parquet_path=str(pq_path))
+            self.assertIsInstance(ds_dropped[1].input, str)
 
 
 class IntegrationTests(unittest.TestCase):

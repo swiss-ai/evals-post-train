@@ -106,7 +106,6 @@
 #   WANDB_ENTITY, WANDB_PROJECT -- see --wandb-entity/--wandb-project above.
 #   WANDB_API_KEY -- for the W&B upload (without it, no upload).
 #   TAVILY_API_KEY -- web search for the BrowseComp task (scripts/inspect_ai/tasks/browsecomp_search.py).
-#   GDP_PDF_TEXTS -- pre-extracted LiteParse JSONL for GDP.pdf (scripts/inspect_ai/tasks/gdp_pdf.py).
 #   CRITPT_API_KEY -- grading-server credential for the CritPt task (scripts/inspect_ai/tasks/aa_critpt.py).
 #   Optional -- unset is the expected state until Artificial Analysis
 #   grants access (email critpt@artificialanalysis.ai); the run still completes and writes its
@@ -264,7 +263,6 @@ fi
 [[ -n "${TAVILY_API_KEY:-}" ]] && export TAVILY_API_KEY
 [[ -n "${TAVILY_CACHE_DIR:-}" ]] && export TAVILY_CACHE_DIR
 [[ -n "${BROWSECOMP_RETRIEVER_URL:-}" ]] && export BROWSECOMP_RETRIEVER_URL
-[[ -n "${GDP_PDF_TEXTS:-}" ]] && export GDP_PDF_TEXTS
 # shellcheck source=scripts/common/preflight.sh
 source scripts/common/preflight.sh
 preflight_done

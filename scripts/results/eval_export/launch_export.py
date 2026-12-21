@@ -304,7 +304,7 @@ def _record(task: str, framework: str, found, details: dict, model_id: str, mode
             continue
         # Inspect's spread of a score is not a score of its own.
         short_metric = metric.rsplit("/", 1)[-1]
-        if short_metric in ("stderr", "std", "var", "rate_stderr", "all_pass_stderr"):
+        if short_metric in ("stderr", "std", "var", "rate_stderr"):
             continue
         min_score = -100.0 if short_metric in SCORE_SIGNED_100_METRICS else 0.0
         max_score = (

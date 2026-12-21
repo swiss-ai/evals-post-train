@@ -1,23 +1,25 @@
-"""HLE-Diamond (Humanity's Last Exam Diamond, Artificial Analysis Intelligence Index v5.0),
+"""HLE-Diamond (Humanity's Last Exam Diamond, CAIS),
 run via `inspect eval scripts/inspect_ai/tasks/hle_diamond.py`.
 
 Dataset: pinned `cais/hle-diamond` (`04eeb7efa7e3e4f83a00cbd5ce436a38fd5dda23`,
 gated on Hugging Face — requires `HF_TOKEN`).
-  - `task_set="text-only-v1"` (default): the 728 questions without an image.
-  - `task_set="all"`: all 1,000 questions (500 reasoning, 500 knowledge; 272 with images).
-    With `include_images=False` (default), images are dropped for text-only models; pass
-    `-T include_images=true` for multimodal models.
+  - `include_multi_modal=False` (default, matching `inspect_evals/hle`): the 728
+    text-only questions without an image.
+  - `include_multi_modal=True`: all 1,000 questions (500 reasoning, 500 knowledge;
+    272 with images attached as `ContentImage`). Pass `drop_images=True` to evaluate
+    all 1,000 questions with images omitted (as CAIS/AA do for text-only models on
+    the full set).
 
-Prompts follow the official HLE two-variant system prompts (`by_type`, AA's protocol:
-`Exact Answer:` for `exactMatch`, `Answer:` for multiple choice) or `unified`.
-Grading uses the official HLE judge prompt (`ExtractedAnswer` JSON with `extracted_final_answer`,
-`reasoning`, `correct` in `{"yes", "no"}`, and `confidence` in `0..100`) against a required
-`grader` model role (`--model-role grader=...`).
+Prompts and judge rubric follow the official `centerforaisafety/hle` (`hle_eval`)
+repository: `by_type` (two-variant `Exact Answer:` / `Answer:` system prompts) or
+`unified`, graded into `ExtractedAnswer` JSON (`extracted_final_answer`, `reasoning`,
+`correct` in `{"yes", "no"}`, `confidence` in `0..100`) by a required `grader` model
+role (`--model-role grader=...`).
 
-Structured JSON-schema decoding (`use_response_schema=True`) is off by default because some
-self-hosted vLLM backends accept strict JSON schemas and hang; instead, the judge prompt asks
-for a JSON object and the scorer parses and retries up to `judge_max_retries` times. Pass
-`-T use_response_schema=true` to enable strict schema enforcement.
+Structured JSON-schema decoding (`use_response_schema=True`) is off by default because
+some self-hosted vLLM backends accept strict JSON schemas and hang; instead, the judge
+prompt asks for a JSON object and the scorer parses and retries up to `judge_max_retries`
+times. Pass `-T use_response_schema=true` to enable strict schema enforcement.
 """
 
 from __future__ import annotations
@@ -64,10 +66,9 @@ REVISIONS: dict[str, str] = {
     "cais/hle": "5a81a4c7271a2a2a312b9a690f0c2fde837e4c29",
 }
 
-TASK_SETS = ("text-only-v1", "all")
-TASK_SET_SIZES: dict[tuple[str, str], int] = {
-    ("cais/hle-diamond", "text-only-v1"): 728,
-    ("cais/hle-diamond", "all"): 1000,
+DATASET_SIZES: dict[tuple[str, bool], int] = {
+    ("cais/hle-diamond", False): 728,
+    ("cais/hle-diamond", True): 1000,
 }
 
 SYSTEM_EXACT_ANSWER = (
@@ -239,30 +240,30 @@ def _load_rows(dataset: str, revision: str | None = None, parquet_path: str | No
     return rows
 
 
-def filter_task_set(rows: list[dict[str, Any]], task_set: str) -> list[dict[str, Any]]:
-    if task_set == "all":
+def filter_rows(rows: list[dict[str, Any]], include_multi_modal: bool) -> list[dict[str, Any]]:
+    if include_multi_modal:
         return list(rows)
-    if task_set == "text-only-v1":
-        return [r for r in rows if not r.get("image")]
-    raise ValueError(f"Unknown task_set {task_set!r}; expected one of {TASK_SETS}")
+    return [r for r in rows if not r.get("image")]
 
 
 def _build_dataset(
     dataset: str = "cais/hle-diamond",
     revision: str | None = None,
-    task_set: str = "text-only-v1",
-    include_images: bool = False,
+    include_multi_modal: bool = False,
+    drop_images: bool = False,
     parquet_path: str | None = None,
 ) -> MemoryDataset:
-    rows = filter_task_set(_load_rows(dataset, revision=revision, parquet_path=parquet_path), task_set)
-    expected = TASK_SET_SIZES.get((dataset, task_set))
+    rows = filter_rows(_load_rows(dataset, revision=revision, parquet_path=parquet_path), include_multi_modal)
+    expected = DATASET_SIZES.get((dataset, include_multi_modal))
     if not parquet_path and expected is not None and len(rows) != expected:
-        raise RuntimeError(f"{dataset} ({task_set}): got {len(rows)} rows, expected {expected}")
+        raise RuntimeError(
+            f"{dataset} (include_multi_modal={include_multi_modal}): got {len(rows)} rows, expected {expected}"
+        )
 
     samples: list[Sample] = []
     for row in rows:
         image = row.get("image") or ""
-        if image and include_images:
+        if image and include_multi_modal and not drop_images:
             sample_input: Any = [
                 ChatMessageUser(
                     content=[
@@ -288,7 +289,8 @@ def _build_dataset(
                 },
             )
         )
-    return MemoryDataset(samples, name=f"hle_diamond_{task_set}")
+    suffix = "all" if include_multi_modal else "text_only"
+    return MemoryDataset(samples, name=f"hle_diamond_{suffix}")
 
 
 @solver
@@ -493,8 +495,8 @@ def _as_bool(value: bool | str) -> bool:
 def hle_diamond(
     dataset: str = "cais/hle-diamond",
     revision: str | None = None,
-    task_set: str = "text-only-v1",
-    include_images: bool | str = False,
+    include_multi_modal: bool | str = False,
+    drop_images: bool | str = False,
     system_policy: str = "by_type",
     system_role: str = "system",
     model_role: str = "grader",
@@ -509,8 +511,8 @@ def hle_diamond(
         dataset=_build_dataset(
             dataset=dataset,
             revision=revision,
-            task_set=task_set,
-            include_images=_as_bool(include_images),
+            include_multi_modal=_as_bool(include_multi_modal),
+            drop_images=_as_bool(drop_images),
             parquet_path=parquet_path,
         ),
         solver=[hle_system_prompt(system_policy=system_policy, system_role=system_role), generate()],

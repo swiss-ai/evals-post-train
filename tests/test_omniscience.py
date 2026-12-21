@@ -220,7 +220,7 @@ class IntegrationTests(unittest.TestCase):
 
 
 class EeeExportBoundsTests(unittest.TestCase):
-    def test_launch_export_handles_omniscience_hle_and_gdp_pdf_metrics(self):
+    def test_launch_export_handles_omniscience_and_hle_metrics(self):
         from scripts.results.eval_export import launch_export
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -238,7 +238,6 @@ class EeeExportBoundsTests(unittest.TestCase):
                         "omniscience_index": -15.0,
                         "hallucination_rate": 0.25,
                         "calibration_error": 0.1,
-                        "all_pass_stderr": 0.05,
                     },
                     300,
                     {},
@@ -249,7 +248,6 @@ class EeeExportBoundsTests(unittest.TestCase):
                 "2026-12-21T00:00:00Z",
             )
         by_name = {r["metric_config"]["metric_name"]: r["metric_config"] for r in rec["evaluation_results"]}
-        self.assertNotIn("all_pass_stderr", by_name)
         self.assertEqual(by_name["omniscience_index"]["min_score"], -100.0)
         self.assertEqual(by_name["omniscience_index"]["max_score"], 100.0)
         self.assertFalse(by_name["omniscience_index"]["lower_is_better"])
