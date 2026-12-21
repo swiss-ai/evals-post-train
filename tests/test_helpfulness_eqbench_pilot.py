@@ -28,19 +28,46 @@ class EQBenchPilotTests(unittest.TestCase):
 
     def test_missing_extra_nonfinite_and_out_of_range_scores_are_failures(self):
         result = {"empathy": 15, "correctness": 12}
-        n = SimpleNamespace(Task=SimpleNamespace(_parse_rubric_scores=lambda _: result))
         sample = {"criteria": ["empathy", "correctness"]}
-        response = {"choices": [{"finish_reason": "stop", "message": {"content": "native JSON"}}]}
-        self.assertEqual(pilot.parse_scores(n, sample, response), result)
+        response = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(result)}}]}
+        self.assertEqual(pilot.parse_scores(None, sample, response), result)
         for invalid in ({}, {"empathy": 15}, {"empathy": 15, "correctness": 12, "invented": 2},
                         {"empathy": math.nan, "correctness": 12}, {"empathy": -1, "correctness": 12},
                         {"empathy": 21, "correctness": 12}):
-            result = invalid
+            response["choices"][0]["message"]["content"] = json.dumps(invalid)
             with self.assertRaises(ValueError):
-                pilot.parse_scores(n, sample, response)
+                pilot.parse_scores(None, sample, response)
+        response["choices"][0]["message"]["content"] = json.dumps(result)
         response["choices"][0]["finish_reason"] = "length"
         with self.assertRaises(ValueError):
-            pilot.parse_scores(n, sample, response)
+            pilot.parse_scores(None, sample, response)
+
+    def test_uncalibrated_replay_rejects_raw_coercions_unless_explicitly_v1(self):
+        parser = SimpleNamespace(_parse_rubric_scores=lambda _: {"correctness": 15.0})
+        n = SimpleNamespace(Task=parser, calculate_final_rubric_score=lambda _: (15, None))
+        sample = {"case": {"id": "401"}, "status": "generated", "task": {},
+                  "judge_prompt": "native rubric", "criteria": ["correctness"]}
+        message = {}
+        response = {"model": "open", "choices": [{"finish_reason": "stop", "message": message}]}
+        calls = [{"phase": "requested", "request": pilot.request(sample, "open")},
+                 {"phase": "returned", "response": response}]
+        for replay in (pilot.replay, pilot.replay_partial):
+            with self.subTest(replay=replay.__name__):
+                message["content"] = '{"correctness": 15.5, "chain_of_thought_reasoning": "native assessment"}'
+                rows, report = replay(n, [sample], calls, "open")
+                self.assertEqual(rows[0]["scores"], {"correctness": 15.5})
+                self.assertEqual(report["protocol"], pilot.PROTOCOL)
+                for content in ('{"correctness": true}', '{"correctness": "15/20"}',
+                                '{"correctness": true, "correctness": 15}', '```json\n{"correctness": 15}\n```'):
+                    with self.subTest(content=content):
+                        message["content"] = content
+                        rows, _ = replay(n, [sample], calls, "open")
+                        self.assertEqual(rows[0]["status"], "failed")
+                        self.assertEqual(rows[0]["scores"], {})
+                message["content"] = '{"correctness": "15/20"}'
+                rows, report = replay(n, [sample], calls, "open", protocol=pilot.LEGACY_PROTOCOL)
+                self.assertEqual(rows[0]["scores"], {"correctness": 15.0})
+                self.assertEqual(report["protocol"], pilot.LEGACY_PROTOCOL)
 
     def test_judge_uses_the_full_frozen_native_prompt(self):
         prompt = "Native scenario and debrief\nFull rubric"

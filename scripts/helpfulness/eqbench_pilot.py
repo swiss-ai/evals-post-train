@@ -6,7 +6,6 @@ import hashlib
 import importlib
 import json
 import logging
-import math
 import os
 from pathlib import Path
 import re
@@ -18,11 +17,13 @@ from types import SimpleNamespace
 from scripts.helpfulness import arena_pilot, teacher_smoke
 from scripts.helpfulness.benchmark_pilot import record_sdk_calls, verified_bytes
 from scripts.helpfulness.core import append_jsonl, read_json, read_jsonl, write_json
+from scripts.helpfulness.open_benchmarks import strict_json
 from scripts.helpfulness.open_models import reject_closed
 
 
 REVISION = "affc5a000bbdb965b807e09ca7875f8530fa8f56"
-PROTOCOL = "adapted-eqbench3-native-scenario-rubric-pilot-v1"
+LEGACY_PROTOCOL = "adapted-eqbench3-native-scenario-rubric-pilot-v1"
+PROTOCOL = "adapted-eqbench3-native-scenario-rubric-pilot-v2"
 ALLOCATION = {"roleplay_or_direct": 11, "message_drafting": 1, "analysis": 8}
 
 
@@ -144,7 +145,7 @@ class NativeClient:
 def generate(args):
     n, cases = preflight(args)
     args.output.mkdir(exist_ok=False, parents=True)
-    report = {"protocol": PROTOCOL, "status": "running", "selected_cases": 20, "recorded_cases": 0,
+    report = {"protocol": LEGACY_PROTOCOL, "status": "running", "selected_cases": 20, "recorded_cases": 0,
               "generated_cases": 0, "elo_computed": False, "automatic_scoring_ready": False,
               "max_tokens": args.max_tokens, "full_benchmark": False}
     write_json(args.output / "report.json", report)
@@ -278,7 +279,9 @@ def judge_preflight(args, n, cases):
     return samples, identity, plans
 
 
-def parse_scores(n, sample, response):
+def parse_scores(n, sample, response, *, protocol=PROTOCOL):
+    if protocol not in (PROTOCOL, LEGACY_PROTOCOL):
+        raise ValueError("Unknown EQ-Bench pilot judge protocol")
     choice = response["choices"]
     if len(choice) != 1 or choice[0]["finish_reason"] != "stop":
         raise ValueError("Native EQ-Bench judge output missing or truncated")
@@ -295,16 +298,22 @@ def parse_scores(n, sample, response):
         if sample.get("constrain_assessment") and sample.get("assessment_schema_version", 2) == 2:
             if not re.fullmatch(assessment_pattern(2), reason):
                 raise ValueError("Bounded EQ-Bench assessment violates the finite word/character contract")
-    scores = n.Task._parse_rubric_scores(content)
+        scores = n.Task._parse_rubric_scores(content)
+    elif protocol == LEGACY_PROTOCOL:
+        scores = n.Task._parse_rubric_scores(content)
+    else:
+        scores = strict_json(content)
+        if not isinstance(scores.pop("chain_of_thought_reasoning", ""), str):
+            raise ValueError("Native EQ-Bench assessment must be a string when supplied")
     if not scores or set(scores) != set(sample["criteria"]) or any(
-        type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 20
+        type(value) not in (int, float) or not 0 <= value <= 20
         for value in scores.values()
     ):
         raise ValueError("Judge must supply every exact native criterion with a finite 0–20 score")
     return scores
 
 
-def judgment(n, sample, response):
+def judgment(n, sample, response, *, protocol=PROTOCOL):
     row = {"case": sample["case"], "status": "failed", "scores": {}}
     for key in ("evaluation_id", "split"):
         if key in sample:
@@ -314,7 +323,7 @@ def judgment(n, sample, response):
         return row
     row["response"] = response
     try:
-        scores = parse_scores(n, sample, response)
+        scores = parse_scores(n, sample, response, protocol=protocol)
         t = {**sample["task"], "status": "rubric_scored", "rubric_scores": scores}
         scalar, error = n.calculate_final_rubric_score({"scenario_tasks": {"1": {sample["case"]["id"]: t}}})
         if error:
@@ -325,13 +334,15 @@ def judgment(n, sample, response):
     return row
 
 
-def summarize(n, samples, rows):
+def summarize(n, samples, rows, *, protocol=PROTOCOL):
+    if protocol not in (PROTOCOL, LEGACY_PROTOCOL):
+        raise ValueError("Unknown EQ-Bench pilot judge protocol")
     tasks = {s["case"]["id"]: {**s["task"], "status": "rubric_scored", "rubric_scores": r["scores"]}
              for s, r in zip(samples, rows)
              if r["status"] == "succeeded" and s.get("split", "pilot") == "pilot"}
     score, error = n.calculate_final_rubric_score({"scenario_tasks": {"1": tasks}})
     return {
-        "protocol": PROTOCOL,
+        "protocol": protocol,
         "status": "succeeded" if len(tasks) == 20 and len(rows) == len(samples)
         and all(r["status"] == "succeeded" for r in rows) else "incomplete",
         "selected_cases": 20, "scored_cases": len(tasks), "native_rubric_score": score,
@@ -342,7 +353,7 @@ def summarize(n, samples, rows):
     }
 
 
-def replay(n, samples, calls, model):
+def replay(n, samples, calls, model, *, protocol=PROTOCOL):
     valid = [s for s in samples if s["status"] == "generated"]
     if len(calls) != 2 * len(valid):
         raise ValueError("Incomplete EQ-Bench raw judge evidence")
@@ -354,12 +365,12 @@ def replay(n, samples, calls, model):
             or returned.get("response", {}).get("model") != model
         ):
             raise ValueError("Raw EQ-Bench request or response differs from declared protocol")
-    rows = [judgment(n, s, next(responses)["response"] if s["status"] == "generated" else None)
+    rows = [judgment(n, s, next(responses)["response"] if s["status"] == "generated" else None, protocol=protocol)
             for s in samples]
-    return rows, summarize(n, samples, rows)
+    return rows, summarize(n, samples, rows, protocol=protocol)
 
 
-def replay_partial(n, samples, calls, model):
+def replay_partial(n, samples, calls, model, *, protocol=PROTOCOL):
     valid = [s for s in samples if s["status"] == "generated"]
     pairs, pending = divmod(len(calls), 2)
     if pairs + pending > len(valid):
@@ -385,8 +396,8 @@ def replay_partial(n, samples, calls, model):
             offset += 1
         else:
             response = None
-        rows.append(judgment(n, sample, response))
-    summary = summarize(n, samples, rows)
+        rows.append(judgment(n, sample, response, protocol=protocol))
+    summary = summarize(n, samples, rows, protocol=protocol)
     summary.update(raw_returned_calls=pairs, unreturned_request=bool(pending),
                    unattempted_calls=len(valid) - pairs - pending,
                    complete_raw_evidence=len(rows) == len(samples) and not pending)
@@ -399,7 +410,7 @@ def judge(args):
     from openai import OpenAI
 
     args.output.mkdir(exist_ok=False, parents=True)
-    write_json(args.output / "report.json", {"status": "running", "judge_identity": identity,
+    write_json(args.output / "report.json", {"protocol": PROTOCOL, "status": "running", "judge_identity": identity,
                                            "automatic_scoring_ready": False})
     rows = []
     try:
@@ -454,7 +465,7 @@ def main():
     args = parser.parse_args()
     if args.action == "preflight":
         n, cases = preflight(args)
-        value = {"protocol": PROTOCOL, "selected_cases": 20,
+        value = {"protocol": LEGACY_PROTOCOL if args.checkpoint else PROTOCOL, "selected_cases": 20,
                  "scenario_turns": sum(len(c["prompts"]) for c in cases),
                  "debrief_calls": sum(c["category"] != "analysis" for c in cases)}
         if args.checkpoint:

@@ -341,8 +341,11 @@ use temperature 0.5 without `min_p`. Explicit no-final-reply model failures are
 persisted, stop that scenario, and do not stop later scenarios. Transport and
 unknown native failures stop the allocation rather than becoming scores.
 
-Judge criterion outputs must include every native criterion with a finite
-0–20 value; malformed, missing, or truncated results remain failures.
+New uncalibrated judge runs (pilot protocol v2) require a JSON object with every native
+criterion scored as a finite 0–20 JSON number, not a string or boolean. The
+native assessment field may be included as text. Malformed, missing, or
+truncated results remain failures. To reproduce historical v1 parsing, pass
+`protocol=LEGACY_PROTOCOL` to `eqbench_pilot.replay` or `replay_partial`.
 The scalar uses the pinned native per-task criterion selection/weighting then
 task averaging, **without Elo or inherited leaderboard state**. A replacement
 open judge remains an adaptation and requires separate calibration.
