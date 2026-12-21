@@ -14,7 +14,8 @@ from scripts.helpfulness.open_models import provenance
 
 def bridge(target: dict, judge: dict, trace: Path, name: str = "eqbench3"):
     configs = {"test": target, "judge": judge}
-    clients = {key: ChatClient(config) for key, config in configs.items()}
+    call_log = trace.with_name(f"{trace.stem}-raw{trace.suffix}")
+    clients = {key: ChatClient(config, call_log=call_log) for key, config in configs.items()}
 
     class APIClient:
         def __init__(self, model_type=None, **kwargs):

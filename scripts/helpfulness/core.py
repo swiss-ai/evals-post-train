@@ -155,10 +155,11 @@ def render_request(request: dict, answers: list[str]) -> dict:
 
 
 class ChatClient:
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, *, call_log: Path | None = None):
         self.url = endpoint_url(config)
         self.model = endpoint_model(config)
         self.key = endpoint_key(config)
+        self.call_log = call_log
         rpm = number(config.get("requests_per_minute", 14), "requests_per_minute", 0, 100000)
         self.interval = 60 / rpm if rpm else 0
         self.timeout = number(config.get("timeout_seconds", 180), "timeout_seconds", 1, 3600)
@@ -207,22 +208,22 @@ class ChatClient:
         headers = {"Content-Type": "application/json"}
         if self.key:
             headers["Authorization"] = f"Bearer {self.key}"
+        body = {"model": self.model, **content, **decoding}
         request = Request(
             self.url + ("/chat/completions" if chat else "/completions"),
-            data=json.dumps({
-                "model": self.model,
-                **content,
-                **decoding,
-            }).encode(),
+            data=json.dumps(body).encode(),
             headers=headers,
         )
         try:
             with urlopen(request, timeout=self.timeout) as response:
-                payload = json.load(response)
+                response_body = response.read()
         except HTTPError as error:
             raise RuntimeError(f"Model request failed with HTTP {error.code}") from None
         except (URLError, TimeoutError):
             raise RuntimeError("Model endpoint could not be reached") from None
+        if self.call_log is not None:
+            append_jsonl(self.call_log, {"request": body, "response_body": response_body.decode("utf-8")})
+        payload = json.loads(response_body)
         try:
             choice = payload["choices"][0]
             text = choice["message"]["content"] if chat else choice["text"]

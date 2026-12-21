@@ -15,8 +15,8 @@ from scripts.helpfulness.core import (
 
 
 class CapturedClient(ChatClient):
-    def __init__(self, config):
-        super().__init__(config)
+    def __init__(self, config, *, call_log: Path | None = None):
+        super().__init__(config, call_log=call_log)
         self.requests = []
         self.responses = []
 
@@ -86,7 +86,8 @@ def judge_alpaca(rows: list[dict], config: dict, output: Path) -> None:
 
 
 def produce(plan_path: Path, endpoint_path: Path, output: Path, command: str) -> dict:
-    if output.exists():
+    call_log = output.with_name(f"{output.stem}-requests.jsonl")
+    if output.exists() or call_log.exists():
         raise ValueError("Candidate artifacts cannot be overwritten")
     if (output.parent / (output.stem + "-annotator")).exists():
         raise ValueError("Annotator cache already exists; use a new artifact name to preserve provenance")
@@ -125,8 +126,8 @@ def produce(plan_path: Path, endpoint_path: Path, output: Path, command: str) ->
             row["answers"] = []
             row.pop("generation_truncated", None)
     write_json(output, artifact)
-    target = CapturedClient(pinned)
-    judge = CapturedClient(judge_config) if plan["benchmark"] in adapters.JUDGED else None
+    target = CapturedClient(pinned, call_log=call_log)
+    judge = CapturedClient(judge_config, call_log=call_log) if plan["benchmark"] in adapters.JUDGED else None
     with ExitStack() as stack:
         checks.scorer_assets(plan, stack)
         for row in artifact["cases"]:

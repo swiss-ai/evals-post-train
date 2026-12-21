@@ -355,6 +355,9 @@ replace or alter the native benchmark metrics.
 Each run stores `run.json`, `summary.json`, `summary.csv`, native harness results,
 native MT-Bench judgments, validated AlpacaEval annotations, and custom per-case
 JSONL events (answers, grader text, scores, error phase).
+Custom benchmarks also retain request bodies and full response bodies (without
+HTTP headers) in `requests.jsonl`. The native EQ bridge records the same raw
+evidence in `native/requests-raw.jsonl`, alongside its existing trace.
 
 Failed or truncated custom responses remain failures. Rates use successfully
 judged cases and always accompany scored/failed/unprocessed counts. A partial
@@ -560,6 +563,9 @@ and all case records. Judging adds `rubric_sha256`; judged regeneration adds the
 plan's `judge` object. Calibration must preserve frozen answers and documents;
 regeneration must preserve documents and symbolic request templates. Each record
 must be complete, and reported truncation/failed judging cannot pass.
+The hosted HTTP producer saves request and full response bodies to a
+`<candidate-stem>-requests.jsonl` sidecar before validating responses. Keep it
+with the candidate for audit; partial responses in the log are not scored.
 
 Hosted judging uses the actual custom rubrics, pinned MT prompts and weighted
 Alpaca SDK. Alpaca SDK captures are labeled parsed annotations, not raw parser

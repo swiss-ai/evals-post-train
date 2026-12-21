@@ -473,6 +473,26 @@ class OpenBenchmarkTests(unittest.TestCase):
                 client.generate("claude-anything", [{"role": "user", "content": "q"}])
         self.assertEqual(fake.calls, [])
 
+    def test_eq_bridge_logs_truncated_response_before_rejecting_it(self):
+        from test_helpfulness import LocalAPI
+
+        response = {"model": "judge", "choices": [{
+            "message": {"content": "partial rubric"}, "finish_reason": "length",
+        }]}
+        trace = self.root / "requests.jsonl"
+        with LocalAPI([], [response]) as api:
+            target = {"base_url": api.url, "model": "target"}
+            judge = {**target, "model": "judge"}
+            client = bridge(target, judge, trace)(model_type="judge")
+            with self.assertRaisesRegex(ValueError, "truncated"):
+                client.generate("judge", [{"role": "user", "content": "q"}])
+            self.assertEqual(read_jsonl(self.root / "requests-raw.jsonl"), [{
+                "request": api.requests[0], "response_body": json.dumps(response),
+            }])
+        row, = read_jsonl(trace)
+        self.assertIn("truncated", row["error"])
+        self.assertNotIn("response", row)
+
     def test_creative_native_bridge_accepts_string_prompt_seed_and_system(self):
         class Fake:
             def __init__(self):

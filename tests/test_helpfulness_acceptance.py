@@ -780,6 +780,27 @@ class ProducerAndEnforcementTests(unittest.TestCase):
             self.assertEqual(artifact["cases"][0]["answers"], ["new answer"])
             self.assertEqual(checks.run_plan(fixture.plan_path, path, root / "result")["status"], "passed")
 
+            partial_target = {"model": "target", "choices": [{
+                "message": {"content": "partial answer"}, "finish_reason": "length",
+            }]}
+            partial_judge = {"model": "judge", "choices": [{
+                "message": {"content": '{"outcome":"CORRECT"}'}, "finish_reason": "length",
+            }]}
+            api.target_outputs.extend([partial_target, "new answer"])
+            api.judge_outputs.append(partial_judge)
+            artifact = producers.produce(fixture.plan_path, endpoint_path, root / "partial.json", "regenerate")
+            self.assertEqual(artifact["status"], "incomplete")
+            generation_failure, judgment_failure = artifact["cases"]
+            self.assertEqual(generation_failure["answers"], [])
+            self.assertEqual(judgment_failure["judgments"], [])
+            for row in artifact["cases"]:
+                self.assertEqual(row["status"], "failed")
+                self.assertIn("truncated", row["error"])
+            calls = core.read_jsonl(root / "partial-requests.jsonl")
+            self.assertEqual([call["request"] for call in calls], api.requests[4:])
+            self.assertEqual(calls[0]["response_body"], json.dumps(partial_target))
+            self.assertEqual(calls[-1]["response_body"], json.dumps(partial_judge))
+
     def test_producer_preserves_failed_raw_judging_without_reusing_previous_scores(self):
         from test_helpfulness import LocalAPI
 

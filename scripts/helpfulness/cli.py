@@ -474,6 +474,9 @@ def run(
                             summary["denominators"]["alpaca_eval/raw_win_rate"] = diagnostics["judged_cases"]
                             summary["judged_cases"] = diagnostics["judged_cases"]
                     else:
+                        target.call_log = directory / "requests.jsonl"
+                        if judge is not None:
+                            judge.call_log = target.call_log
                         cases = data[name]["cases"][:limit] if limit else data[name]["cases"]
                         summary.update(custom_run(
                             name, cases, mode, target, judge, directory / "samples.jsonl",

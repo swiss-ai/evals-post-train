@@ -473,10 +473,24 @@ data_license = "test-fixture"
         self.assertFalse((self.root / "run").exists())
 
     def test_generation_truncation_is_not_a_successful_abstention(self):
-        with LocalAPI([("partial", "length")], []) as api:
-            client = core.ChatClient({"base_url": api.url, "model": "target", "requests_per_minute": 0})
-            with self.assertRaisesRegex(ValueError, "truncated"):
-                client.complete([{"role": "user", "content": "q"}])
+        core.append_jsonl(self.root / "questions.jsonl", {"problem": "q", "answer": "a"})
+        response = {"model": "target", "choices": [{
+            "message": {"content": "partial"}, "finish_reason": "length",
+        }], "usage": {"completion_tokens": 128}}
+        with LocalAPI([response], []) as api:
+            manifest = self.manifest(api.url)
+            self.assertEqual(self.command("prepare", manifest), 0)
+            self.assertEqual(self.command("run", manifest), 1)
+            directory = self.root / "run" / "fixture" / "simpleqa"
+            sample, = core.read_jsonl(directory / "samples.jsonl")
+            self.assertEqual(sample["status"], "failed")
+            self.assertEqual(sample["answers"], [])
+            self.assertIn("truncated", sample["error"])
+            self.assertEqual(core.read_json(directory / "summary.json")["scored_cases"], 0)
+            self.assertEqual(core.read_jsonl(directory / "requests.jsonl"), [{
+                "request": api.requests[0], "response_body": json.dumps(response),
+            }])
+            self.assertEqual(len(api.requests), 1)
 
     def test_resume_rejects_changed_target_identity(self):
         core.append_jsonl(self.root / "questions.jsonl", {"problem": "q", "answer": "a"})
