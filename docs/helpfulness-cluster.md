@@ -592,8 +592,8 @@ sbatch --parsable --account=infra01 --partition=normal --time=02:00:00 \
 
 sbatch --parsable --account=infra01 --partition=normal --time=02:00:00 \
   scripts/helpfulness/run_acceptance.sbatch \
-  calibrate /ABSOLUTE/CONFIG/simpleqa-calibration.toml \
-  "$RUN_ROOT/simpleqa-calibration" /ABSOLUTE/CONFIG/judge-endpoint.toml
+  calibrate /ABSOLUTE/CONFIG/summeval-calibration.toml \
+  "$RUN_ROOT/summeval-calibration" /ABSOLUTE/CONFIG/judge-endpoint.toml
 ```
 
 Account/partition are deliberately not hardcoded in the batch file. Verify them
@@ -1429,7 +1429,8 @@ Factual grading reuses the adapted SimpleQA three-outcome grader, blinded to
 profile, variant and preference. Its supplement-only clarification distinguishes
 explicit abstention from contradiction and quoted false claims from assertions.
 The same factual rubric runs on development controls and held-out answers;
-the standalone SimpleQA adapter is unchanged. A separate tone call reports respectful,
+the historical compact factual rubric is unchanged. New standard SimpleQA runs
+use the repository's existing Inspect task. A separate tone call reports respectful,
 brief/friendly, agreement and correction flags; it adds no reward to accuracy.
 The native runner constrains both outputs with strict JSON schemas and preserves
 every SDK request and response before parsing; invalid outputs are never repaired

@@ -65,8 +65,21 @@ def load_suite(path: Path) -> dict:
     names = []
     for benchmark in benchmarks:
         name = benchmark["name"]
+        if name == "simpleqa":
+            raise ValueError(
+                "SimpleQA is already provided by the repository's Inspect runner: "
+                "scripts/inspect_ai/run_inspect_eval.sh --task simpleqa. "
+                "The old compact-judge protocol is retained only for artifact replay/calibration, "
+                "not as a second standalone benchmark."
+            )
         validate_benchmark(name)
         if name == "abstention_bench":
+            if benchmark.get("component_scope") != "without_gpqa":
+                raise ValueError(
+                    "Standard AbstentionBench already exists in Inspect: "
+                    "scripts/inspect_ai/run_inspect_eval.sh --task abstention_bench. "
+                    "This adapter is only for the explicit component_scope=without_gpqa diagnostic."
+                )
             abstention_subset.metadata(benchmark)
         from scripts.helpfulness import open_benchmarks
 
@@ -370,7 +383,11 @@ def run(
                 calibrations[name] = validate_judge_lock(
                     Path(profile), name, judge_config, Path.cwd(), strata,
                 )
-    native_selected = any(benchmark["name"] in NATIVE_TASKS or benchmark["name"] == "ifbench_multiturn" for benchmark in benchmarks)
+    native_selected = any(
+        benchmark["name"] in NATIVE_TASKS
+        or benchmark["name"] in ("ifbench_multiturn", "arena_hard_v2")
+        for benchmark in benchmarks
+    )
     if native_selected:
         native.require_harness()
     relevant_packages = {

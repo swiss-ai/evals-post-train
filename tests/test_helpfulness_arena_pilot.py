@@ -1,7 +1,8 @@
 from copy import deepcopy
 import unittest
+from unittest.mock import patch
 
-from scripts.helpfulness import arena_pilot as pilot
+from scripts.helpfulness import arena_pilot as pilot, native
 
 
 class ArenaPilotTests(unittest.TestCase):
@@ -23,8 +24,11 @@ class ArenaPilotTests(unittest.TestCase):
     def test_terminal_preference_and_both_order_weighting(self):
         self.assertEqual(pilot.parse_preference("Reason. [[B>>A]]", "B"), 2)
         self.assertEqual(pilot.parse_preference("Reason. [[A>B]]", "A"), 1)
-        self.assertEqual(pilot.battle_scores([2, 1]), {"win_credit": 4, "battle_weight": 4})
-        self.assertEqual(pilot.battle_scores([-2, 0]), {"win_credit": 0.5, "battle_weight": 4})
+        with patch.object(native, "arena_battle_scores", return_value={"native": "score"}) as scorer:
+            self.assertEqual(pilot.battle_scores([2, 1]), {"native": "score"})
+            scorer.assert_called_with(["[[B>>A]]", "[[A>B]]"])
+            pilot.battle_scores([-2, 0])
+            scorer.assert_called_with(["[[A>>B]]", "[[A=B]]"])
         for raw in ("[[B>A]]", "Reason [[B>A]] more reasoning", "Reason [[A>B]] then [[B>A]]"):
             with self.assertRaises(ValueError):
                 pilot.parse_preference(raw, "B")
@@ -48,6 +52,13 @@ class ArenaPilotTests(unittest.TestCase):
         samples = [{"case": {"id": "a", "category": "hard_prompt", "question": "q",
                              "reference_answer": "r"}, "answer": "a", "status": "generated"}]
         calls = []
+        messages = [{"candidate_position": position, "messages": [
+            {"role": "system", "content": "Native rubric"},
+            {"role": "user", "content": "Native " + position},
+        ]} for position in ("B", "A")]
+        self.enterContext(patch.object(pilot.open_benchmarks, "arena_messages", return_value=messages))
+        self.enterContext(patch.object(native, "arena_battle_scores",
+                                       return_value={"win_credit": 6, "battle_weight": 6}))
         for entry in pilot.judge_messages(samples, assets):
             content = "Reason [[B>>A]]" if entry["candidate_position"] == "B" else "Reason [[A>>B]]"
             calls.extend([

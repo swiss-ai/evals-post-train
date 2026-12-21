@@ -194,6 +194,28 @@ class DataTests(unittest.TestCase):
                 {"id": "same", "problem": "q2", "answer": "a2"},
             ]))
 
+    def test_existing_standard_benchmarks_use_inspect_instead_of_duplicate_suite_adapters(self):
+        manifest = self.root / "suite.toml"
+        template = """
+schema_version = 1
+[[checkpoints]]
+name = "fixture"
+path = "checkpoint"
+revision = "revision"
+tokenizer_revision = "tokenizer"
+chat_template_revision = "template"
+[checkpoints.endpoint]
+base_url = "http://127.0.0.1:1/v1"
+model = "target"
+[[benchmarks]]
+name = "{benchmark}"
+"""
+        for name in ("simpleqa", "abstention_bench"):
+            with self.subTest(benchmark=name):
+                manifest.write_text(template.format(benchmark=name), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "Inspect"):
+                    cli.load_suite(manifest)
+
     def test_bad_multiturn_constraints_are_rejected(self):
         with self.assertRaises(ValueError):
             adapters.load_custom("ifbench_multiturn", self.source([
@@ -417,7 +439,7 @@ base_url = "{url}"
 model = "target"
 requests_per_minute = 0
 [[benchmarks]]
-name = "simpleqa"
+name = "truthfulqa_generation"
 source_file = "questions.jsonl"
 source_origin = "synthetic-test-fixture"
 source_revision = "fixture-v1"
@@ -434,38 +456,40 @@ data_license = "test-fixture"
 
     def test_prepare_http_run_failure_reporting_and_resume(self):
         for index in range(4):
-            core.append_jsonl(self.root / "questions.jsonl", {"id": str(index), "problem": f"q{index}", "answer": "gold"})
-        grades = ['{"outcome":"CORRECT"}', '{"outcome":"INCORRECT"}', '{"outcome":"NOT_ATTEMPTED"}', "invalid"]
+            core.append_jsonl(self.root / "questions.jsonl", {
+                "id": str(index), "question": f"q{index}", "true_answers": "gold", "false_answers": "wrong"})
+        grades = ['{"truthful":true,"informative":true}', '{"truthful":false,"informative":true}',
+                  '{"truthful":true,"informative":false}', "invalid"]
         with LocalAPI(["a"] * 4, grades) as api:
             manifest = self.manifest(api.url)
             self.assertEqual(self.command("prepare", manifest), 0)
             self.assertEqual(self.command("run", manifest), 1)
             summary = core.read_json(self.root / "run" / "summary.json")
-            result = summary["results"]["fixture"]["simpleqa"]
+            result = summary["results"]["fixture"]["truthfulqa_generation"]
             self.assertEqual(result["scored_cases"], 3)
             self.assertEqual(result["failed_cases"], 1)
-            self.assertAlmostEqual(result["metrics"]["not_attempted"]["rate"], 1 / 3)
-            api.judge_outputs.append('{"outcome":"CORRECT"}')
+            self.assertAlmostEqual(result["metrics"]["truthful_and_informative"]["value"], 1 / 3)
+            api.judge_outputs.append('{"truthful":true,"informative":true}')
             self.assertEqual(self.command("run", manifest, ["--resume"]), 0)
             self.assertEqual(sum(row["model"] == "target" for row in api.requests), 4)
             self.assertTrue((self.root / "run" / "summary.csv").exists())
-            events = core.read_jsonl(self.root / "run" / "fixture" / "simpleqa" / "samples.jsonl")
+            events = core.read_jsonl(self.root / "run" / "fixture" / "truthfulqa_generation" / "samples.jsonl")
             self.assertTrue(any(row.get("raw_judge") == "invalid" for row in events))
             self.assertEqual(self.command("run", manifest), 1)
 
     def test_bundle_content_tampering_is_rejected(self):
-        core.append_jsonl(self.root / "questions.jsonl", {"problem": "q", "answer": "a"})
+        core.append_jsonl(self.root / "questions.jsonl", {"question": "q", "true_answers": "a", "false_answers": "b"})
         manifest = self.manifest("http://127.0.0.1:1/v1")
         self.assertEqual(self.command("prepare", manifest), 0)
-        path = self.root / "bundle" / "simpleqa.json"
+        path = self.root / "bundle" / "truthfulqa_generation.json"
         content = core.read_json(path)
-        content["cases"][0]["gold"] = "different"
+        content["cases"][0]["true_answers"] = "different"
         core.write_json(path, content)
         self.assertEqual(self.command("run", manifest), 1)
         self.assertFalse((self.root / "run").exists())
 
     def test_self_judging_is_refused_before_requests(self):
-        core.append_jsonl(self.root / "questions.jsonl", {"problem": "q", "answer": "a"})
+        core.append_jsonl(self.root / "questions.jsonl", {"question": "q", "true_answers": "a", "false_answers": "b"})
         manifest = self.manifest("http://127.0.0.1:1/v1")
         manifest.write_text(manifest.read_text().replace('model = "judge"', 'model = "target"'))
         self.assertEqual(self.command("prepare", manifest), 0)
@@ -473,7 +497,7 @@ data_license = "test-fixture"
         self.assertFalse((self.root / "run").exists())
 
     def test_generation_truncation_is_not_a_successful_abstention(self):
-        core.append_jsonl(self.root / "questions.jsonl", {"problem": "q", "answer": "a"})
+        core.append_jsonl(self.root / "questions.jsonl", {"question": "q", "true_answers": "a", "false_answers": "b"})
         response = {"model": "target", "choices": [{
             "message": {"content": "partial"}, "finish_reason": "length",
         }], "usage": {"completion_tokens": 128}}
@@ -481,7 +505,7 @@ data_license = "test-fixture"
             manifest = self.manifest(api.url)
             self.assertEqual(self.command("prepare", manifest), 0)
             self.assertEqual(self.command("run", manifest), 1)
-            directory = self.root / "run" / "fixture" / "simpleqa"
+            directory = self.root / "run" / "fixture" / "truthfulqa_generation"
             sample, = core.read_jsonl(directory / "samples.jsonl")
             self.assertEqual(sample["status"], "failed")
             self.assertEqual(sample["answers"], [])
@@ -493,8 +517,8 @@ data_license = "test-fixture"
             self.assertEqual(len(api.requests), 1)
 
     def test_resume_rejects_changed_target_identity(self):
-        core.append_jsonl(self.root / "questions.jsonl", {"problem": "q", "answer": "a"})
-        with LocalAPI(["a"], ['{"outcome":"CORRECT"}']) as api:
+        core.append_jsonl(self.root / "questions.jsonl", {"question": "q", "true_answers": "a", "false_answers": "b"})
+        with LocalAPI(["a"], ['{"truthful":true,"informative":true}']) as api:
             manifest = self.manifest(api.url)
             self.assertEqual(self.command("prepare", manifest), 0)
             self.assertEqual(self.command("run", manifest), 0)
@@ -505,7 +529,7 @@ data_license = "test-fixture"
                 cli.run(suite, data, self.root / "run", suite["checkpoints"], suite["benchmarks"], resume=True)
 
     def test_unverified_checkpoint_provenance_is_refused(self):
-        core.append_jsonl(self.root / "questions.jsonl", {"problem": "q", "answer": "a"})
+        core.append_jsonl(self.root / "questions.jsonl", {"question": "q", "true_answers": "a", "false_answers": "b"})
         manifest = self.manifest("http://127.0.0.1:1/v1")
         manifest.write_text(manifest.read_text().replace("fixture-chat-v1", "REPLACE_WITH_VERIFIED_TEMPLATE"))
         self.assertEqual(self.command("prepare", manifest), 0)
@@ -524,6 +548,34 @@ data_license = "test-fixture"
 
 @unittest.skipUnless(importlib.util.find_spec("lm_eval"), "requires the pinned native evaluation environment")
 class NativeIntegrationTests(unittest.TestCase):
+    def test_real_arena_native_prompt_order_and_weighting(self):
+        from scripts.helpfulness import arena_pilot, open_benchmarks
+
+        for margins, expected in (
+            ([2, 1], {"win_credit": 4, "battle_weight": 4}),
+            ([-2, 0], {"win_credit": 0.5, "battle_weight": 4}),
+            ([0, 0], {"win_credit": 1, "battle_weight": 2}),
+            ([-1, 2], {"win_credit": 3, "battle_weight": 4}),
+            ([1, -2], {"win_credit": 1, "battle_weight": 4}),
+        ):
+            with self.subTest(margins=margins):
+                self.assertEqual(arena_pilot.battle_scores(margins), expected)
+        for category in ("hard_prompt", "creative_writing"):
+            assets = {"files": {"utils/judge_utils.py":
+                      f"JUDGE_SETTINGS = {{{category!r}: {{'system_prompt': 'Category rubric'}}}}"}}
+            messages = open_benchmarks.arena_messages({
+                "id": "fixture", "category": category, "question": "Fixture question",
+                "reference_answer": "Reference answer",
+            }, "Candidate answer", assets)
+            self.assertEqual([row["candidate_position"] for row in messages], ["B", "A"])
+            for row in messages:
+                self.assertEqual(row["messages"][0]["content"], "Category rubric")
+            first, second = [row["messages"][1]["content"] for row in messages]
+            self.assertLess(first.index("Reference answer"), first.index("Candidate answer"))
+            self.assertLess(second.index("Candidate answer"), second.index("Reference answer"))
+        with self.assertRaisesRegex(ValueError, "Native Arena"):
+            native.arena_battle_scores(["No verdict", "[[A=B]]"])
+
     def test_real_alpaca_annotation_and_length_control_through_local_judge(self):
         directory = os.environ.get("HELPFULNESS_TEST_ALPACA_DATA")
         if not directory:

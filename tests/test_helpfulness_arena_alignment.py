@@ -7,11 +7,15 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from scripts.helpfulness import arena_alignment as alignment
+from scripts.helpfulness import arena_alignment as alignment, native
 from scripts.helpfulness.teacher_smoke import FAILURE_FLAGS
 
 
 class ArenaAlignmentTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(native, "arena_battle_scores",
+                                       return_value={"win_credit": 1, "battle_weight": 2}))
+
     def test_structured_strength_requires_a_demonstrated_major_gap(self):
         value = {
             "a_assessment": "Correct computation with a minor omission.",

@@ -143,6 +143,8 @@ def binding(args, manifest, selected):
              "checkpoint": str(args.checkpoint), "max_tokens": args.max_tokens,
              "max_model_len": args.max_model_len, "seed": 1234,
              "evaluator_commit": manifest["evaluator_commit"]}
+    if args.benchmark == "arena_hard_v2":
+        value["arena_scoring_harness_revision"] = native.harness_pin()
     if args.action == "generate":
         if args.model != manifest["target_model"] or str(args.checkpoint) != manifest["checkpoint"]:
             raise ValueError("Target differs from the approved checkpoint/model")

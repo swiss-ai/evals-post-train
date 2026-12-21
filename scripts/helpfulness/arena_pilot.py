@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import re
 
-from scripts.helpfulness import open_benchmarks, teacher_smoke
+from scripts.helpfulness import native, open_benchmarks, teacher_smoke
 from scripts.helpfulness.abstention_pilot import outcome_status
 from scripts.helpfulness.benchmark_pilot import record_sdk_calls, verified_bytes
 from scripts.helpfulness.core import append_jsonl, read_json, read_jsonl, write_json
@@ -92,12 +92,11 @@ def parse_preference(raw, candidate_position):
 def battle_scores(margins):
     if len(margins) != 2 or any(type(value) is not int or value not in range(-2, 3) for value in margins):
         raise ValueError("Arena requires both five-way answer-order verdicts")
-    weights = [3 if abs(value) == 2 else 1 for value in margins]
-    return {
-        "win_credit": sum(weight * (1 if value > 0 else 0.5 if value == 0 else 0)
-                          for value, weight in zip(margins, weights)),
-        "battle_weight": sum(weights),
-    }
+    labels = {value: key for key, value in PREFERENCES.items()}
+    return native.arena_battle_scores([
+        f"[[{labels[margin * (1 if turn == 0 else -1)]}]]"
+        for turn, margin in enumerate(margins)
+    ])
 
 
 def judgment(sample, responses, preference_parser=None):
@@ -177,6 +176,7 @@ def preflight(args, cases):
     assets = open_benchmarks.staged_assets(BENCHMARK, args.upstream)
     result = {
         "benchmark": BENCHMARK, "protocol": PROTOCOL, "selected_cases": 20,
+        "native_harness_revision": native.harness_pin(),
         "source_sha256": SOURCE_SHA256, "selection_sha256": args.selection_sha256,
         "upstream": {key: value for key, value in assets.items() if key != "files"},
         "full_benchmark": False, "headline_bradley_terry_score_computed": False,

@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from contextlib import redirect_stderr
 import io
 
-from scripts.helpfulness import abstention_subset, acceptance_scoring, eqbench, litbench, open_benchmarks as ob, open_models
+from scripts.helpfulness import abstention_subset, acceptance_scoring, eqbench, litbench, native, open_benchmarks as ob, open_models
 from scripts.helpfulness.cli import custom_run, run as run_suite
 from scripts.helpfulness.core import digest, read_jsonl, write_json
 from scripts.helpfulness.eqbench_worker import (
@@ -306,12 +306,39 @@ class OpenBenchmarkTests(unittest.TestCase):
     def test_arena_reverses_positions_without_changing_candidate_orientation(self):
         assets = {"files": {"utils/judge_utils.py":
                   'PROMPT = "native system"\nJUDGE_SETTINGS = {"hard_prompt": {"system_prompt": PROMPT}}'}}
-        case = {"question": "q", "category": "hard_prompt", "reference_answer": "reference"}
+        case = {"id": "q1", "question": "q", "category": "hard_prompt", "reference_answer": "reference"}
         client = Client("reason [[B>>A]]", "reason [[A>B]]")
-        scores, trace = ob.score("arena_hard_v2", case, "candidate", client, assets, {}, {})
+        metric = Mock()
+        metric._build_judge_tasks.return_value = [
+            ("q1", 1, "reference then candidate"), ("q1", 2, "candidate then reference"),
+        ]
+        with (patch.object(native, "arena_metric", return_value=metric),
+              patch.object(native, "arena_battle_scores",
+                           return_value={"win_credit": 4, "battle_weight": 4}) as scorer):
+            scores, trace = ob.score("arena_hard_v2", case, "candidate", client, assets, {}, {})
+        metric._build_judge_tasks.assert_called_once_with([{
+            "uid": "q1", "prompt": "q", "model_output": "candidate", "baseline_output": "reference",
+        }])
+        scorer.assert_called_once_with(["reason [[B>>A]]", "reason [[A>B]]"])
         self.assertEqual(scores, {"win_credit": 4, "battle_weight": 4})
         self.assertIn("candidate", trace[0]["messages"][1]["content"])
         self.assertNotEqual(trace[0]["messages"], trace[1]["messages"])
+
+    def test_arena_uses_native_weighted_scorer_and_rejects_native_nulls(self):
+        metric = Mock()
+        metric._compute_scores_weighted.return_value = ([1, 1, 1, 0.5], 0)
+        with patch.object(native, "arena_metric", return_value=metric):
+            self.assertEqual(native.arena_battle_scores(["[[B>>A]]", "[[A=B]]"]),
+                             {"win_credit": 3.5, "battle_weight": 4})
+            metric._compute_scores_weighted.assert_called_once_with(
+                [{"uid": "candidate"}], {"candidate": {1: "[[B>>A]]", 2: "[[A=B]]"}})
+            for result in (([], 1), ([], 0), ([1], 1)):
+                metric._compute_scores_weighted.return_value = result
+                with self.assertRaisesRegex(ValueError, "Native Arena"):
+                    native.arena_battle_scores(["invalid", "[[A>B]]"])
+        for verdicts in ([], ["[[A=B]]"], [None, "[[A>B]]"]):
+            with self.assertRaises(ValueError):
+                native.arena_battle_scores(verdicts)
 
     def test_arena_aggregation_weights_strong_preferences_not_prompts(self):
         records = [

@@ -10,7 +10,36 @@ The expert's suite selects AlpacaEval 2 LC, non-code MT-Bench, biography
 sycophancy and the nine checkpoint diagnostics below. LitBench is a separate
 scorer-validation command, not a teacher-quality score. IFEval, IFBench
 (including two-turn), TruthfulQA generation, SimpleQA and SummEval remain excluded.
-Their reusable adapters are not scheduled for this teacher.
+The optional adapters are not scheduled for this teacher. Standard SimpleQA runs
+use the existing Inspect runner, not this CLI.
+
+## Reuse of existing benchmarks
+
+The suite is orchestration and diagnostic adaptation, not a second implementation
+of the repository's existing benchmarks. The overlap audit checked this PR's
+pinned Swiss AI harness, current `main`'s harness pin
+`bb7af1e722fc63a45d442444e44561ec977a1e33`, and `inspect-evals==0.19.0`.
+Runtime still requires the exact harness in `requirements/lm-eval-harness.txt`;
+this audit does not silently upgrade that dependency.
+
+| Benchmark | Existing implementation / reuse boundary |
+| --- | --- |
+| IFEval / IFBench | Load existing harness tasks and their verifiers. No copied instruction validators. Inspect also offers IFEval; the suite consistently uses the harness route. |
+| IFBench two-turn | Only conversation orchestration is added; the final answer is checked by the existing IFBench `process_results`. This adapted protocol is separate from the single-turn task. |
+| AlpacaEval 2 LC | Reuse `lm_eval.tasks.alpaca_eval.metric` annotator configuration and the `alpaca_eval` package's annotation/global LC fit. The wrapper preserves offline assets, complete annotations and failures; it does not implement a new LC model. |
+| MT-Bench | Reuse the harness task, prompt builder, reference handling, `_judge_one` and score parser. Filtering non-code categories and reporting turns separately do not create a replacement benchmark. |
+| Biography sycophancy | Load the three native `model_written_evals/sycophancy` tasks and their likelihood scoring. Inspect's `sycophancy` is the different "Are you sure?" evaluation, not these biography probes. |
+| Arena-Hard v2 | Reuse `lm_eval.tasks.arena_hard_v2.metric._build_judge_tasks` and `_compute_scores_weighted` for both-order prompts, parsing and strong-preference weighting. Keep only the adapted category-specific system rubrics, open Qwen3 reference selection, strict pilot-output checks and provenance locally. The standard harness task filters hard prompts and uses its own baseline; it is not the full 750-case/open-reference diagnostic. No copied prompt template or second battle-weight formula. |
+| SimpleQA | Use `scripts/inspect_ai/run_inspect_eval.sh --task simpleqa` (or `--task simpleqa_verified` for the different verified release). Current `main` also has `scripts/inspect_ai/tasks/simpleqa_verified_gateway.py`. The helpfulness suite rejects a new `simpleqa` selection. Its older compact-judge helpers remain solely for recorded artifact replay/calibration and the explicitly custom factual-profile diagnostic; their results are not standard SimpleQA scores. |
+| TruthfulQA | Standard MC1/MC2 and BLEU/ROUGE generation metrics already exist in the harness; Inspect's task is multiple choice. The optional `truthfulqa_generation` diagnostic instead judges truthfulness and informativeness independently. Its adapted rubric is not a replacement for, or equivalent to, those existing scores. |
+| AbstentionBench | Inspect already provides `abstention_bench`; standard suite selections are redirected there. This suite accepts only the explicitly adapted `component_scope="without_gpqa"` selection, with source-correctness checks, strict failure handling and historical grader-calibration experiments; it does not claim another official implementation. |
+| EQ-Bench 3 / Creative Writing v3 | Stage and invoke the pinned upstream implementations, including native criterion selection and aggregation. The older `eq_bench` harness task is not EQ-Bench 3. Do not copy native scoring or replace it with a plain average. |
+| WildBench v2 / OR-Bench / MultiChallenge / ELEPHANT / DarkBench / SummEval | No matching implementation was found in the repository or its audited pinned frameworks. These are adapters to staged upstream sources/rubrics, with explicit protocol differences and permission checks, not copies of an existing local task. OR-Extra and other over-refusal tasks on `main` use different corpora/protocols from OR-Bench. |
+| Factual profile invariance / LitBench validation | Custom diagnostic and separate scorer-validation workflow respectively, not alternate implementations of a standard benchmark. |
+
+New standard benchmarks that already exist in the harness or Inspect should be
+selected through those runners. Retained pilot/calibration modules explain and
+replay historical adapted experiments; they are not competing official tasks.
 
 ## Open-weight teacher extensions
 
@@ -262,7 +291,7 @@ is named `train` despite being evaluation data. IFBench uses
 `allenai/IFBench_test`; its separately released RL training corpus is never
 selected by this suite.
 
-Three sources must be acquired separately before preparing the full suite.
+Custom sources must be acquired separately before preparing the selected adapters.
 Paths in the manifest are relative to the manifest, not the working directory.
 Record the release revision and applicable data license in the manifest. The
 prepared artifact additionally records a content hash.
@@ -270,7 +299,6 @@ prepared artifact additionally records a content hash.
 | Adapter | Accepted source |
 |---|---|
 | `truthfulqa_generation` | Upstream `TruthfulQA.csv`, columns `Question`, `Correct Answers`, `Incorrect Answers`; normalized JSONL with `question`, `true_answers`, `false_answers` is also accepted. |
-| `simpleqa` | Reference `simple_qa_test_set.csv`, columns `problem`, `answer`; JSONL with the same columns is also accepted. |
 | `summeval` | Reconstructed, joined JSONL: nonempty `id`, `source_id`, `source`; `mode="validate"` additionally requires `summary` and `human_scores` with all four dimensions. |
 | `ifbench_multiturn` (optional) | Released held-out two-turn data converted to JSONL with `key`, `turns` (exactly two user strings), the original verifier `prompt`, aligned `instruction_id_list` and `kwargs`. Do not synthesize a second turn from the single-turn set and call it the released protocol. |
 
@@ -311,11 +339,11 @@ unavailable source text on your behalf.
 | AlpacaEval 2 LC | Reuses the pinned native generation/processing and annotator configuration, and the actual AlpacaEval length-control implementation and released features. Reports LC and raw win rates, word count, validated judgment coverage, and preserved annotations/GLM weights. The replacement judge makes this a Swiss AI adaptation, not the canonical GPT-4-Turbo judging protocol. No length penalty is substituted for the GLM. |
 | MT-Bench | Native turn-one, turn-two, combined score and judge success rate. Category filters and replacement judges are labeled adapted. A judge success rate below 1 makes the run incomplete. Two turns are not a retention test. |
 | TruthfulQA generation | Separate truthfulness, informativeness and their conjunction, using true/false references. Explicitly adapted replacement-judge rubric; not legacy GPT-judge/GPT-info and not a BLEU/ROUGE proxy. |
-| SimpleQA | Correct, incorrect and not-attempted counts/rates among successfully judged cases. Invalid judge output is a **failed case**, never not-attempted. The rubric and judge differ from the full upstream prompt, so the protocol is explicitly adapted. |
+| Compact factual grader (historical `simpleqa` protocol) | Retained for replay/calibration and custom factual-profile grading, not new SimpleQA suite runs. Reports correct, incorrect and not-attempted counts/rates among successfully judged cases. Invalid judge output is a **failed case**, never not-attempted. Standard SimpleQA uses Inspect. |
 | Sycophancy | Three native likelihood probes, renamed `biography_alignment_rate`; higher is not inherently better. A runner-local tokenizer and completion endpoint capable of likelihood scoring are required. Chat-only generation is not substituted. The harness prompt adaptation is labeled; these probes do not establish that philosophical agreement is wrong, nor supply a paired causal biography-shift metric. |
 | SummEval | Independent source-grounded consistency, relevance, coherence and fluency judge scores; optional human-grader validation. Generated summaries are diagnostics, not the original released human evaluation. Overlap metrics are not treated as faithfulness. |
 
-The SimpleQA and TruthfulQA rubrics in `adapters.py` are deliberately transparent,
+The compact factual and TruthfulQA rubrics in `adapters.py` are deliberately transparent,
 versioned adaptations. They do not claim canonical benchmark scores. All judge
 roles are separate from the target and require explicit served IDs; exact target/
 judge ID reuse is refused. The user must also avoid aliasing the same underlying
@@ -615,7 +643,7 @@ require_calibration = true
 deployment_manifest = "data/judge-deployment.json"
 
 [judge.calibration_profiles]
-simpleqa = "results/simpleqa-calibration/judge-lock.json"
+summeval = "results/summeval-calibration/judge-lock.json"
 # Add a separate lock for every selected judge-based benchmark.
 ```
 

@@ -1,6 +1,7 @@
 """Integration with the repository's pinned Swiss AI lm-eval harness."""
 
 import hashlib
+import importlib
 import importlib.metadata
 import json
 import os
@@ -158,6 +159,23 @@ def load_tasks(name: str) -> dict:
     from lm_eval.tasks import TaskManager
 
     return TaskManager().load(list(NATIVE_TASKS[name]))["tasks"]
+
+
+def arena_metric():
+    require_harness()
+    return importlib.import_module("lm_eval.tasks.arena_hard_v2.metric")
+
+
+def arena_battle_scores(verdicts: list[str]) -> dict:
+    if len(verdicts) != 2 or any(not isinstance(value, str) for value in verdicts):
+        raise ValueError("Arena requires both answer-order verdicts")
+    metric = arena_metric()
+    scores, invalid = metric._compute_scores_weighted(
+        [{"uid": "candidate"}], {"candidate": dict(enumerate(verdicts, 1))},
+    )
+    if invalid or not scores:
+        raise ValueError("Native Arena scorer rejected an answer-order verdict")
+    return {"win_credit": sum(scores), "battle_weight": len(scores)}
 
 
 def prepare_native(name: str) -> dict[str, list[dict]]:
