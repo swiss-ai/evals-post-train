@@ -26,6 +26,7 @@ from scripts.results.eval_export.launch_export import export_launches
 from tests.test_eee_launch_export import (
     bfcl_summary,
     evalscope_summary,
+    gdpval_result,
     harbor_summary,
     launch,
     lmms_summary,
@@ -164,6 +165,10 @@ class OfficialEeeValidationTest(unittest.TestCase):
             launch(inspect_dir, "inspect", "pubmedqa")
             (inspect_dir / "2026-12-01_pubmedqa.eval").write_bytes(b"stub")
 
+            gdpval_dir = results / "gdpval/gdpval_aa_v2"
+            launch(gdpval_dir, "gdpval", "gdpval_aa_v2")
+            write(gdpval_dir / "gdpval_result.json", gdpval_result())
+
             with mock.patch.dict(sys.modules, _fake_inspect_module()):
                 out_dir, exported, left_out = export_launches(run_dir, "swiss-ai/Chonk")
 
@@ -173,6 +178,7 @@ class OfficialEeeValidationTest(unittest.TestCase):
                 [
                     "bfcl/bfcl_v3",
                     "evalscope/swe_bench",
+                    "gdpval/gdpval_aa_v2",
                     "harbor/swe_bench_openhands",
                     "inspect/pubmedqa",
                     "lm_eval/ifbench_think",
@@ -182,7 +188,7 @@ class OfficialEeeValidationTest(unittest.TestCase):
             )
             self.assertEqual(validate_export(out_dir), [])
             count, issues = official_validate(out_dir, validator=_validator_bin())
-            self.assertEqual(count, 7)
+            self.assertEqual(count, 8)
             self.assertEqual(issues, [])
 
     def test_official_validator_rejects_invalid_record(self):

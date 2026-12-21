@@ -75,6 +75,51 @@ def lmms_summary(task: str, limit: str = "none", score: float = 0.5) -> dict:
             "settings": {"limit": limit, "lmms_eval_commit": "a065000"}}
 
 
+def gdpval_result(
+    *,
+    status: str = "succeeded",
+    limit=None,
+    task_ids=None,
+    n_tasks: int = 220,
+    n_generation_errors: int = 0,
+    n_graded: int = 220,
+    wins: int = 88,
+    ties: int = 22,
+    losses: int = 110,
+    unparsed: int = 0,
+    graded: bool = True,
+) -> dict:
+    results = None
+    if graded:
+        metrics = {
+            "n_tasks": n_tasks,
+            "n_generation_errors": n_generation_errors,
+            "n_graded": n_graded,
+        }
+        if n_graded > 0:
+            metrics.update({
+                "win_rate": wins / n_graded,
+                "win_or_tie_rate": (wins + ties) / n_graded,
+                "unparsed_rate": unparsed / n_graded,
+                "wins": wins,
+                "ties": ties,
+                "losses": losses,
+                "unparsed": unparsed,
+            })
+        results = {"gdpval-aa-v2": metrics}
+    return {
+        "status": status,
+        "duration_seconds": 120.5,
+        "limit": limit,
+        "task_ids": task_ids,
+        "sandbox_backend": "opensandbox",
+        "judge": "openai_compat/google/gemma-4-31B-it",
+        "stirrup_version": "0.1.0",
+        "results": results,
+        "samples": [],
+    }
+
+
 class LaunchSettingsTest(unittest.TestCase):
     def test_saves_the_command_line_without_secrets_and_the_result_env(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -360,6 +405,42 @@ class LaunchExportTest(unittest.TestCase):
         self.assertEqual(results["without_web_search/irrelevance"]["score"], 0.2)
         self.assertEqual(results["irrelevance"], {"score": 0.7, "uncertainty": {"num_samples": 10}})
         self.assertNotIn("uncertainty", results["overall"])
+
+    def test_gdpval_exports_complete_graded_run_and_refuses_incomplete_or_subset_runs(self):
+        out_dir = self.results / "gdpval/gdpval_aa_v2"
+        launch(out_dir, "gdpval", "gdpval_aa_v2", "--sandbox-backend", "opensandbox")
+        write(out_dir / "gdpval_result.json", gdpval_result())
+        exported, left_out = self.export()
+        self.assertEqual((exported, left_out), (["gdpval/gdpval_aa_v2"], {}))
+        record = self.record("gdpval/gdpval_aa_v2")
+        self.assertEqual(record["eval_library"]["name"], "stirrup")
+        self.assertEqual(record["eval_library"]["version"], "0.1.0")
+        self.assertEqual(record["eval_library"]["additional_details"]["sandbox_backend"], "opensandbox")
+        self.assertEqual(record["eval_library"]["additional_details"]["judge"], "openai_compat/google/gemma-4-31B-it")
+        by_metric = {r["metric_config"]["metric_name"]: r for r in record["evaluation_results"]}
+        self.assertAlmostEqual(by_metric["win_rate"]["score_details"]["score"], 0.4)
+        self.assertAlmostEqual(by_metric["win_or_tie_rate"]["score_details"]["score"], 0.5)
+        self.assertEqual(by_metric["win_rate"]["score_details"]["uncertainty"], {"num_samples": 220})
+        self.assertFalse(by_metric["win_rate"]["metric_config"]["lower_is_better"])
+        self.assertTrue(by_metric["unparsed_rate"]["metric_config"]["lower_is_better"])
+
+        # Each incomplete / subset / ungraded variant must be left out with a clear reason.
+        cases = (
+            ("limit", gdpval_result(limit=5), "--limit"),
+            ("task_ids", gdpval_result(task_ids=["t1"]), "--task-ids"),
+            ("ungraded", gdpval_result(graded=False), "ungraded"),
+            ("gen_errors", gdpval_result(n_generation_errors=2, n_graded=218, losses=108), "failed to generate"),
+            ("unparsed", gdpval_result(unparsed=3, losses=107), "unparsed"),
+        )
+        for label, payload, expected_msg in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp) / "run"
+                task_dir = run_dir / "results/gdpval/gdpval_aa_v2"
+                launch(task_dir, "gdpval", "gdpval_aa_v2")
+                write(task_dir / "gdpval_result.json", payload)
+                _, exp, lo = export_launches(run_dir, "swiss-ai/Chonk")
+                self.assertEqual(exp, [], label)
+                self.assertIn(expected_msg, lo["gdpval/gdpval_aa_v2"], label)
 
 
 class OneLaunchExportTest(unittest.TestCase):

@@ -226,7 +226,7 @@
       },
       "metric": {
         "label": "win_rate",
-        "key": "win_rate"
+        "key": "gdpval_aa_v2/win_rate"
       },
       "flags": [
         "--sandbox-backend",

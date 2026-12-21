@@ -299,8 +299,54 @@ def _inspect(out_dir: Path, task: str):
     return path, "inspect_ai", version, values, log.results.completed_samples, counts
 
 
+def _gdpval(out_dir: Path, task: str):
+    path = _newest(out_dir.glob("gdpval_result.json"), "gdpval_result.json")
+    data = exporter._read_json(path)
+    if data.get("limit") is not None:
+        raise ExportError("a --limit run")
+    if data.get("task_ids"):
+        raise ExportError("a --task-ids subset run")
+    if data.get("status") != "succeeded":
+        raise ExportError(f"{path.name} ended with status {data.get('status')}")
+    results = data.get("results")
+    if not isinstance(results, dict) or "gdpval-aa-v2" not in results:
+        raise ExportError("ungraded run: no judge configured")
+    stats = results["gdpval-aa-v2"]
+    n_tasks = int(stats.get("n_tasks", 0))
+    n_gen_errors = int(stats.get("n_generation_errors", 0))
+    n_graded = int(stats.get("n_graded", 0))
+    unparsed = int(stats.get("unparsed", 0))
+    if n_tasks < 1:
+        raise ExportError(f"{path.name} has no tasks")
+    if n_gen_errors > 0:
+        raise ExportError(f"incomplete: {n_gen_errors} of {n_tasks} tasks failed to generate")
+    if n_graded < n_tasks:
+        raise ExportError(f"incomplete: {n_graded} of {n_tasks} tasks graded")
+    if unparsed > 0:
+        raise ExportError(f"incomplete: {unparsed} unparsed judge verdicts")
+    ties = int(stats.get("ties", 0))
+    losses = int(stats.get("losses", 0))
+    wins = int(stats["wins"]) if "wins" in stats else max(0, n_graded - ties - losses - unparsed)
+    values = {
+        "win_rate": float(stats["win_rate"]),
+        "win_or_tie_rate": float(stats["win_or_tie_rate"]),
+        "unparsed_rate": float(stats["unparsed_rate"]) if "unparsed_rate" in stats else (unparsed / n_graded),
+    }
+    counts = {
+        "n_tasks": n_tasks,
+        "n_graded": n_graded,
+        "wins": wins,
+        "ties": ties,
+        "losses": losses,
+        "unparsed": unparsed,
+        "sandbox_backend": data.get("sandbox_backend"),
+        "judge": data.get("judge"),
+    }
+    return path, "stirrup", data.get("stirrup_version"), values, n_graded, counts
+
+
 READERS = {"harbor": _harbor, "bfcl": _bfcl, "tau2": _tau2, "inspect": _inspect, "evalscope": _evalscope,
-           "lmms_eval": _lmms_eval}
+           "lmms_eval": _lmms_eval, "gdpval": _gdpval}
 
 
 def _record(task: str, framework: str, found, details: dict, model_id: str, model_name: str,
