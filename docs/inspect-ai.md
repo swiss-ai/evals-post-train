@@ -128,14 +128,22 @@ scripts/inspect_ai/run_inspect_eval.sh --task gdpval \
   --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
   --limit 1
 
-# AA-Omniscience (scripts/inspect_ai/tasks/aa_omniscience.py; full
-# path, used as-is; see the module docstring for why it's a from-scratch task). Needs a
-# "grader" role for its judge model, like tau2's "user" role. Artificial Analysis's protocol
-# uses a fixed external judge (GPT-5.6 Luna); the model under test grading itself works
-# (verified) but is not AAII-comparable:
+# AA-Omniscience v1.1 (scripts/inspect_ai/tasks/aa_omniscience.py; pinned 300-question public
+# v1.1 slice with verbatim Apache-2.0 AA answerer and grader prompts, inline reasoning stripping,
+# and strict omniscience_accuracy + non_hallucination_rate; pass -T dataset_version=v1 for the
+# legacy 600-question v1.0 set). Needs a separate "grader" model role:
 scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/aa_omniscience.py \
   --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
   --model-role grader=openai-api/swissai/CSCS-Inference/swiss-ai/Apertus-v1.5-8B --limit 5
+
+# HLE-Diamond (scripts/inspect_ai/tasks/hle_diamond.py; pinned cais/hle-diamond, gated on HF so
+# HF_TOKEN is required). Defaults to text-only questions (-T include_multi_modal=false, 728 of
+# 1,000), official centerforaisafety/hle prompts, and JSON-parsed judge output (pass
+# -T use_response_schema=true for strict JSON-schema decoding on servers that support it, or
+# -T include_multi_modal=true for all 1,000 questions including images):
+scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/hle_diamond.py \
+  --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
+  --model-role grader=openai-api/swissai/Qwen/Qwen3-32B --limit 5
 
 # BrowseComp on the live web (scripts/inspect_ai/tasks/browsecomp_search.py; see "BrowseComp" below).
 # It needs TAVILY_API_KEY and a "grader" role, Qwen3-32B, and the model arguments of BrowseComp-Plus:
@@ -329,18 +337,19 @@ scripts/inspect_ai/run_inspect_eval.sh --task scicode --sandbox opensandbox \
 
 ## Standalone GDPval-AA v2 runner (`scripts/custom/run_gdpval.sh`)
 
-The GDPval-AA v2 runner is a standalone script rather than an Inspect AI task: it does not go through `run_inspect_eval.sh` or `inspect_evals`. The `inspect_evals` port of GDPval above is an independent, narrower implementation, not the same code, and does not necessarily match Artificial Analysis's real protocol values. tau2-bench has its own runner, [custom tau2](custom-tau2.md). Terminal-Bench with Artificial Analysis's protocol runs through the [Harbor runner](harbor.md): `--benchmark terminal_bench_2_1 --attempts 3`.
+The GDPval-AA v2 runner is a standalone script rather than an Inspect AI task: it does not go through `run_inspect_eval.sh` or `inspect_evals`. The `inspect_evals` port of GDPval above is an independent, narrower implementation, not the same code, and does not necessarily match Artificial Analysis's real protocol values. tau2-bench has its own runner, [custom tau2](custom-tau2.md). Terminal-Bench with Artificial Analysis's protocol runs through the [Harbor runner](harbor.md): `--benchmark terminal_bench_2_1 --attempts 3` (or `terminal_bench_4` / `terminal_bench_science` for AAII v5.0).
 
-The script runs from its own locked venv (`requirements/gdpval-runtime.lock`): the prebuilt image's (`containers/Dockerfile.eval`, `EVAL_PREBUILT_ENV=1`), which installs nothing, or elsewhere the lock's cached venv (`scripts/common/locked_venv.sh`, as `run_inspect_eval.sh` does). It takes `--model`/`--api-base-url` like `run_inspect_eval.sh` (falling back to `CSCS_SERVING_API` for the serving key), bakes in Artificial Analysis's protocol defaults, and writes results to a local scratch dir. See its `--help` for all options.
+The script runs from its own locked venv (`requirements/gdpval-runtime.lock`): the prebuilt image's (`containers/Dockerfile.eval`, `EVAL_PREBUILT_ENV=1`), which installs nothing, or elsewhere the lock's cached venv (`scripts/common/locked_venv.sh`, as `run_inspect_eval.sh` does). It takes `--model`/`--api-base-url` like `run_inspect_eval.sh` (falling back to `CSCS_SERVING_API` for the serving key), bakes in Artificial Analysis's protocol defaults, and writes results to `--out-dir` (or `<run folder>/results/gdpval/<job id>` when run via `scripts/custom/run_gdpval.sbatch` / `--artifacts-dir`, else a temp dir under `/tmp`). It is also registered as the `gdpval` framework in [suites](suites.md) (used in `configs/suites/aaii/v5.json`). See its `--help` for all options.
+
+Pairwise grading supports either a self-hosted / OpenAI-compatible judge (`--judge-base-url <url> --judge-model <model>`, using `GDPVAL_JUDGE_API_KEY`/`JUDGE_API_KEY`, CSCS gateway keys when targeting CSCS, or `"local"` for local servers without leaking `CSCS_SERVING_API`; inline reasoning tags are stripped before parsing the verdict) or the 3-provider cloud panel (`GDPVAL_JUDGE_{OPENAI,GOOGLE,ANTHROPIC}_API_KEY`). Without either (or with `--no-grade`), deliverables are still generated and written.
 
 ```bash
-# GDPval-AA v2 (Stirrup, the full 220-task openai/gdpval gold set, up to 250 turns, E2B sandbox
-# by default, needs E2B_API_KEY; pass --sandbox-backend opensandbox for a Kata microVM per task
-# on OpenSandbox (needs OPENSANDBOX_API_KEY; E2B's public code-interpreter image, pinned, so
-# the agent sees the same libraries; scripts/custom/gdpval_opensandbox.py), or
-# --sandbox-backend local for the free, non-isolated subprocess backend). Grading needs at
-# least one of GDPVAL_JUDGE_{OPENAI,GOOGLE,ANTHROPIC}_API_KEY set; ungraded deliverables are
-# still written. Smoke test, free sandbox, no grading:
+# Smoke test, free local sandbox, no grading:
 scripts/custom/run_gdpval.sh --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B \
-  --api-base-url https://api.swissai.svc.cscs.ch/v1 --sandbox-backend local --limit 1
+  --api-base-url https://api.swissai.svc.cscs.ch/v1 --sandbox-backend local --limit 1 --no-grade
+
+# OpenSandbox Kata microVMs + self-hosted OpenAI-compatible judge (e.g. on Clariden):
+sbatch scripts/custom/run_gdpval.sbatch --model <served model> \
+  --api-base-url http://<server>:8000/v1 --sandbox-backend opensandbox \
+  --judge-base-url http://<judge>:8000/v1 --judge-model google/gemma-4-31B-it
 ```

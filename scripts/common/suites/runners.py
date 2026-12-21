@@ -37,8 +37,8 @@ class Runner:
         self.parallel = parallel
 
     def argv(self, scheduling, task, rest, sbatch_flags=()):
-        """The command: the script, then the benchmark, then `rest`."""
-        benchmark = [self.task_flag, self.task_value(task)]
+        """The command: the script, then the benchmark (if named via a flag), then `rest`."""
+        benchmark = [self.task_flag, self.task_value(task)] if self.task_flag else []
         if self.sbatch:
             return ["sbatch", *scheduling["equals"], *sbatch_flags, self.script, *benchmark, *rest]
         return ["bash", self.script, *self.subcommand, *benchmark, *rest, *scheduling["flags"]]
@@ -55,6 +55,7 @@ RUNNERS = {
     "tau2": Runner("scripts/custom/run_tau2_bench.sbatch", "--domain", wandb=False, sampling_profile=True),
     "lmms_eval": Runner("scripts/lmms_eval/run_lmms_eval.sbatch", "--task", sampling_profile=True),
     "automation_bench": Runner("scripts/custom/run_automation_bench.sbatch", "--domains", sampling_profile=True),
+    "gdpval": Runner("scripts/custom/run_gdpval.sbatch", None, wandb=False),
 }
 
 
@@ -96,6 +97,10 @@ def commands(suite, models, api_base_url=None, api_model_name=None, limit=None, 
                 if not helper_url:
                     raise ValueError(f"{bench['label']} needs the endpoint of its helper model (user and judge): pass --helper-url")
                 flags = [f.replace(HELPER_URL, helper_url) for f in flags]
+            if any(JUDGE_URL in f for f in flags):
+                if not judge_url:
+                    raise ValueError(f"{bench['label']} needs the endpoint of its judge model: pass --judge-url")
+                flags = [f.replace(JUDGE_URL, judge_url) for f in flags]
             env = bench.get("env", {})
             if any(JUDGE_URL in v for v in env.values()):
                 if not judge_url:

@@ -151,7 +151,9 @@ def _evaluate_line(suite, args, servers):
             words += [flag, value]
     helper = any(HELPER_URL in flag for name in models for bench in suite["benchmarks"]
                  for flag in flags_for(suite, name, bench["task"]))
-    judge = any(JUDGE_URL in value for bench in suite["benchmarks"] for value in bench.get("env", {}).values())
+    judge = (any(JUDGE_URL in value for bench in suite["benchmarks"] for value in bench.get("env", {}).values())
+             or any(JUDGE_URL in flag for name in models for bench in suite["benchmarks"]
+                    for flag in flags_for(suite, name, bench["task"])))
     browsecomp_judge = any(BROWSECOMP_JUDGE_URL in value for bench in suite["benchmarks"] for value in bench.get("env", {}).values())
     safeguard_judge = any(SAFEGUARD_JUDGE_URL in value for bench in suite["benchmarks"] for value in bench.get("env", {}).values())
     ise_judge = any(ISE_JUDGE_URL in value for bench in suite["benchmarks"] for value in bench.get("env", {}).values())

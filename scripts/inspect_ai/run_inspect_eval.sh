@@ -204,6 +204,7 @@ if (( ${#CHECKPOINT_META_ARGS[@]} > 0 )); then
 fi
 # shellcheck source=scripts/common/secrets.sh
 source scripts/common/secrets.sh
+[[ -n "${HF_TOKEN:-}" ]] && export HF_TOKEN
 # A `gateway` judge (scripts/inspect_ai/tasks/*_gateway.py) on a CSCS gateway.
 export_endpoint_key GATEWAY_API_KEY "${GATEWAY_BASE_URL:-}"
 # A `judge` role (BrowseComp, BrowseComp-Plus) on a served judge endpoint.
