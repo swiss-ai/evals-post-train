@@ -25,8 +25,8 @@ but this was verified, not assumed.
 
 Grading model discrepancy, worth flagging rather than silently picking one:
 the AAII methodology page states GPT-5.6 Luna (medium) as the judge across
-AA's evals generally, including this one -- the same judge hle.py/
-omniscience.py already use. The dataset's OWN README, however, documents
+AA's evals generally, including this one -- the same judge HLE and
+aa_omniscience.py use. The dataset's OWN README, however, documents
 its original reference implementation's judge as "Qwen3 235B A22B 2507
 Non-reasoning". These may simply be sequential (AA's evals moved to a
 unified GPT-5.6 Luna judge policy after AA-LCR's 2025 dataset card was

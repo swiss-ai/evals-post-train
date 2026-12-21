@@ -92,7 +92,7 @@ is set (the expected case until AA grants this account access), or a batch
 is incomplete, its payload is instead written to a local JSON file next to
 the eval log for manual submission later -- same fallback shape as
 GDPval's own upload_to_hf=False default. There is no LLM-judge self-grading
-fallback here, unlike aa_lcr.py/omniscience.py/hle.py: this is a fixed
+fallback here, unlike aa_lcr.py and aa_omniscience.py: this is a fixed
 external grading service, not a model role, so there is nothing for a
 caller to substitute.
 
