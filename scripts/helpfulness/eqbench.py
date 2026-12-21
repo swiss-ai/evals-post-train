@@ -85,7 +85,10 @@ def summarize(name: str, runs: dict, expected: int, valid_case_ids: set[str] | N
         else row.get("results", {}).get("benchmark_results", {}).get("eqbench_creative_score")
     )
     maximum = 20 if name == "eqbench3" else 100
-    value = number(value, "native rubric score", 0, maximum)
+    value = (
+        number(value, "native rubric score", 0, maximum)
+        if complete and len(complete) == len(tasks) else None
+    )
     return {
         "status": "succeeded" if len(complete) == expected else "incomplete",
         "selected_cases": expected, "scored_cases": len(complete),
