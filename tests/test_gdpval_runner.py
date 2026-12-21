@@ -11,7 +11,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 def run(script, *args, **env):
     return subprocess.run(
-        ["bash", f"scripts/aaii/{script}", *args],
+        ["bash", f"scripts/custom/{script}", *args],
         cwd=REPO,
         env={"PATH": "/usr/bin:/bin", "HOME": env.pop("HOME"), **env},
         capture_output=True,

@@ -4,7 +4,7 @@
 # Exact pins: an unpinned inspect-evals silently changes benchmarks (the image
 # had 0.3.105, whose bfcl is V1 exec_simple only). 0.19.0 is the newest release
 # whose gpqa_diamond still takes epochs and whose hle takes judge_prompt and
-# graders, as scripts/aaii/ passes them.
+# graders.
 inspect-ai==0.3.283
 inspect-evals==0.19.0
 # scripts/inspect_ai/tasks/browsecomp_plus.py cuts its search snippets with the Qwen3 tokenizer
@@ -16,7 +16,7 @@ tokenizers==0.23.3
 openai
 # Required by inspect_evals/scicode's dataset loader (a Google Drive download)
 # but not declared as an inspect-evals dependency -- confirmed by a real run
-# (--task scicode, plain and scripts/aaii/-wrapped alike) failing with "Google Drive
+# (--task scicode) failing with "Google Drive
 # download requires optional dependencies. Install with: pip install gdown".
 gdown
 # inspect_evals/scicode's own scorer runtime deps (its docker-requirements.txt,

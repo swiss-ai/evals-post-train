@@ -1,7 +1,7 @@
 """CritPt (Artificial Analysis's research-level physics reasoning benchmark),
-run via `inspect eval scripts/aaii/aa_critpt.py` -- no inspect_evals implementation
+run via `inspect eval scripts/inspect_ai/tasks/aa_critpt.py` -- no inspect_evals implementation
 exists, so this is a from-scratch task, same situation as
-scripts/aaii/aa_lcr.py/aa_omniscience.py.
+scripts/inspect_ai/tasks/aa_lcr.py and aa_omniscience.py.
 
 https://artificialanalysis.ai/methodology/intelligence-benchmarking, the
 paper (arxiv.org/abs/2509.26574), and the reference implementation
@@ -92,7 +92,7 @@ is set (the expected case until AA grants this account access), or a batch
 is incomplete, its payload is instead written to a local JSON file next to
 the eval log for manual submission later -- same fallback shape as
 GDPval's own upload_to_hf=False default. There is no LLM-judge self-grading
-fallback here, unlike aa_lcr.py/omniscience.py/hle.py: this is a fixed
+fallback here, unlike aa_lcr.py and aa_omniscience.py: this is a fixed
 external grading service, not a model role, so there is nothing for a
 caller to substitute.
 

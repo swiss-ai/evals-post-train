@@ -553,7 +553,7 @@ class LaunchersCheckpointMetadataTest(unittest.TestCase):
         res = subprocess.run(
             [
                 "bash",
-                str(self.root / "scripts/aaii/run_gdpval.sh"),
+                str(self.root / "scripts/custom/run_gdpval.sh"),
                 "--model", "m",
                 "--sandbox-backend", "local",
                 "--meta", "missing_equals",

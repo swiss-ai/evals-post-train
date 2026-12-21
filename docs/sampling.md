@@ -68,7 +68,7 @@ on a thinking run prints a warning: reasoning models loop and truncate under gre
 | lmms-eval | `greedy` (multimodal benchmarks, non-thinking) | `--gen_kwargs`: temperature and top-p only; the runner refuses a profile with other samplers ([details](lmms-eval.md)) |
 | AutomationBench | none: upstream/paper default sends no temperature or top-p override unless you pass one | merged into `--extra-body` (`scripts/custom/run_automation_bench.sh`); explicit `--extra-body` overrides on top |
 
-Not covered: the GDPval runner (`scripts/aaii/run_gdpval.sh`) fixes its own `max_tokens`.
+Not covered: the GDPval runner (`scripts/custom/run_gdpval.sh`) fixes its own `max_tokens`.
 
 ## Other settings
 

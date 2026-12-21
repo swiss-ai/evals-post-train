@@ -741,7 +741,7 @@ If you need a custom task:
 If lm-eval-harness (YAML config) isn't a fit, e.g. the benchmark needs its own scorer/grading
 model, like an LLM-as-judge, rather than a built-in metric, use Inspect AI instead. If
 inspect_evals has it, pass its name (`--task <name>`); otherwise write a `@task`-decorated Python
-file and pass its path (`--task path/to/your_task.py`). `scripts/aaii/aa_omniscience.py` and
-`scripts/aaii/aa_lcr.py` are from-scratch examples with a judge-model scorer. See
+file and pass its path (`--task path/to/your_task.py`). `scripts/inspect_ai/tasks/aa_omniscience.py` and
+`scripts/inspect_ai/tasks/aa_lcr.py` are from-scratch examples with a judge-model scorer. See
 [CONTRIBUTING.md](../CONTRIBUTING.md#adding-a-benchmark-to-an-existing-framework) and
 [Inspect AI evals](inspect-ai.md#inspect-ai-evals) for the full flag reference and runnable examples.

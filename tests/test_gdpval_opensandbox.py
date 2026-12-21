@@ -1,4 +1,4 @@
-"""Offline tests for GDPval's OpenSandbox code backend (scripts/aaii/gdpval_opensandbox.py).
+"""Offline tests for GDPval's OpenSandbox code backend (scripts/custom/gdpval_opensandbox.py).
 
 Needs Stirrup (requirements/gdpval-runtime.lock); skipped where it isn't installed, as in the
 default CI job. No server: the provider's _exec is replaced.
@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover
 @unittest.skipIf(CommandResult is None, "stirrup is not installed")
 class GdpvalOpenSandboxTest(unittest.TestCase):
     def setUp(self):
-        from scripts.aaii import gdpval_opensandbox
+        from scripts.custom import gdpval_opensandbox
 
         self.m = gdpval_opensandbox
         self.provider = self.m.OpenSandboxCodeExecToolProvider()
