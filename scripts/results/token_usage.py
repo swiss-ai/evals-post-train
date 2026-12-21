@@ -65,7 +65,7 @@ def usage_from_mapping(usage: Any, *, reasoning_text: str = "") -> dict[str, flo
     if out is None:
         out = _num(_get(usage, "completion_tokens"))
     tot = _num(_get(usage, "total_tokens"))
-    if tot is None and inp is not None and out is not None:
+    if (tot is None or (tot == 0 and (inp or 0) + (out or 0) > 0)) and inp is not None and out is not None:
         tot = inp + out
     think = _num(_get(usage, "reasoning_tokens"))
     if think is None:
@@ -129,22 +129,24 @@ def _select_model_usage(model_usage: Mapping[str, Any] | None, target_model: str
             return model_usage[target_model]
         # Inspect sometimes drops or adds a provider prefix (e.g. "openai/foo" vs "foo").
         tail = target_model.split("/", 1)[-1]
+        base = target_model.rsplit("/", 1)[-1]
         matches = [
             usage
             for name, usage in model_usage.items()
-            if name == tail or name.endswith("/" + tail) or target_model.endswith("/" + name)
+            if name == tail
+            or name.endswith("/" + tail)
+            or target_model.endswith("/" + name)
+            or name.rsplit("/", 1)[-1] == base
         ]
         if len(matches) == 1:
             return matches[0]
+        return None
     if len(model_usage) == 1:
-        # Single model recorded in a run with no separate judge: safe to use even if aliases differ.
         return next(iter(model_usage.values()))
     return None
 
 
-def _inspect_sample_reasoning_text(sample: Any) -> str:
-    output = _get(sample, "output")
-    message = _get(output, "message")
+def _message_reasoning_text(message: Any) -> str:
     content = _get(message, "content")
     if isinstance(content, list):
         parts = [
@@ -154,6 +156,21 @@ def _inspect_sample_reasoning_text(sample: Any) -> str:
         ]
         return "".join(p for p in parts if isinstance(p, str))
     return ""
+
+
+def _inspect_sample_reasoning_text(sample: Any) -> str:
+    parts = []
+    for msg in _get(sample, "messages") or []:
+        if _get(msg, "role") == "assistant":
+            text = _message_reasoning_text(msg)
+            if text:
+                parts.append(text)
+    if not parts:
+        output = _get(sample, "output")
+        text = _message_reasoning_text(_get(output, "message"))
+        if text:
+            parts.append(text)
+    return "".join(parts)
 
 
 def inspect_log_usage(log: Any) -> dict[str, float]:
@@ -251,13 +268,19 @@ def _harbor_trajectory_reasoning_tokens(traj: Mapping[str, Any]) -> float | None
 
 
 def evalscope_sample_usage(record: Mapping[str, Any]) -> dict[str, float]:
-    """Token usage for one EvalScope review record."""
-    trace_usage = (record.get("agent_trace") or {}).get("total_usage")
+    """Token usage for one EvalScope review or prediction record."""
+    trace = record.get("agent_trace") or {}
+    trace_usage = trace.get("total_usage")
     output = record.get("model_output") or {}
     output_usage = output.get("usage")
     choices = output.get("choices") or []
     msg = (choices[0].get("message") or {}) if choices and isinstance(choices[0], Mapping) else {}
     reasoning_text = msg.get("reasoning") or msg.get("reasoning_content") or ""
+    if not reasoning_text and isinstance(trace.get("events"), list):
+        for ev in trace["events"]:
+            if isinstance(ev, Mapping) and (ev.get("reasoning") or ev.get("reasoning_content")):
+                reasoning_text = str(ev.get("reasoning") or ev.get("reasoning_content"))
+                break
     return usage_from_mapping(trace_usage or output_usage, reasoning_text=reasoning_text)
 
 
@@ -278,6 +301,7 @@ def bfcl_entry_usage(entry: Mapping[str, Any]) -> dict[str, float]:
 def tau2_simulation_usage(sim: Mapping[str, Any]) -> dict[str, float]:
     """Cumulative assistant-only token usage across one tau2 simulation's messages."""
     totals: dict[str, float] = {}
+    missing_thinking = False
     for msg in sim.get("messages") or []:
         if not isinstance(msg, Mapping) or msg.get("role") != "assistant":
             continue
@@ -288,8 +312,12 @@ def tau2_simulation_usage(sim: Mapping[str, Any]) -> dict[str, float]:
             continue
         reasoning_text = msg.get("reasoning") or msg.get("reasoning_content") or ""
         parsed = usage_from_mapping(raw, reasoning_text=reasoning_text)
+        if "thinking_tokens" not in parsed and reasoning_text:
+            missing_thinking = True
         for key, value in parsed.items():
             totals[key] = totals.get(key, 0.0) + value
+    if missing_thinking:
+        totals.pop("thinking_tokens", None)
     return totals
 
 

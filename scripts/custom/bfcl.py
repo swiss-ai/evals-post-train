@@ -294,6 +294,8 @@ def token_usage(result_dir: Path, registry: str) -> dict[str, float]:
 
     usages = []
     for path in sorted(result_dir.glob(f"{registry}/**/*_result.json")):
+        if path.name.endswith("_prereq_result.json"):
+            continue
         for line in path.read_text().splitlines():
             try:
                 entry = json.loads(line)

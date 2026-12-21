@@ -106,6 +106,37 @@ class TokenUsageUnitTest(unittest.TestCase):
             inspect_log_usage(eval_log),
             {"avg_thinking_tokens": 60.0, "avg_output_tokens": 80.0, "avg_total_tokens": 230.0},
         )
+        # Never attribute an unrelated judge's usage when target model had no entries.
+        judge_only = SimpleNamespace(
+            eval=SimpleNamespace(model="openai/swiss-ai/Apertus-2"),
+            results=SimpleNamespace(completed_samples=1, total_samples=1),
+            samples=None,
+            stats=SimpleNamespace(
+                model_usage={
+                    "openai/gpt-5.6-luna": SimpleNamespace(
+                        input_tokens=5000, output_tokens=500, total_tokens=5500, reasoning_tokens=400
+                    )
+                }
+            ),
+        )
+        self.assertEqual(inspect_log_usage(judge_only), {})
+        # Multi-turn sample where reasoning occurred on an earlier turn drops bogus 0.
+        mt_log = SimpleNamespace(
+            eval=SimpleNamespace(model="m"),
+            results=SimpleNamespace(completed_samples=1, total_samples=1),
+            samples=[
+                SimpleNamespace(
+                    messages=[
+                        SimpleNamespace(role="assistant", content=[SimpleNamespace(type="reasoning", reasoning="early thought")]),
+                        SimpleNamespace(role="assistant", content="final"),
+                    ],
+                    output=SimpleNamespace(message=SimpleNamespace(content="final")),
+                    model_usage={"m": SimpleNamespace(input_tokens=50, output_tokens=20, total_tokens=70, reasoning_tokens=0)},
+                )
+            ],
+            stats=None,
+        )
+        self.assertEqual(inspect_log_usage(mt_log), {"avg_output_tokens": 20.0, "avg_total_tokens": 70.0})
 
     def test_inspect_log_usage_header_only(self):
         eval_log = SimpleNamespace(
