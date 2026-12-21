@@ -51,6 +51,8 @@ def create_model_evaluation_from_lmms_eval_run(
         score = _parse_metric_score(task_name, name, value)
         if score is not None:
             metrics.append(Metric(name=name, score=score))
+    for key, value in (summary.get("token_usage") or {}).items():
+        metrics.append(Metric(name=key, score=value))
 
     metric_names = [key.split(",")[0] for key in summary["scores"]]
     with open(run_dir / summary["samples_file"], encoding="utf-8") as handle:

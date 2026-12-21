@@ -75,6 +75,9 @@ def summarize_results(
     if expected is not None and len(tasks) < expected:
         problems.append(f"{expected - len(tasks)} of {expected} expected tasks are missing from results.json")
 
+    from scripts.results.token_usage import summarize_token_usage, usage_from_mapping
+
+    token_usage = summarize_token_usage(usage_from_mapping(t) for t in tasks)
     metrics: Dict[str, Any] = {
         **overall,
         "n_total_tasks": len(tasks),
@@ -85,6 +88,7 @@ def summarize_results(
         "n_with_empty_responses": sum(1 for t in tasks if t.get("empty_responses")),
         "total_input_tokens": sum(int(t.get("input_tokens", 0) or 0) for t in tasks),
         "total_output_tokens": sum(int(t.get("output_tokens", 0) or 0) for t in tasks),
+        **({"token_usage": token_usage} if token_usage else {}),
         "duration_seconds": meta.get("duration_seconds"),
         "model": meta.get("model"),
         "toolset": meta.get("toolset"),

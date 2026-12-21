@@ -14,6 +14,7 @@ from typing import List, Tuple
 from inspect_ai.log import EvalLog, EvalSample, read_eval_log
 
 from .data_structures import Metric, ModelEvaluation, Sample, Task
+from .token_usage import inspect_log_usage
 from .wandb_alignment_utils import _parse_metric_score, _select_stratified_samples
 
 # Inspect scorers commonly report a categorical Score.value instead of a number (see
@@ -91,6 +92,8 @@ def _model_evaluation_from_eval_logs(
                 value = _parse_metric_score(task_name, key, metric.value)
                 if value is not None and math.isfinite(value):
                     metrics.append(Metric(name=key, score=value))
+        for key, value in inspect_log_usage(log).items():
+            metrics.append(Metric(name=key, score=value))
 
         sample_dicts = [_summarize_inspect_sample(s) for s in (log.samples or [])]
         selected = _select_stratified_samples(sample_dicts, n_positive, n_negative)

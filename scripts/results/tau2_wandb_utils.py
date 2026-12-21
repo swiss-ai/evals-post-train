@@ -60,5 +60,7 @@ def create_model_evaluation_from_tau2_run(model_name: str, results_file: Path, n
     for name, score in (summary.get("excluding_agent_failures") or {}).items():
         if name == "avg_reward" or name.startswith("pass^"):
             metrics.append(Metric(name=f"{name}_excluding_agent_failures", score=score))
+    for name, value in (summary.get("token_usage") or {}).items():
+        metrics.append(Metric(name=name, score=value))
     task = Task(task_name=task_name(data), metrics=metrics, samples=[])
     return ModelEvaluation(model_name=model_name, tasks=[task]), duration_seconds(data), problems

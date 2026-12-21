@@ -36,6 +36,8 @@ def create_model_evaluation_from_bfcl_run(model_name: str, work_dir: Path) -> Tu
                 if name not in present]
     for name, category in summary["categories"].items():
         metrics.append(Metric(name=name, score=category["accuracy"]))
+    for name, value in (summary.get("token_usage") or {}).items():
+        metrics.append(Metric(name=name, score=value))
     metrics.append(Metric(name="n_samples", score=sum(c["total"] for c in summary["categories"].values())))
     if errors := summary.get("inference_errors"):
         # Entries bfcl-eval scored wrong because their generation raised (counted in the accuracies above).

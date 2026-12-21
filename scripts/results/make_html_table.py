@@ -73,6 +73,7 @@ def parse_metrics_file(path):
 THINKING_COUNT_SUFFIXES = frozenset({
     "response_length_words", "response_length_chars", "response_length_tokens",
     "thinking_length_words", "thinking_length_chars", "thinking_length_tokens",
+    "avg_thinking_tokens", "avg_output_tokens", "avg_total_tokens",
 })
 
 

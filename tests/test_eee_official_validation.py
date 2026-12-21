@@ -53,8 +53,19 @@ def _fake_inspect_module():
             status="success",
             eval=SimpleNamespace(
                 task="inspect_evals/pubmedqa",
+                model="swiss-ai/Chonk",
                 config=SimpleNamespace(limit=None),
                 packages={"inspect_ai": "0.3.283"},
+            ),
+            stats=SimpleNamespace(
+                model_usage={
+                    "swiss-ai/Chonk": SimpleNamespace(
+                        input_tokens=200000,
+                        output_tokens=50000,
+                        total_tokens=250000,
+                        reasoning_tokens=30000,
+                    )
+                }
             ),
             results=SimpleNamespace(
                 completed_samples=500,
@@ -109,27 +120,41 @@ class OfficialEeeValidationTest(unittest.TestCase):
             lm_eval = results / "lm_eval/apertus/p/model"
             launch(lm_eval, "lm_eval", "ifbench_think", "single", "--task", "ifbench_think")
             write(lm_eval / "harness/a/results_2026-12-01T00-00-00.json",
-                  {"results": {"ifbench_think": {"acc,none": 0.5}}, "config": {"limit": None}})
+                  {"results": {"ifbench_think": {"acc,none": 0.5, "avg_thinking_tokens,none": 350.0,
+                                                 "avg_output_tokens,none": 420.0, "avg_total_tokens,none": 1200.0}},
+                   "config": {"limit": None}})
 
             harbor = results / "harbor/swe_bench_openhands"
             launch(harbor, "harbor", "swe_bench_openhands")
-            write(harbor / "summary.json", harbor_summary())
+            write(harbor / "summary.json", harbor_summary(
+                token_usage={"avg_thinking_tokens": 500.0, "avg_output_tokens": 800.0, "avg_total_tokens": 5000.0}
+            ))
 
             evalscope = results / "evalscope/swe_bench"
             launch(evalscope, "evalscope", "swe_bench")
-            write(evalscope / "summary.json", evalscope_summary())
+            write(evalscope / "summary.json", evalscope_summary(
+                token_usage={"swe_bench_verified_agentic": {"avg_thinking_tokens": 600.0, "avg_output_tokens": 900.0, "avg_total_tokens": 6000.0}}
+            ))
 
             bfcl = results / "bfcl/v3"
             launch(bfcl, "bfcl", "bfcl_v3")
-            write(bfcl / "summary.json", bfcl_summary())
+            write(bfcl / "summary.json", bfcl_summary(
+                token_usage={"avg_output_tokens": 120.0, "avg_total_tokens": 700.0}
+            ))
 
             tau2 = results / "tau2/airline"
             launch(tau2, "tau2", "airline")
-            write(tau2 / "tau2-data/simulations/full/results.json", tau2_results(50, 50))
+            tau2_data = tau2_results(50, 50)
+            for sim in tau2_data["simulations"]:
+                sim["messages"] = [{"role": "assistant", "usage": {"prompt_tokens": 400, "completion_tokens": 90,
+                                                                   "completion_tokens_details": {"reasoning_tokens": 50}}}]
+            write(tau2 / "tau2-data/simulations/full/results.json", tau2_data)
 
             lmms = results / "lmms_eval/mmstar"
             launch(lmms, "lmms_eval", "mmstar")
-            write(lmms / "20261201-1/summary.json", lmms_summary("mmstar"))
+            lmms_data = lmms_summary("mmstar")
+            lmms_data["token_usage"] = {"avg_output_tokens": 45.0, "avg_total_tokens": 300.0}
+            write(lmms / "20261201-1/summary.json", lmms_data)
 
             inspect_dir = results / "inspect/pubmedqa"
             launch(inspect_dir, "inspect", "pubmedqa")

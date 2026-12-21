@@ -336,6 +336,7 @@ async def run_one_task(row, semaphore, max_turns, sandbox_backend, e2b_template)
             prompt += "\n\nReference materials (also available in your sandbox):\n"
             prompt += "\n".join(f"- {p.name}" for p in reference_paths)
         error = None
+        token_usage = {}
         try:
             async with agent.session(output_dir=str(task_dir)) as session:
                 for path in reference_paths:
@@ -343,14 +344,23 @@ async def run_one_task(row, semaphore, max_turns, sandbox_backend, e2b_template)
                         shutil.copy(path, task_dir / path.name)
                     except OSError:
                         pass
-                await session.run(prompt)
+                run_result = await session.run(prompt)
+                from scripts.results.token_usage import stirrup_run_usage
+
+                token_usage = stirrup_run_usage(run_result)
         except Exception as exc:  # noqa: BLE001 -- one task's failure must not sink the run
             error = f"{type(exc).__name__}: {exc}"
         deliverable_files = [
             p for p in task_dir.rglob("*")
             if p.is_file() and p.name not in {p2.name for p2 in reference_paths}
         ]
-        return {"row": row, "task_dir": task_dir, "deliverable_files": deliverable_files, "error": error}
+        return {
+            "row": row,
+            "task_dir": task_dir,
+            "deliverable_files": deliverable_files,
+            "error": error,
+            "token_usage": token_usage,
+        }
 
 
 def _readable_text(paths):
@@ -414,6 +424,8 @@ async def main():
     unparsed = sum(1 for g in graded if g["outcome"] == "unparsed")
     n_graded = len(graded)
 
+    from scripts.results.token_usage import summarize_token_usage
+
     metrics = {"n_tasks": len(rows), "n_generation_errors": len(generation_errors), "n_graded": n_graded}
     if n_graded:
         metrics["win_rate"] = wins / n_graded
@@ -421,6 +433,7 @@ async def main():
         metrics["ties"] = ties
         metrics["losses"] = losses
         metrics["unparsed"] = unparsed
+    metrics.update(summarize_token_usage(r.get("token_usage") for r in results))
     results_payload = {"gdpval-aa-v2": metrics} if pool else None
 
     grade_by_task = {g["task_id"]: g for g in grades if g}
@@ -434,6 +447,7 @@ async def main():
                 "sector": r["row"].get("sector"),
                 "generation_error": r["error"],
                 "n_deliverable_files": len(r["deliverable_files"]),
+                **({"token_usage": r["token_usage"]} if r.get("token_usage") else {}),
                 "grade": grade_by_task.get(r["row"]["task_id"]),
             },
         }

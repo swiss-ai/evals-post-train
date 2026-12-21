@@ -75,6 +75,10 @@ def summarize_results(data, num_trials, expected=None):
     metrics["n_agent_failures"] = len(agent_failures)
     metrics["agent_failures_by_cause"] = {cause: sum(agent_failure_cause(s) == cause for s in agent_failures)
                                           for cause in ("empty_reply", "context_overflow")}
+    from scripts.results.token_usage import summarize_token_usage, tau2_simulation_usage
+
+    if usage := summarize_token_usage(tau2_simulation_usage(s) for s in sims):
+        metrics["token_usage"] = usage
     if agent_failures and scored:
         # What tau2 itself prints: the failed tasks left out, which flatters a model that fails often.
         metrics["excluding_agent_failures"] = summarize(scored, num_trials)[0]

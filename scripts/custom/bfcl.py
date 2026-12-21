@@ -288,6 +288,22 @@ def inference_errors(result_dir: Path, registry: str) -> dict[str, Any]:
     return {"n_entries": entries, "n_errors": errors, "by_cause": by_cause}
 
 
+def token_usage(result_dir: Path, registry: str) -> dict[str, float]:
+    """Average token usage across every generated entry under result_dir/<registry>."""
+    from scripts.results.token_usage import bfcl_entry_usage, summarize_token_usage
+
+    usages = []
+    for path in sorted(result_dir.glob(f"{registry}/**/*_result.json")):
+        for line in path.read_text().splitlines():
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(entry, dict):
+                usages.append(bfcl_entry_usage(entry))
+    return summarize_token_usage(usages)
+
+
 def summarize(version: str, registry: str, score_dir: Path) -> dict[str, Any]:
     """Per-category scores and the official groups; the overall BFCL v3 computed (bfcl-eval 3.0.0's
     total: the unweighted mean of the live, non-live and multi-turn groups). For v4 there is no official overall
@@ -356,6 +372,8 @@ def main(argv: list[str] | None = None) -> int:
 
     summary = summarize(args.version, registry, workdir / "score")
     summary["inference_errors"] = inference_errors(workdir / "result", registry)
+    if usage := token_usage(workdir / "result", registry):
+        summary["token_usage"] = usage
     summary.update(model=args.model, api_base_url=args.api_base_url, num_tasks=args.num_tasks, duration_s=int(time.time() - started))
     (workdir / "summary.json").write_text(json.dumps(summary, indent=2))
     print(json.dumps(summary, indent=2))
