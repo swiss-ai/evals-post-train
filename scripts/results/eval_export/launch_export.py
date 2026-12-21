@@ -267,6 +267,8 @@ def _inspect(out_dir: Path, task: str):
         raise ExportError("no .eval log of the task from a run without --limit")
     if log.status != "success":
         raise ExportError(f"{path.name} ended with status {log.status}")
+    if log.results is None:
+        raise ExportError(f"incomplete: {path.name} has no scored results")
     if log.results.completed_samples < log.results.total_samples:
         raise ExportError(f"incomplete: {log.results.completed_samples} of {log.results.total_samples} samples scored")
     scores = log.results.scores
@@ -305,6 +307,19 @@ def _record(task: str, framework: str, found, details: dict, model_id: str, mode
         short_metric = metric.rsplit("/", 1)[-1]
         if short_metric in ("stderr", "std", "var", "rate_stderr"):
             continue
+        minimum, maximum = 0.0, 100.0 if short_metric in SCORE_100_METRICS else 1.0
+        task_name = _task_stem(task)
+        if framework == "inspect" and task_name == "eqbench3" and short_metric == "native_rubric_score":
+            maximum = 20.0
+        elif framework == "inspect" and task_name == "wildbench_v2":
+            if metric == "score_1_10/mean":
+                minimum, maximum = 1.0, 10.0
+            elif metric in ("wb_score/mean", "wb_score/task_macro_wb_score"):
+                minimum, maximum = -80.0, 100.0
+        lower_is_better = short_metric in LOWER_IS_BETTER
+        if framework == "inspect" and task_name == "factual_profile_invariance":
+            field = metric.split("/", 1)[0]
+            lower_is_better = field.endswith(("_incorrect", "_not_attempted", "_flip"))
         result = {
             "evaluation_name": f"{name}.{name}.overall",
             "source_data": {"dataset_name": name, "source_type": "other"},
@@ -312,11 +327,10 @@ def _record(task: str, framework: str, found, details: dict, model_id: str, mode
             "metric_config": {
                 "metric_id": f"{name}.{metric}",
                 "metric_name": metric,
-                "lower_is_better": short_metric in LOWER_IS_BETTER,
+                "lower_is_better": lower_is_better,
                 "score_type": "continuous",
-                # Every metric of these tasks is a rate (or 0-100 for SCORE_100_METRICS); a score outside leaves the task out.
-                "min_score": 0.0,
-                "max_score": 100.0 if short_metric in SCORE_100_METRICS else 1.0,
+                "min_score": minimum,
+                "max_score": maximum,
             },
             "score_details": {"score": float(score)},
         }

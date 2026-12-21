@@ -8,6 +8,11 @@ Benchmarks that need their own scorer, a judge or a simulated user: Inspect AI t
 
 Results are uploaded to W&B whenever a W&B key is available (see [W&B upload](#wb-upload)); most examples below are smoke tests (`--limit`), so add `--no-wandb` to keep them out of the shared project.
 
+[Helpfulness diagnostics](helpfulness.md) adds EQ-Bench 3, WildBench v2, ELEPHANT
+social attributes and a custom factual-profile invariance task here. AlpacaEval,
+Arena-Hard v2, MT-Bench and biography likelihood tasks stay in the native harness;
+`configs/suites/helpfulness.json` routes all eight families through existing launchers.
+
 Run it directly (e.g. on a login node) or as a SLURM job via `scripts/inspect_ai/run_inspect_eval.sbatch`, which forwards all arguments to `run_inspect_eval.sh` inside the same container as the other backends, but requests CPU-only resources, since these benchmarks evaluate an already-running served endpoint:
 
 ```bash

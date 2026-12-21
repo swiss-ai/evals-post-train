@@ -991,11 +991,12 @@ class SuiteTests(unittest.TestCase):
         for row in rows:
             self.assertEqual(row[row.index("--model-id") + 1], model_id)
 
-    def test_every_chonk_setup_has_a_model_id(self):
+    def test_model_bound_setups_have_a_model_id(self):
         for name in suites.suite_names():
             suite = suites.load(name)
             for setup_name, chosen in suite["setups"].items():
-                self.assertIn("/", chosen.get("model_id", ""), f"{name}: {setup_name}")
+                if "launch" in chosen or "model_id" in chosen:
+                    self.assertIn("/", chosen.get("model_id", ""), f"{name}: {setup_name}")
 
     def test_lean_rows_report_gym_compat_pass_at_32(self):
         suite = suites.load(SUITE)

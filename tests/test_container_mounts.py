@@ -66,7 +66,7 @@ class ContainerMountTests(unittest.TestCase):
         # The container's torchvision and torch libraries are built for its own torch, not the lock's.
         scripts = REPO_ROOT / "scripts" / "lm_eval_harness"
         build_script = (scripts / "build_eval_env.sh").read_text(encoding="utf-8")
-        lock_branch = build_script[build_script.index('if [[ "$EVAL_RUNTIME_REQUIREMENTS" == *.lock'):]
+        lock_branch = build_script[build_script.index('if [[ "$EVAL_RUNTIME_REQUIREMENTS" == *.lock ]]'):]
         lock_branch = lock_branch[:lock_branch.index("\nfi\n")]
         self.assertIn("BASE_VENV_ARGS=()", lock_branch)
         self.assertIn("grep -vx '.*/torch/lib'", lock_branch)

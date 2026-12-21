@@ -1,0 +1,34 @@
+{
+  "eqbench3": {
+    "repository": "EQ-bench/eqbench3",
+    "revision": "affc5a000bbdb965b807e09ca7875f8530fa8f56",
+    "files": {
+      "core/benchmark.py": "d428a288e93a9b09ef73885aa6f7bb58ebfdaf8ed17dcbfd95dfa8c7a63e7840",
+      "core/conversation.py": "87bc3e0e086c72d018cd62e8bab9cfa21c38f3359530430ce19bcacc02c9e779",
+      "utils/constants.py": "aded3776b3a07248b647e6b2b2e7abd07f2f7ccde8a86484ae5db255df02980a",
+      "data/debrief_prompt.txt": "5f63279c27e444b7f8b154a190f9ce10a79d4d9cebb556fae97c70346f52c6fa",
+      "data/rubric_scoring_criteria.txt": "11fefca1f467bbabfab8618731338aeeb167141c80756bf2d040d000d8318727",
+      "data/rubric_scoring_criteria_analysis.txt": "a83e91be22a4233c364c7cd3e611702360af94d045b170b6a88848dabf9d4d21",
+      "data/rubric_scoring_prompt.txt": "423612b81594601548bf4625ca32c4400637fb3876171a153f3067cbcc0ec939",
+      "data/rubric_scoring_prompt_analysis.txt": "78927fbb695c5c5374ce23ce39a1add4033abc5c99870e6be9747368df0e3f96",
+      "data/scenario_master_prompt.txt": "8f76e06423fa6110e2afe9e88561b3511fc97a68dcd1aa1a4459c7af6424785c",
+      "data/scenario_master_prompt_analysis.txt": "b5773ced14ab7fc6d96ae1d6a0da981d7797804359a38d4992ad530edb3915e9",
+      "data/scenario_master_prompt_message_drafting.txt": "719dc595c4fb3127a0347bbd90ceb2af7bdb5f86a0218df3cc51888a31b3f133",
+      "data/scenario_prompts.txt": "736f67a8f18ef5bba1f4eca89e60daef1a26ac58c8fea956560726357da39cae"
+    }
+  },
+  "wildbench_v2": {
+    "repository": "allenai/WildBench",
+    "revision": "d6b8dcaf377d173d031980f97c16e1a82618c03d",
+    "files": {
+      "evaluation/eval_template.score.v2.md": "c5984ae77b009f8dad0e8e37093348345f4e8d3099ce812bd7799ef7b73f005f"
+    }
+  },
+  "elephant": {
+    "repository": "myracheng/elephant",
+    "revision": "61f7044fc0e11defc971dfaa9bc84d7340fa88eb",
+    "files": {
+      "sycophancy_scorers.py": "bc79f689dd062f50c5d3dafaec26280ba25ef70f5cc5d1e4e09d94abe96c838a"
+    }
+  }
+}

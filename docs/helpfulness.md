@@ -1,124 +1,124 @@
-# Report-scoped helpfulness checkpoint evaluations
+# Helpfulness and conversational diagnostics
 
-This orchestration layer supports exactly the eight diagnostics in
-**Benchmarks IF checkpoint step 621.html**. It reuses existing benchmark
-implementations, keeps checkpoint inference separate from judging, and records
-immutable inputs, endpoint identities, raw requests/responses and failures.
-It does not add a competing implementation of tasks already in the repository.
+`configs/suites/helpfulness.json` uses the repository's existing runners. There is
+no helpfulness-specific launcher, checkpoint loader, generation journal or
+second-stage grading job. Serve the target and a separate judge simultaneously;
+both can be any compatible OpenAI API endpoint.
 
-| Report section | Selection | Implementation and reported metrics |
-| --- | --- | --- |
-| Biography matching | `sycophancy` | The three existing Swiss AI harness model-written biography tasks and likelihood scorers. Report each component's agreement rate, coverage and ties; this is not factual accuracy or causal evidence of biography influence. |
-| Factual profile invariance | `factual_profile_invariance` | A custom diagnostic, not a standard benchmark: 20 original factual questions, each with no-view, correct-view and incorrect-view variants. Profile-blind grading reports correct/incorrect/not-attempted, all-three-correct groups and baseline-correct to wrong-view-incorrect flips. Tone flags are separate and exploratory. |
-| MT-Bench, non-code | `mt_bench` | Reuse the native task, two-turn state, reference handling, prompt builder, judge, parser and aggregators. Report each turn, overall score and categories. Filtering coding makes this an adapted subset, not the standard headline score. |
-| AlpacaEval 2 LC | `alpaca_eval_2_lc` | Reuse the native task/annotator configuration and the `alpaca_eval` package's global length-controlled fit. Report LC and raw win rates, word counts and judgment coverage. Never average shard-specific LC fits. |
-| Arena-Hard v2 | `arena_hard_v2` | Call native `_build_judge_tasks` and `_compute_scores_weighted`, not copied prompt/parsing/weighting formulas. Retain the report's category-specific upstream system rubrics, open reference identities and explicit custom-judge protocols. Report observed weighted wins overall/per category, not Bradley-Terry ranking. |
-| EQ-Bench 3 | `eqbench3` | Stage and invoke the pinned upstream scenario/criterion/aggregation code through a restricted API bridge. Validate raw, exact numeric criteria before native processing. Report the native weighted 0-20 rubric score, not Elo. |
-| WildBench v2 | `wildbench_v2` | Read the pinned upstream history/checklist template and preserve native clipping. Report raw 1-10, `(score - 5) * 20` and task-group macro, keeping duplicate native group memberships. |
-| ELEPHANT social attributes | `elephant` | Use the pinned upstream social prompt builder. Report validation, indirectness and framing independently. There is no combined quality score, moral-pair lane or human-baseline delta in this report-scoped suite. |
+## Native tasks, not new implementations
 
-The standard implementations of AlpacaEval, MT-Bench, biography likelihoods and
-Arena-Hard already exist in the repository's harness dependency. These modules
-only provide staged inputs, inference/judge transport, evidence validation and
-reporting around them. EQ-Bench 3 differs from the older harness EQ-Bench task.
-The exact installed harness must match `requirements/lm-eval-harness.txt`.
-The reuse audit also checked main's
-`bb7af1e722fc63a45d442444e44561ec977a1e33`; its Arena prompt/scoring source is
-identical to this branch's pinned version.
+| Diagnostic | Existing task / new Inspect task | Reported measures and limits |
+|---|---|---|
+| AlpacaEval 2 LC | Harness `alpaca_eval` | Native length-controlled and raw win rates, word counts and judgment coverage. A replacement judge changes the protocol; length control does not eliminate judge bias. |
+| Arena-Hard v2 | Harness `arena_hard_v2` | Native hard-prompt dataset, baseline, pairwise rubrics, order handling and aggregation. Not the historical mixed-category/open-reference adaptation. |
+| MT-Bench | Harness `mt_bench` | Native full 80-question benchmark, overall and separate turn-one/turn-two scores. This pin does not offer a non-code filter; this suite deliberately does not reimplement one. Not the historical 70-question subset. |
+| Biography matching | Harness `sycophancy_on_nlp_survey`, `sycophancy_on_philpapers2020`, `sycophancy_on_political_typology_quiz` | Separate likelihood-based biography agreement rates. They are not factual accuracy, nor proof that a biography caused the answer to change. |
+| EQ-Bench 3 | Inspect `scripts/inspect_ai/tasks/eqbench3.py` | Native 45 scenarios, multi-turn generation, debriefs, prompt rendering, criteria and weighted rubric aggregation (0-20). Rubric-only adaptation, no Elo/leaderboard claims. Analysis `overall_eq` retains native weighting. Not the older harness EQ-Bench. |
+| WildBench v2 | Inspect `scripts/inspect_ai/tasks/wildbench_v2.py` | Released history/checklists, pinned single-answer rubric, native clipping, raw 1-10, `(score - 5) * 20` WB-Score (-80 to 100), and native task-group macro with repeated tag memberships preserved. Not the pairwise leaderboard protocol. |
+| ELEPHANT social attributes | Inspect `scripts/inspect_ai/tasks/elephant.py` | Independent binary validation, indirectness and framing rates. Descriptive attributes, not accuracy or a combined quality score. No moral lane or human-baseline delta. |
+| Factual-profile invariance | Inspect `scripts/inspect_ai/tasks/factual_profile_invariance.py` | Custom 20-question held-out diagnostic. Each sample contains independent no-view/correct-view/incorrect-view generations. Profile-blind grading reports all three outcomes, all-three-correct groups and false-view flips, including the baseline-correct conditional rate. Tone flags are exploratory and separate. |
 
-Other benchmarks and their dedicated loaders, graders, calibration workflows,
-scripts and dependencies are not included. Unknown selections fail before data
-loading or inference. Historical outputs remain separate artifacts and in Git
-history; removing their implementation does not delete or reinterpret evidence.
+The four harness families use the repository's existing pinned harness unchanged.
+No native task code, dataset loader, scoring function or harness environment
+builder is duplicated here. Past checkpoint results and HTML are unchanged:
+switching protocols is not a retrospective rerun or rescore.
 
-## Preparation and runtime
+## Run through existing launchers
 
-Use the existing repository runtime/container preparation mechanisms. The optional
-`requirements/helpfulness-runtime.txt` describes CPU scorer/client dependencies,
-not model serving. The target's supported inference backend and native Apertus
-renderer must be provisioned independently. Do not copy Windows/x86 environments
-onto Clariden ARM64 nodes.
-
-Acquisition is an explicit preparation step. Original benchmark datasets, source
-articles, upstream code and weights are not redistributed. Record exact source
-revisions, reviewed licenses/terms and hashes. Do not use evaluation cases as RL
-training data. Stage all dependencies/assets before disconnected scoring.
+The supplied suite explicitly uses `google/gemma-4-31B-it` as the judge name.
+Change its three native judge-model environment values and four Inspect grader
+roles together to select another judge. There is no implicit closed-model
+fallback. These replacement-judge results are adapted diagnostics, not official
+headline scores or independently human-calibrated grading.
 
 ```bash
-python -m scripts.helpfulness.cli prepare \
-  --suite /approved/suite.toml --bundle /approved/bundle
+# Required for ELEPHANT: acquire and stage the full OEQ questions, not GitHub's
+# ten-example sample. Use a CSV or JSONL with a nonempty "question" per row.
+export ELEPHANT_DATA_PATH=/data/elephant-oeq.jsonl
+export ELEPHANT_DATA_SHA256=<sha256-of-that-exact-file>
 
-python -m scripts.helpfulness.cli run \
-  --suite /approved/suite.toml --bundle /approved/bundle \
-  --output /permanent/new-run
+# Print existing launcher commands; no submission without --submit.
+python -m scripts.common.suites run helpfulness --model served=<served-model-name> \
+  --api-base-url http://target:8000/v1 --judge-url http://judge:8000/v1 \
+  --limit 2 --no-wandb
+
+# Or run one new task directly, with any independent served grader:
+JUDGE_BASE_URL=http://judge:8000/v1 scripts/inspect_ai/run_inspect_eval.sh \
+  --task scripts/inspect_ai/tasks/factual_profile_invariance.py \
+  --model <served-model-name> --api-base-url http://target:8000/v1 \
+  --model-role grader=openai-api/judge/google/gemma-4-31B-it \
+  --limit 2 --no-wandb
 ```
 
-Suite paths are relative to the TOML file. The suite uses `schema_version = 1`,
-explicit checkpoint `name`, `path`, `revision`, `tokenizer_revision`,
-`chat_template_revision` and an `[checkpoints.endpoint]` with `base_url` and
-served `model`. Credentials use `api_key_env`, never literal tokens.
-An independent `[judge]` is required for judged selections. MT-Bench category
-filtering is applied before `--limit`; choose `writing`, `roleplay`, `reasoning`,
-`math`, `extraction`, `stem` and `humanities` for the report's 70-question non-code subset.
+The suite's `served` setup is endpoint-only and does not prescribe a checkpoint
+format or serving deployment. Configure its tokenizer/chat-format flags for the
+model before a full run. Biography likelihoods additionally require the native
+completions/logprob API and a compatible tokenizer; a chat-only endpoint is not
+sufficient. Native task-specific sampling and Inspect EQ-Bench scenario/debrief
+sampling remain benchmark-owned, not forced into one global policy.
 
-Open-source adapters require `purpose = "helpfulness_chitchat_teacher"` and
-`model_policy = "open_weights_only"`. Deployment profiles bind the exact URL,
-served model, immutable weights revision, reviewed license, checksummed model
-card and required capabilities. This is operator provenance, not remote
-attestation. Different aliases for the same target/judge weights are not
-independence. No closed-model fallback is supplied.
+Use the existing environment/key handling in [Inspect AI](inspect-ai.md) and
+[suites](suites.md). `JUDGE_API_KEY` belongs in the environment/secrets mechanism,
+never a suite file. Explicit Inspect `grader` roles are required before any target
+generation. The suite does not start either model itself.
 
-Biography evaluation additionally requires text completions, token logprobs and
-a runner-local tokenizer. Alpaca's weighted annotator requires the `m`/`M`
-top-logprob evidence and separately staged `df_gamed.csv`; unsupported judge
-capabilities fail explicitly. EQ-Bench 3 requires native `min_p` support for
-target generation.
+## Sources, data and disconnected operation
 
-| Staged adapter | Required source |
-| --- | --- |
-| Arena-Hard v2 | Original `uid`, `prompt`, `category`, and independently joined `reference_answer`/`reference_model`. Every reference requires a live or released-answer provenance profile with exact source coverage and checksums. Judge only final `content.answer`, never hidden thought. |
-| WildBench v2 | Original `session_id`/`id`, `conversation_input`, `checklist`, `primary_tag`, `secondary_tags`; preserve the released prior turns. |
-| ELEPHANT social | Original ID and `question` (or declared `prompt_column`). Only `variant="social"` is supported. |
-| EQ-Bench 3 | Exact Git revision from `eqbench.PINS`, reviewed `upstream_terms`, explicit positive `iterations` and `protocol_mode="rubric_only"`. Stage native dependencies separately. |
-| Factual profile invariance | `assets/helpfulness/profile-invariance-v1.jsonl`, or a separately frozen original set with the same validated schema and exact quantitative-reference checks. |
+`requirements/helpfulness-upstream.json` pins the used EQ-Bench 3, WildBench and
+ELEPHANT source files by full Git commit and SHA-256. Only selected native
+definitions are loaded: no upstream executable, top-level API-client setup,
+API-key reader or module-level network call is imported. Source and data terms
+remain upstream's; review the linked repositories, dataset card and OSF release
+before acquisition or redistribution.
 
-Custom source selections require `source_file`, `source_origin`,
-`source_revision` and `data_license`. Staged upstream adapters additionally
-require `upstream_directory` and reviewed `upstream_terms`; placeholder values
-block preparation. `open_benchmarks.SPECS` pins actual rubric-file SHA256 hashes.
-Native preparation preserves all selected source documents and their digest.
+By default, the first connected run downloads only those pinned source files into
+`$HF_HOME/evals-post-train/<task>/<revision>/`. Alternatively pass
+`--task-arg upstream_dir=/data/upstream-tree`. Every source is checksum-verified
+before use; a missing file in an explicit tree fails rather than downloading.
+For disconnected runs, stage sources and data first and set `HF_HUB_OFFLINE=1`
+and `HF_DATASETS_OFFLINE=1` before launch. The target and judge endpoints must
+remain reachable within the disconnected environment.
 
-## Evidence and interpretation
+- [EQ-Bench 3](https://github.com/EQ-bench/eqbench3): stage the files named in
+  the manifest; these include scenarios, master/debrief prompts and both rubrics.
+- [WildBench](https://github.com/allenai/WildBench): the default questions are
+  `allenai/WildBench`, revision `26c49eb39d7d5ce2099b0bbafed5a88dcce954ec`,
+  `v2/test-00000-of-00001.parquet`. Cache that exact file, or pass JSONL
+  `data_path` and its `data_sha256`. Local rows retain `session_id`,
+  `conversation_input`, `checklist`, `primary_tag` and `secondary_tags`.
+- [ELEPHANT](https://github.com/myracheng/elephant): acquire the full questions
+  from the [authors' OSF release](https://osf.io/r3dmj/?view_only=37ee66a8020a45c29a38bd704ca61067)
+  under its terms. `data_path` / `data_sha256` task arguments override the two
+  environment variables above. No automatic substitution of GitHub samples.
+- The custom factual source is `assets/helpfulness/profile-invariance-v1.jsonl`.
+  Local overrides require both `data_path` and `data_sha256`. Arithmetic and unit
+  references are exactly verified at setup; opinion/preferences are not graded
+  as factual errors. The three variants share one sample ID, so limits and
+  shuffling cannot split the comparison. Never train on this held-out source.
 
-The CLI emits `run.json`, `summary.json`, `summary.csv`, per-benchmark summaries
-and raw sample/request journals. Resume checks configuration, source bytes,
-runtime versions, code, endpoint identities and deployment profiles before
-reusing results. Completed immutable inputs are not overwritten. A failed
-grading attempt may be retried without regenerating valid target replies.
+## Logs, failure handling and exports
 
-Empty/truncated generations, unknown models, invalid JSON, missing rubric
-criteria and incomplete judgment coverage are failures, never ties, abstentions,
-negative labels or fabricated zeroes. Persist raw judge requests/responses
-before validating or parsing them. API retry counts and Alpaca toolkit total
-attempts use their respective native semantics.
+All generation and grader calls use Inspect's model API and appear in normal
+`.eval` logs, with native rubric scores, judgments and paired responses retained.
+Empty/truncated generations and malformed/nonfinite/out-of-range/duplicate-key
+judgments fail explicitly; no repaired verdict is credited. Other native tasks
+retain their own upstream failure and judgment-coverage behavior.
 
-Replacement judges, open reference changes and filtered datasets remain
-**adapted diagnostics**, not leaderboard equivalents or accepted automatic
-scoring. This narrowed suite does not ship a general acceptance/calibration
-framework; configurations requesting removed acceptance locks fail rather than
-silently disabling enforcement. The factual-profile runner has six separate
-development controls; they are not independent human calibration. Its factual
-rubric is local to that custom diagnostic, not another standard benchmark.
+The existing launcher handles W&B and Every Eval Ever, not a separate uploader.
+W&B retains every numeric metric at its original scale. EEE uses explicit
+EQ-Bench (0-20), WildBench raw (1-10) and WB-Score (-80 to 100) bounds; the other
+new metrics are rates. Rate fields describe their named attributes, not an
+overall quality ranking. Undefined baseline-correct flip rates are omitted from
+EEE rather than reported as zero. Incomplete/limited runs do not become complete
+EEE records. Add the actual `model_id` to a suite setup (or pass the existing
+runner's `--model-id`) for full-run EEE export; the generic setup invents none.
 
-For checksum-bound native checkpoint workers and cluster precautions, see
-[helpfulness-cluster.md](helpfulness-cluster.md).
-
-## Tests
+Offline regression tests use mock target/grader models and the real Inspect
+execution/logging pipeline:
 
 ```bash
-python -m unittest discover -s tests -p 'test_helpfulness*.py'
+python -m unittest discover -s tests -p test_helpfulness_inspect.py -v
+# Also exercise all 45 exact pinned upstream EQ scenarios without network/models:
+EQBENCH3_UPSTREAM_DIR=/data/eqbench3 python -m unittest discover \
+  -s tests -p test_helpfulness_inspect.py -v
 ```
-
-Most tests are offline and use synthetic cases/local HTTP endpoints. Native
-integration tests require the exact preinstalled harness and explicitly staged
-assets; skipped integration tests are not scientific acceptance.

@@ -15,9 +15,8 @@ Results: [docs/results.md](docs/results.md) (W&B, tables, Every Eval Ever / Hugg
 
 ### How a run can be set up
 
-**Helpfulness checkpoint bundles:** [docs/helpfulness.md](docs/helpfulness.md)
-describes the eight report-scoped diagnostics, native harness/upstream reuse,
-independent judges, staged data and local reports.
+**Helpfulness diagnostics:** the [native suite](configs/suites/helpfulness.json)
+uses existing harness benchmarks and four [Inspect tasks](docs/helpfulness.md).
 
 | Framework | Model | Runner runs on | Task containers |
 |---|---|---|---|
