@@ -7,7 +7,7 @@ import importlib
 import math
 from pathlib import Path
 
-from scripts.helpfulness import acceptance_scoring, native, teacher_smoke
+from scripts.helpfulness import native, teacher_smoke
 from scripts.helpfulness.benchmark_pilot import record_sdk_calls, verified_bytes
 from scripts.helpfulness.core import append_jsonl, digest, read_json, read_jsonl, write_json
 from scripts.helpfulness.open_models import reject_closed
@@ -355,10 +355,18 @@ def run(args):
                 or metric._parse_score(row["judgment"]) != row["score"] for row in rows
             ):
                 raise ValueError("MT-Bench requires forty valid native judgments; no partial-score fallback")
-            by_key = {(row["question_id"], row["turn"]): row for row in rows}
-            scores = [{"turn_1": by_key[(row["case"]["question_id"], 1)]["score"],
-                       "turn_2": by_key[(row["case"]["question_id"], 2)]["score"]} for row in samples]
-            aggregation = acceptance_scoring.aggregate("mt_bench", [{"doc": row["case"]} for row in samples], scores)
+            from unittest.mock import patch
+
+            with patch.object(metric, "_run_judging", return_value=rows):
+                aggregation = {
+                    "metrics": {
+                        "turn_1": metric.mt_bench_turn_1_score([]),
+                        "turn_2": metric.mt_bench_turn_2_score([]),
+                        "score": metric.mt_bench_score([]),
+                    },
+                    "denominators": {"turn_1": len(samples), "turn_2": len(samples),
+                                     "score": len(rows)},
+                }
             report.update(
                 completed_conversations=20, completed_turns=40, metrics=aggregation["metrics"],
                 denominators=aggregation["denominators"], judge_success_rate=1.0,

@@ -9,7 +9,6 @@ from scripts.helpfulness.core import number, read_json, write_json
 
 PINS = {
     "eqbench3": ("EQ-bench/eqbench3", "affc5a000bbdb965b807e09ca7875f8530fa8f56", "eqbench3.py"),
-    "eqbench_creative_v3": ("EQ-bench/creative-writing-bench", "c7c3ceef54c40a8ae02dc1c2e1a5e40970fe5c0b", "creative_writing_bench.py"),
 }
 
 
@@ -45,46 +44,29 @@ def prepare(options: dict) -> dict:
         raise ValueError("Native entrypoint missing from staged source")
     result = {"repository": repo, "revision": revision, "entrypoint": script,
               "sources": sources, "iterations": iterations, "upstream_terms": options["upstream_terms"]}
-    if name == "eqbench_creative_v3":
-        from scripts.helpfulness.native import asset_hashes
-
-        if not options.get("nltk_directory"):
-            raise ValueError("Creative Writing v3 requires a separately staged private nltk_directory")
-        resources = asset_hashes(Path(options["nltk_directory"]))
-        if not resources:
-            raise ValueError("Stage CMUdict and Punkt resources before preparation")
-        result["nltk_assets"] = resources
     return result
 
 
 def summarize(name: str, runs: dict, expected: int, valid_case_ids: set[str] | None = None) -> dict:
+    if name != "eqbench3":
+        raise ValueError("Only EQ-Bench 3 is tracked")
     if len(runs) != 1:
         raise ValueError("Expected exactly one isolated native EQ-Bench run")
     row = next(iter(runs.values()))
-    key = "scenario_tasks" if name == "eqbench3" else "creative_tasks"
+    key = "scenario_tasks"
     tasks = {
         f"{iteration}/{case_id}": task
         for iteration, cases in row.get(key, {}).items() for case_id, task in cases.items()
     }
     complete = []
     for identity, task in tasks.items():
-        if name == "eqbench3":
-            valid = task.get("status") == "rubric_scored" and bool(task.get("rubric_scores"))
-        else:
-            blocks = task.get("results_by_modifier", {})
-            valid = task.get("status") in ("completed", "judged") and len(blocks) == 1 and all(
-                block.get("judge_scores") and block.get("model_response", "").strip()
-                for block in blocks.values()
-            )
+        valid = task.get("status") == "rubric_scored" and bool(task.get("rubric_scores"))
         if valid and (valid_case_ids is None or identity in valid_case_ids):
             complete.append(task)
     if not expected or len(tasks) > expected:
         raise ValueError("Native EQ-Bench task coverage disagrees with the prepared source")
-    value = (
-        row.get("results", {}).get("average_rubric_score") if name == "eqbench3"
-        else row.get("results", {}).get("benchmark_results", {}).get("eqbench_creative_score")
-    )
-    maximum = 20 if name == "eqbench3" else 100
+    value = row.get("results", {}).get("average_rubric_score")
+    maximum = 20
     value = (
         number(value, "native rubric score", 0, maximum)
         if complete and len(complete) == len(tasks) else None
@@ -105,12 +87,9 @@ def run(options: dict, data: dict, target: dict, judge: dict, output: Path, resu
     from scripts.helpfulness.open_models import provenance
 
     provenance(target, {"chat", "min_p"})
-    provenance(judge, {"chat", "min_p"} if options["name"] == "eqbench_creative_v3" else {"chat"})
-    if options["name"] == "eqbench_creative_v3":
-        from scripts.helpfulness.native import asset_hashes
-
-        if asset_hashes(Path(options["nltk_directory"])) != data.get("nltk_assets"):
-            raise ValueError("Creative-writing NLTK resources changed after preparation")
+    if options["name"] != "eqbench3":
+        raise ValueError("Only EQ-Bench 3 is tracked")
+    provenance(judge, {"chat"})
     working = output / "native"
     working.mkdir(parents=True, exist_ok=True)
     for relative, content in data["sources"].items():
@@ -125,7 +104,6 @@ def run(options: dict, data: dict, target: dict, judge: dict, output: Path, resu
     write_json(config, {
         "name": options["name"], "data": {key: value for key, value in data.items() if key != "sources"},
         "target": target, "judge": judge, "working": str(working.resolve()),
-        "nltk_directory": options.get("nltk_directory"),
     })
     environment = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", WANDB_MODE="disabled")
     # This subprocess replaces only upstream's network client, not its prompts/scoring.

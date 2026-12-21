@@ -10,7 +10,7 @@ import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 
-from scripts.helpfulness import abstention_subset, native
+from scripts.helpfulness import native
 from scripts.helpfulness.adapters import (
     CUSTOM_TASKS, EXTERNAL_TASKS, JUDGED, NATIVE_TASKS, PROTOCOLS, generate_case, load_custom,
     score_case, summarize_custom, summarize_native, validate_benchmark,
@@ -65,22 +65,7 @@ def load_suite(path: Path) -> dict:
     names = []
     for benchmark in benchmarks:
         name = benchmark["name"]
-        if name == "simpleqa":
-            raise ValueError(
-                "SimpleQA is already provided by the repository's Inspect runner: "
-                "scripts/inspect_ai/run_inspect_eval.sh --task simpleqa. "
-                "The old compact-judge protocol is retained only for artifact replay/calibration, "
-                "not as a second standalone benchmark."
-            )
         validate_benchmark(name)
-        if name == "abstention_bench":
-            if benchmark.get("component_scope") != "without_gpqa":
-                raise ValueError(
-                    "Standard AbstentionBench already exists in Inspect: "
-                    "scripts/inspect_ai/run_inspect_eval.sh --task abstention_bench. "
-                    "This adapter is only for the explicit component_scope=without_gpqa diagnostic."
-                )
-            abstention_subset.metadata(benchmark)
         from scripts.helpfulness import open_benchmarks
 
         if name in open_benchmarks.NAMES | EXTERNAL_TASKS:
@@ -90,18 +75,18 @@ def load_suite(path: Path) -> dict:
                 if not isinstance(benchmark.get(key), str) or not benchmark[key].strip():
                     raise ValueError(f"{name} requires {key}; upstream material is not redistributed")
             benchmark["upstream_directory"] = str((path.parent / benchmark["upstream_directory"]).resolve())
-            if "nltk_directory" in benchmark:
-                benchmark["nltk_directory"] = str((path.parent / benchmark["nltk_directory"]).resolve())
         names.append(name)
         mode = benchmark.get("mode", "generate")
-        if mode not in ("generate", "validate") or (mode == "validate" and name != "summeval"):
-            raise ValueError("Only SummEval supports mode=validate")
+        if mode != "generate":
+            raise ValueError("Only generation mode is supported")
+        if name == "elephant" and benchmark.get("variant", "social") != "social":
+            raise ValueError("Only ELEPHANT social attributes are tracked")
+        if name == "elephant" and benchmark.get("compare_human"):
+            raise ValueError("ELEPHANT human-baseline comparisons are outside the report scope")
         if name in CUSTOM_TASKS:
             for key in ("source_file", "source_origin", "source_revision", "data_license"):
                 if not isinstance(benchmark.get(key), str) or not benchmark[key].strip():
                     raise ValueError(f"{name} requires {key}")
-            if name == "ifbench_multiturn" and "IFBench_multi-turn" not in benchmark["source_origin"]:
-                raise ValueError("IFBench multiturn must identify the held-out IFBench_multi-turn release")
         if benchmark.get("categories") and name != "mt_bench":
             raise ValueError("Category filtering is supported only for MT-Bench")
     if len(names) != len(set(names)):
@@ -114,20 +99,8 @@ def load_suite(path: Path) -> dict:
             raise ValueError("Judge credentials must be environment variables")
         endpoint_url(judge)
         number(judge.get("requests_per_minute", 14), "requests_per_minute", 0, 100000)
-        if type(judge.get("require_calibration", False)) is not bool:
-            raise ValueError("judge.require_calibration must be a boolean")
-        profiles = judge.get("calibration_profiles", {})
-        if not isinstance(profiles, dict) or set(profiles) - JUDGED:
-            raise ValueError("Calibration profiles must identify judge-based benchmarks")
-        if any(not isinstance(value, str) or not value.strip() for value in profiles.values()):
-            raise ValueError("Calibration profile paths must be nonempty strings")
-        if profiles or judge.get("require_calibration"):
-            if not isinstance(judge.get("deployment_manifest"), str) or not judge["deployment_manifest"]:
-                raise ValueError("Frozen-judge enforcement requires an operator-exported deployment manifest")
-            judge["deployment_manifest"] = str((path.parent / judge["deployment_manifest"]).resolve())
-            judge["calibration_profiles"] = {
-                key: str((path.parent / value).resolve()) for key, value in profiles.items()
-            }
+        if judge.get("require_calibration") or judge.get("calibration_profiles"):
+            raise ValueError("Frozen acceptance/calibration workflows are outside this report-scoped suite")
     return suite
 
 
@@ -160,6 +133,8 @@ def select_documents(name: str, documents: dict, categories: list[str], limit: i
 
 
 def prepare(suite: dict, manifest: Path, bundle: Path, benchmarks: list[dict]) -> None:
+    for benchmark in benchmarks:
+        validate_benchmark(benchmark["name"])
     if bundle.exists():
         raise ValueError("Bundle already exists; use a new directory to preserve provenance")
     loaded = {}
@@ -188,22 +163,14 @@ def prepare(suite: dict, manifest: Path, bundle: Path, benchmarks: list[dict]) -
     if any(benchmark["name"] == "alpaca_eval_2_lc" for benchmark in benchmarks):
         native.require_harness()
         index["alpaca_assets"] = native.prepare_alpaca_assets(bundle / "scorer-assets" / "alpaca")
-    scorer_directory = None
-    if any(benchmark["name"] in ("ifeval", "ifbench", "ifbench_multiturn") for benchmark in benchmarks):
-        native.require_harness()
-        scorer_directory = bundle / "scorer-assets" / "nltk"
-        index["scorer_assets"] = native.prepare_assets(scorer_directory)
-    with native.offline_scorers(scorer_directory):
-        for benchmark in benchmarks:
-            name = benchmark["name"]
-            if name in NATIVE_TASKS:
-                loaded[name] = {
-                    "documents": native.prepare_native(name),
-                    "origin": "pinned-native-task:" + ",".join(NATIVE_TASKS[name]),
-                    "revision": native.harness_pin(),
-                }
-            elif name == "ifbench_multiturn":
-                native.validate_ifbench_cases(loaded[name]["cases"])
+    for benchmark in benchmarks:
+        name = benchmark["name"]
+        if name in NATIVE_TASKS:
+            loaded[name] = {
+                "documents": native.prepare_native(name),
+                "origin": "pinned-native-task:" + ",".join(NATIVE_TASKS[name]),
+                "revision": native.harness_pin(),
+            }
     for name, content in loaded.items():
         content["content_digest"] = digest(content)
         write_json(bundle / (name + ".json"), content)
@@ -222,12 +189,6 @@ def load_bundle(suite: dict, bundle: Path, benchmarks: list[dict]) -> dict:
         if not expected or not actual or digest(actual) != expected["digest"] or actual != expected["files"]:
             raise ValueError("AlpacaEval scorer-asset integrity check failed; prepare a new bundle")
         result["alpaca_assets"] = expected
-    if any(benchmark["name"] in ("ifeval", "ifbench", "ifbench_multiturn") for benchmark in benchmarks):
-        expected = index.get("scorer_assets")
-        actual = native.asset_hashes(bundle / "scorer-assets" / "nltk")
-        if not expected or not actual or digest(actual) != expected["digest"] or actual != expected["files"]:
-            raise ValueError("NLTK scorer-asset integrity check failed; prepare a new bundle")
-        result["scorer_assets"] = expected
     for benchmark in benchmarks:
         name = benchmark["name"]
         if name not in index["benchmarks"]:
@@ -274,9 +235,9 @@ def custom_run(
         row = {"id": case["id"], "case": case, "case_digest": digest(case)}
         try:
             if not answers:
-                answers = open_benchmarks.generate(name, case, target, max_tokens) if name in open_benchmarks.NAMES else (
-                    [case["summary"]] if mode == "validate"
-                    else generate_case(name, case, target, max_tokens)
+                answers = (
+                    open_benchmarks.generate(name, case, target, max_tokens)
+                    if name in open_benchmarks.NAMES else generate_case(name, case, target, max_tokens)
                 )
                 append_jsonl(path, {**row, "status": "generated", "answers": answers})
             if name in open_benchmarks.NAMES:
@@ -324,6 +285,8 @@ def run(
 ) -> dict:
     from scripts.helpfulness import eqbench, open_benchmarks, open_models
 
+    for benchmark in benchmarks:
+        validate_benchmark(benchmark["name"])
     if limit is not None and limit < 1:
         raise ValueError("limit must be a positive integer")
     if any(item["name"] in open_benchmarks.NAMES | EXTERNAL_TASKS for item in benchmarks):
@@ -362,38 +325,18 @@ def run(
         endpoint_key(judge_config)
         if any(benchmark["name"] in ("mt_bench", "alpaca_eval_2_lc") for benchmark in benchmarks) and not endpoint_key(judge_config):
             raise ValueError("Native SDK-based judging requires an explicit judge API-key environment variable")
-    calibrations = {}
-    if needs_judge:
-        from scripts.helpfulness.acceptance import validate_judge_lock
-
-        for benchmark in benchmarks:
-            name = benchmark["name"]
-            if name not in JUDGED:
-                continue
-            profile = judge_config.get("calibration_profiles", {}).get(name)
-            if not profile and judge_config.get("require_calibration"):
-                raise ValueError(f"{name}: a passing frozen judge calibration is required")
-            if profile:
-                strata = None
-                if name == "mt_bench":
-                    selected = select_documents(
-                        name, data[name]["documents"], benchmark.get("categories", []), limit
-                    )
-                    strata = sorted({row["category"] for row in selected["mt_bench"]})
-                calibrations[name] = validate_judge_lock(
-                    Path(profile), name, judge_config, Path.cwd(), strata,
-                )
+    if judge_config.get("require_calibration") or judge_config.get("calibration_profiles"):
+        raise ValueError("Frozen acceptance/calibration workflows are outside this report-scoped suite")
     native_selected = any(
         benchmark["name"] in NATIVE_TASKS
-        or benchmark["name"] in ("ifbench_multiturn", "arena_hard_v2")
+        or benchmark["name"] == "arena_hard_v2"
         for benchmark in benchmarks
     )
     if native_selected:
         native.require_harness()
     relevant_packages = {
         "lm-eval", "datasets", "alpaca-eval", "openai", "numpy", "pandas",
-        "nltk", "emoji", "syllapy", "setuptools", "langdetect", "immutabledict",
-        "spacy", "torch", "transformers", "tokenizers", "huggingface-hub",
+        "torch", "transformers", "tokenizers", "huggingface-hub",
         "statsmodels", "scikit-learn", "scipy", "tiktoken",
         "glicko2", "trueskill", "joblib", "python-dotenv", "wordfreq", "requests", "tqdm",
     }
@@ -414,7 +357,6 @@ def run(
             for path in Path(__file__).parent.glob("*.py")
         }),
         "dependency_versions": versions,
-        "judge_calibrations": calibrations,
         "open_model_provenance": model_provenance,
     }
     fingerprint = digest(identity)
@@ -435,7 +377,6 @@ def run(
             checkpoint["name"]: {
                 benchmark["name"]: {
                     "status": "unprocessed", "protocol": PROTOCOLS[benchmark["name"]],
-                    **(abstention_subset.metadata(benchmark) if benchmark["name"] == "abstention_bench" else {}),
                     "mode": benchmark.get("mode", "generate"),
                 }
                 for benchmark in benchmarks
@@ -460,12 +401,9 @@ def run(
                     continue
                 summary = {
                     "protocol": PROTOCOLS[name], "status": "running",
-                    **(abstention_subset.metadata(benchmark) if name == "abstention_bench" else {}),
                     "mode": mode, "sample_limit": limit,
                     "categories": benchmark.get("categories", []),
                 }
-                if name in calibrations:
-                    summary["judge_calibration"] = calibrations[name]
                 summaries[name] = summary
                 write_json(summary_path, summary)
                 completed = False
@@ -543,11 +481,9 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("run requires --output")
         data = load_bundle(suite, args.bundle, benchmarks)
         # Dataset acquisition is an explicit prepare step, never an evaluation side effect.
-        scorer_directory = args.bundle / "scorer-assets" / "nltk" if "scorer_assets" in data else None
         alpaca_directory = args.bundle / "scorer-assets" / "alpaca" if "alpaca_assets" in data else None
         with (
             native.environment({"HF_HUB_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1", "WANDB_MODE": "disabled"}),
-            native.offline_scorers(scorer_directory),
             native.offline_alpaca_assets(alpaca_directory),
         ):
             report = run(

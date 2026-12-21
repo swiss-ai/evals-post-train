@@ -16,27 +16,11 @@ from scripts.helpfulness.core import (
     digest, endpoint_key, endpoint_model, endpoint_url, number, write_json,
 )
 
-NLTK_PACKAGES = ("punkt", "punkt_tab", "stopwords", "averaged_perceptron_tagger_eng")
-
-
 def asset_hashes(directory: Path) -> dict[str, str]:
     return {
         path.relative_to(directory).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in sorted(directory.rglob("*")) if path.is_file()
     }
-
-
-def prepare_assets(directory: Path) -> dict:
-    import nltk
-
-    directory.mkdir(parents=True, mode=0o700)
-    for package in NLTK_PACKAGES:
-        if not nltk.download(package, download_dir=str(directory), quiet=True):
-            raise RuntimeError(
-                f"Could not stage NLTK {package}; use an owner-private Linux bundle directory"
-            )
-    files = asset_hashes(directory)
-    return {"files": files, "digest": digest(files)}
 
 
 def prepare_alpaca_assets(directory: Path) -> dict:
@@ -71,28 +55,6 @@ def offline_alpaca_assets(directory: Path | None):
 
     with patch.object(glm_winrate, "hf_hub_download", staged_download):
         yield
-
-
-@contextmanager
-def offline_scorers(directory: Path | None):
-    if directory is None:
-        yield
-        return
-    with environment({"NLTK_DATA": str(directory)}):
-        import nltk
-
-        paths, download = list(nltk.data.path), nltk.download
-        nltk.data.path.insert(0, str(directory))
-
-        def refuse_download(*args, **kwargs):
-            raise ValueError("Missing NLTK scorer assets; run prepare instead of downloading during evaluation")
-
-        nltk.download = refuse_download
-        try:
-            yield
-        finally:
-            nltk.data.path[:] = paths
-            nltk.download = download
 
 
 def harness_pin() -> str:
@@ -184,15 +146,6 @@ def prepare_native(name: str) -> dict[str, list[dict]]:
         key: [dict(doc) for doc in (task.test_docs() if task.has_test_docs() else task.validation_docs())]
         for key, task in tasks.items()
     }
-
-
-def validate_ifbench_cases(cases: list[dict]) -> None:
-    from lm_eval.tasks.ifbench.instructions_registry import INSTRUCTION_DICT
-
-    for case in cases:
-        unknown = set(case["instruction_id_list"]) - set(INSTRUCTION_DICT)
-        if unknown:
-            raise ValueError(f"Unsupported held-out IFBench verifier IDs: {sorted(unknown)}")
 
 
 def alpaca_aggregation(

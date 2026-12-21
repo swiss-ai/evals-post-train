@@ -135,6 +135,10 @@ class MTBenchPilotTests(unittest.TestCase):
         metric = SimpleNamespace(
             _load_judge_prompts=lambda: {},
             _parse_score=lambda text: float(text.removeprefix("[[").removesuffix("]]")),
+            _run_judging=None,
+            mt_bench_turn_1_score=Mock(return_value=7.65 if no_final else 8),
+            mt_bench_turn_2_score=Mock(return_value=4),
+            mt_bench_score=Mock(return_value=5.825 if no_final else 6),
         )
 
         def grade(client, model, item, turn, prompts):
@@ -158,7 +162,12 @@ class MTBenchPilotTests(unittest.TestCase):
                 "lm_eval.api.rate_limiter": SimpleNamespace(JUDGE_REQUESTS_PER_MINUTE_ENV="FIXTURE_RATE"),
             }),
         ):
-            return pilot.run(self.args)
+            result = pilot.run(self.args)
+            for aggregator in (
+                metric.mt_bench_score, metric.mt_bench_turn_1_score, metric.mt_bench_turn_2_score,
+            ):
+                aggregator.assert_called_once_with([])
+            return result
 
     def test_judging_reports_separate_turns_and_never_averages_away_bad_judgments(self):
         result = self.judge()

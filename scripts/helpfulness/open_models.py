@@ -108,12 +108,12 @@ def validate_suite(suite: dict, checkpoints: list[dict], benchmarks: list[dict])
     requirements = {"chat"}
     if "sycophancy" in names:
         requirements |= {"text_completions", "token_logprobs"}
-    if names & {"eqbench3", "eqbench_creative_v3"}:
+    if "eqbench3" in names:
         requirements.add("min_p")
     targets = {item["name"]: provenance(item["endpoint"], requirements) for item in checkpoints}
     from scripts.helpfulness.adapters import JUDGED
 
-    judge_requirements = {"chat", "min_p"} if "eqbench_creative_v3" in names else {"chat"}
+    judge_requirements = {"chat"}
     judge = provenance(suite["judge"], judge_requirements) if names & JUDGED else None
     if judge:
         for target in targets.values():

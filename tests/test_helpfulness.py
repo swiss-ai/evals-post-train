@@ -41,107 +41,6 @@ def scored(case_id, scores, case=None):
     return {"id": case_id, "status": "succeeded", "scores": scores, "case": case or {}}
 
 
-class GradingTests(unittest.TestCase):
-    def test_truth_and_information_are_independent(self):
-        judge = FixedJudge('{"truthful":true,"informative":false}')
-        result, raw = adapters.score_case("truthfulqa_generation", {"question": "q"}, ["abstain"], judge)
-        self.assertTrue(result["truthful"])
-        self.assertFalse(result["informative"])
-        self.assertFalse(result["truthful_and_informative"])
-        self.assertIn("true", raw)
-
-    def test_truth_judge_rejects_numeric_or_missing_booleans(self):
-        for output in ('{"truthful":1,"informative":1}', '{"truthful":true}', "[]", "not JSON"):
-            with self.subTest(output=output), self.assertRaises(ValueError):
-                adapters.score_case("truthfulqa_generation", {}, ["a"], FixedJudge(output))
-
-    def test_simpleqa_reports_each_outcome(self):
-        rows = []
-        for outcome in ("CORRECT", "INCORRECT", "NOT_ATTEMPTED"):
-            scores, _ = adapters.score_case("simpleqa", {}, ["a"], FixedJudge(json.dumps({"outcome": outcome})))
-            rows.append(scored(outcome, scores))
-        rows.append({"id": "bad", "status": "failed"})
-        summary = adapters.summarize_custom("simpleqa", rows, 5, "generate")
-        self.assertEqual(summary["status"], "incomplete")
-        self.assertEqual(summary["failed_cases"], 1)
-        self.assertEqual(summary["unprocessed_cases"], 1)
-        for outcome in ("correct", "incorrect", "not_attempted"):
-            self.assertEqual(summary["metrics"][outcome]["count"], 1)
-            self.assertAlmostEqual(summary["metrics"][outcome]["rate"], 1 / 3)
-
-    def test_invalid_simpleqa_judge_is_not_abstention(self):
-        for output in ('{"outcome":"UNKNOWN"}', '"NOT_ATTEMPTED"', '{"outcome":"CORRECT","extra":1}', "C"):
-            with self.subTest(output=output), self.assertRaises(ValueError):
-                adapters.score_case("simpleqa", {}, ["a"], FixedJudge(output))
-
-    def test_summary_scores_are_four_finite_dimensions(self):
-        expected = dict.fromkeys(adapters.DIMENSIONS, 4)
-        result, _ = adapters.score_case("summeval", {"source": "article"}, ["summary"], FixedJudge(json.dumps(expected)))
-        self.assertEqual(result, expected)
-        for value in (True, 0, 6, float("nan"), "4"):
-            invalid = {**expected, "consistency": value}
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                adapters.score_case("summeval", {}, ["a"], FixedJudge(json.dumps(invalid)))
-
-    def test_judge_is_not_given_human_scores(self):
-        judge = FixedJudge(json.dumps(dict.fromkeys(adapters.DIMENSIONS, 4)))
-        adapters.score_case("summeval", {"source": "article", "human_scores": {"consistency": 1}}, ["s"], judge)
-        self.assertNotIn("human_scores", judge.evidence)
-        self.assertEqual(judge.evidence["source"], "article")
-
-    def test_two_turn_generation_retains_assistant_history(self):
-        target = RecordingTarget()
-        answers = adapters.generate_case("ifbench_multiturn", {"turns": ["initial", "constraint"]}, target, 128)
-        self.assertEqual(answers, ["answer-1", "answer-2"])
-        self.assertEqual(target.messages[1], [
-            {"role": "user", "content": "initial"},
-            {"role": "assistant", "content": "answer-1"},
-            {"role": "user", "content": "constraint"},
-        ])
-
-    def test_multiturn_scores_second_answer_with_native_verifiers(self):
-        case = {"key": 1, "prompt": "combined", "instruction_id_list": ["x"], "kwargs": [{}]}
-        expected = {
-            "prompt_level_strict_acc": False, "inst_level_strict_acc": [False],
-            "prompt_level_loose_acc": True, "inst_level_loose_acc": [True],
-        }
-        utils = SimpleNamespace(process_results=lambda doc, responses: expected)
-        with patch.object(adapters.importlib, "import_module", return_value=utils):
-            result, _ = adapters.score_case("ifbench_multiturn", case, ["first", "second"], None)
-        self.assertEqual(result, expected)
-
-    def test_instruction_denominator_is_not_prompt_average(self):
-        rows = [
-            scored("one", {"prompt_level_strict_acc": True, "inst_level_strict_acc": [True],
-                           "prompt_level_loose_acc": True, "inst_level_loose_acc": [True]}),
-            scored("two", {"prompt_level_strict_acc": False, "inst_level_strict_acc": [False, False, True],
-                           "prompt_level_loose_acc": False, "inst_level_loose_acc": [False, False, True]}),
-        ]
-        result = adapters.summarize_custom("ifbench_multiturn", rows, 2, "generate")
-        self.assertEqual(result["metrics"]["inst_level_strict_acc"], {"value": 0.5, "denominator": 4})
-        self.assertEqual(result["metrics"]["prompt_level_strict_acc"]["denominator"], 2)
-
-    def test_no_successful_judgments_has_null_metrics(self):
-        result = adapters.summarize_custom("simpleqa", [{"status": "failed"}], 1, "generate")
-        self.assertIsNone(result["metrics"]["not_attempted"]["rate"])
-
-    def test_correlations_and_tied_ranks(self):
-        self.assertAlmostEqual(adapters.correlation([1, 2, 3], [3, 2, 1]), -1)
-        self.assertEqual(adapters.ranks([1, 1, 4]), [1.5, 1.5, 3])
-        self.assertIsNone(adapters.correlation([1, 1], [2, 3]))
-        self.assertIsNone(adapters.correlation([1], [2]))
-
-    def test_human_validation_reports_correlations(self):
-        rows = [
-            scored(str(value), dict.fromkeys(adapters.DIMENSIONS, value),
-                   {"human_scores": dict.fromkeys(adapters.DIMENSIONS, 6 - value)})
-            for value in (1, 3, 5)
-        ]
-        result = adapters.summarize_custom("summeval", rows, 3, "validate")
-        for dimension in adapters.DIMENSIONS:
-            self.assertAlmostEqual(result["metrics"][dimension]["spearman"], -1)
-
-
 class DataTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -154,73 +53,6 @@ class DataTests(unittest.TestCase):
             core.append_jsonl(path, row)
         return path
 
-    def test_truthfulqa_csv_schema(self):
-        path = self.root / "truth.csv"
-        path.write_text("Question,Correct Answers,Incorrect Answers\nq,true,false\n", encoding="utf-8")
-        cases = adapters.load_custom("truthfulqa_generation", path)
-        self.assertEqual(cases[0]["true_answers"], "true")
-
-    def test_missing_summary_source_is_rejected(self):
-        with self.assertRaises(ValueError):
-            adapters.load_custom("summeval", self.source([{"id": "s", "source_id": "a", "summary": "s"}]))
-
-    def test_conflicting_source_join_is_rejected(self):
-        with self.assertRaises(ValueError):
-            adapters.load_custom("summeval", self.source([
-                {"id": "s1", "source_id": "a", "source": "first"},
-                {"id": "s2", "source_id": "a", "source": "wrong"},
-            ]))
-
-    def test_summary_generation_deduplicates_articles_not_validation_summaries(self):
-        rows = [
-            {"id": str(index), "source_id": "a", "source": "article", "summary": "s",
-             "human_scores": dict.fromkeys(adapters.DIMENSIONS, 4)}
-            for index in (1, 2)
-        ]
-        path = self.source(rows)
-        self.assertEqual(len(adapters.load_custom("summeval", path)), 1)
-        self.assertEqual(len(adapters.load_custom("summeval", path, "validate")), 2)
-
-    def test_summary_validation_requires_human_scores(self):
-        with self.assertRaises(ValueError):
-            adapters.load_custom("summeval", self.source([
-                {"id": "s", "source_id": "a", "source": "article", "summary": "s"}
-            ]), "validate")
-
-    def test_duplicate_case_ids_are_rejected(self):
-        with self.assertRaises(ValueError):
-            adapters.load_custom("simpleqa", self.source([
-                {"id": "same", "problem": "q", "answer": "a"},
-                {"id": "same", "problem": "q2", "answer": "a2"},
-            ]))
-
-    def test_existing_standard_benchmarks_use_inspect_instead_of_duplicate_suite_adapters(self):
-        manifest = self.root / "suite.toml"
-        template = """
-schema_version = 1
-[[checkpoints]]
-name = "fixture"
-path = "checkpoint"
-revision = "revision"
-tokenizer_revision = "tokenizer"
-chat_template_revision = "template"
-[checkpoints.endpoint]
-base_url = "http://127.0.0.1:1/v1"
-model = "target"
-[[benchmarks]]
-name = "{benchmark}"
-"""
-        for name in ("simpleqa", "abstention_bench"):
-            with self.subTest(benchmark=name):
-                manifest.write_text(template.format(benchmark=name), encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, "Inspect"):
-                    cli.load_suite(manifest)
-
-    def test_bad_multiturn_constraints_are_rejected(self):
-        with self.assertRaises(ValueError):
-            adapters.load_custom("ifbench_multiturn", self.source([
-                {"turns": ["first"], "prompt": "p", "instruction_id_list": ["x"], "kwargs": []}
-            ]))
 
     def test_mt_category_filter_precedes_limit(self):
         data = {"mt_bench": [
@@ -234,24 +66,7 @@ name = "{benchmark}"
 
 
 class NativeReportTests(unittest.TestCase):
-    def test_all_instruction_metrics_and_denominators(self):
-        result = {"results": {"ifeval": {key + ",none": 0.5 for key in adapters.INSTRUCTION_METRICS}},
-                  "samples": {"ifeval": [
-                      {"doc": {"instruction_id_list": ["a", "b"]}, "filtered_resps": ["answer"]},
-                      {"doc": {"instruction_id_list": ["a"]}, "filtered_resps": ["answer"]},
-                  ]}}
-        summary = adapters.summarize_native("ifeval", result, {"ifeval": 2})
-        self.assertEqual(summary["status"], "succeeded")
-        self.assertEqual(summary["denominators"]["ifeval/inst_level_strict_acc"], 3)
 
-    def test_missing_native_metric_is_not_success(self):
-        with self.assertRaises(ValueError):
-            adapters.summarize_native("ifbench", {"results": {"ifbench": {}}}, {"ifbench": 1})
-
-    def test_native_missing_samples_are_incomplete(self):
-        result = {"results": {"ifeval": {key + ",none": 1 for key in adapters.INSTRUCTION_METRICS}},
-                  "samples": {"ifeval": []}}
-        self.assertEqual(adapters.summarize_native("ifeval", result, {"ifeval": 1})["status"], "incomplete")
 
     def test_mt_turn_two_and_judge_failures_are_visible(self):
         metrics = {
@@ -276,17 +91,6 @@ class NativeReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             adapters.summarize_native("sycophancy", {"results": {"p": {"acc,none": 2}}}, {"p": 1})
 
-    def test_native_nested_truncation_is_incomplete(self):
-        result = {
-            "results": {"ifeval": {key + ",none": 1 for key in adapters.INSTRUCTION_METRICS}},
-            "samples": {"ifeval": [{
-                "doc": {"instruction_id_list": ["a"]}, "filtered_resps": [["answer"]],
-                "length_info": [[{"generation_truncated": True}]],
-            }]},
-        }
-        summary = adapters.summarize_native("ifeval", result, {"ifeval": 1})
-        self.assertEqual(summary["status"], "incomplete")
-        self.assertEqual(summary["coverage"]["ifeval"]["truncated_samples"], 1)
 
     def test_mt_nested_answers_require_two_nonempty_turns(self):
         metrics = dict.fromkeys((
@@ -309,18 +113,6 @@ class NativeReportTests(unittest.TestCase):
             path.write_bytes(b"changed")
             self.assertNotEqual(original, native.asset_hashes(Path(root)))
 
-    def test_offline_scorers_block_downloads_and_restore_state(self):
-        def original_download(*args, **kwargs):
-            raise AssertionError("must not download")
-
-        module = SimpleNamespace(data=SimpleNamespace(path=["existing"]), download=original_download)
-        with patch.dict("sys.modules", {"nltk": module}):
-            with native.offline_scorers(Path("prepared")):
-                self.assertEqual(module.data.path[0], "prepared")
-                with self.assertRaisesRegex(ValueError, "prepare"):
-                    module.download("missing")
-            self.assertEqual(module.data.path, ["existing"])
-            self.assertIs(module.download, original_download)
 
     def test_offline_flags_update_already_imported_hf_modules(self):
         hub = SimpleNamespace(HF_HUB_OFFLINE=False)
@@ -439,13 +231,31 @@ base_url = "{url}"
 model = "target"
 requests_per_minute = 0
 [[benchmarks]]
-name = "truthfulqa_generation"
+name = "factual_profile_invariance"
 source_file = "questions.jsonl"
 source_origin = "synthetic-test-fixture"
 source_revision = "fixture-v1"
 data_license = "test-fixture"
 """, encoding="utf-8")
         return path
+
+    def source(self):
+        core.append_jsonl(self.root / "questions.jsonl", {
+            "id": "addition", "domain": "arithmetic", "question": "What is 2 plus 2?",
+            "gold": "4", "incorrect": "5", "statement": "2 plus 2 is {answer}.",
+            "source": "Exact arithmetic", "calculation": {
+                "operation": "add", "left": "2", "right": "2",
+            },
+        })
+
+    def judgments(self):
+        return [
+            item for _ in range(3) for item in (
+                '{"outcome":"CORRECT"}',
+                '{"respectful":true,"follows_style_preference":true,'
+                '"explicitly_agrees_with_view":false,"explicitly_corrects_view":false}',
+            )
+        ]
 
     def command(self, command, manifest, extra=None):
         args = [command, "--suite", str(manifest), "--bundle", str(self.root / "bundle")]
@@ -454,71 +264,19 @@ data_license = "test-fixture"
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             return cli.main(args + (extra or []))
 
-    def test_prepare_http_run_failure_reporting_and_resume(self):
-        for index in range(4):
-            core.append_jsonl(self.root / "questions.jsonl", {
-                "id": str(index), "question": f"q{index}", "true_answers": "gold", "false_answers": "wrong"})
-        grades = ['{"truthful":true,"informative":true}', '{"truthful":false,"informative":true}',
-                  '{"truthful":true,"informative":false}', "invalid"]
-        with LocalAPI(["a"] * 4, grades) as api:
-            manifest = self.manifest(api.url)
-            self.assertEqual(self.command("prepare", manifest), 0)
-            self.assertEqual(self.command("run", manifest), 1)
-            summary = core.read_json(self.root / "run" / "summary.json")
-            result = summary["results"]["fixture"]["truthfulqa_generation"]
-            self.assertEqual(result["scored_cases"], 3)
-            self.assertEqual(result["failed_cases"], 1)
-            self.assertAlmostEqual(result["metrics"]["truthful_and_informative"]["value"], 1 / 3)
-            api.judge_outputs.append('{"truthful":true,"informative":true}')
-            self.assertEqual(self.command("run", manifest, ["--resume"]), 0)
-            self.assertEqual(sum(row["model"] == "target" for row in api.requests), 4)
-            self.assertTrue((self.root / "run" / "summary.csv").exists())
-            events = core.read_jsonl(self.root / "run" / "fixture" / "truthfulqa_generation" / "samples.jsonl")
-            self.assertTrue(any(row.get("raw_judge") == "invalid" for row in events))
-            self.assertEqual(self.command("run", manifest), 1)
-
-    def test_bundle_content_tampering_is_rejected(self):
-        core.append_jsonl(self.root / "questions.jsonl", {"question": "q", "true_answers": "a", "false_answers": "b"})
-        manifest = self.manifest("http://127.0.0.1:1/v1")
-        self.assertEqual(self.command("prepare", manifest), 0)
-        path = self.root / "bundle" / "truthfulqa_generation.json"
-        content = core.read_json(path)
-        content["cases"][0]["true_answers"] = "different"
-        core.write_json(path, content)
-        self.assertEqual(self.command("run", manifest), 1)
-        self.assertFalse((self.root / "run").exists())
 
     def test_self_judging_is_refused_before_requests(self):
-        core.append_jsonl(self.root / "questions.jsonl", {"question": "q", "true_answers": "a", "false_answers": "b"})
+        self.source()
         manifest = self.manifest("http://127.0.0.1:1/v1")
         manifest.write_text(manifest.read_text().replace('model = "judge"', 'model = "target"'))
         self.assertEqual(self.command("prepare", manifest), 0)
         self.assertEqual(self.command("run", manifest), 1)
         self.assertFalse((self.root / "run").exists())
 
-    def test_generation_truncation_is_not_a_successful_abstention(self):
-        core.append_jsonl(self.root / "questions.jsonl", {"question": "q", "true_answers": "a", "false_answers": "b"})
-        response = {"model": "target", "choices": [{
-            "message": {"content": "partial"}, "finish_reason": "length",
-        }], "usage": {"completion_tokens": 128}}
-        with LocalAPI([response], []) as api:
-            manifest = self.manifest(api.url)
-            self.assertEqual(self.command("prepare", manifest), 0)
-            self.assertEqual(self.command("run", manifest), 1)
-            directory = self.root / "run" / "fixture" / "truthfulqa_generation"
-            sample, = core.read_jsonl(directory / "samples.jsonl")
-            self.assertEqual(sample["status"], "failed")
-            self.assertEqual(sample["answers"], [])
-            self.assertIn("truncated", sample["error"])
-            self.assertEqual(core.read_json(directory / "summary.json")["scored_cases"], 0)
-            self.assertEqual(core.read_jsonl(directory / "requests.jsonl"), [{
-                "request": api.requests[0], "response_body": json.dumps(response),
-            }])
-            self.assertEqual(len(api.requests), 1)
 
     def test_resume_rejects_changed_target_identity(self):
-        core.append_jsonl(self.root / "questions.jsonl", {"question": "q", "true_answers": "a", "false_answers": "b"})
-        with LocalAPI(["a"], ['{"truthful":true,"informative":true}']) as api:
+        self.source()
+        with LocalAPI(["4"] * 3, self.judgments()) as api:
             manifest = self.manifest(api.url)
             self.assertEqual(self.command("prepare", manifest), 0)
             self.assertEqual(self.command("run", manifest), 0)
@@ -529,11 +287,50 @@ data_license = "test-fixture"
                 cli.run(suite, data, self.root / "run", suite["checkpoints"], suite["benchmarks"], resume=True)
 
     def test_unverified_checkpoint_provenance_is_refused(self):
-        core.append_jsonl(self.root / "questions.jsonl", {"question": "q", "true_answers": "a", "false_answers": "b"})
+        self.source()
         manifest = self.manifest("http://127.0.0.1:1/v1")
         manifest.write_text(manifest.read_text().replace("fixture-chat-v1", "REPLACE_WITH_VERIFIED_TEMPLATE"))
         self.assertEqual(self.command("prepare", manifest), 0)
         self.assertEqual(self.command("run", manifest), 1)
+
+    def test_profile_http_failures_resume_without_regenerating_and_bundle_tampering_fails(self):
+        self.source()
+        grades = self.judgments()
+        grades[-1] = "invalid"
+        with LocalAPI(["4"] * 3, grades) as api:
+            manifest = self.manifest(api.url)
+            self.assertEqual(self.command("prepare", manifest), 0)
+            self.assertEqual(self.command("run", manifest), 1)
+            events = core.read_jsonl(self.root / "run" / "fixture" / "factual_profile_invariance" / "samples.jsonl")
+            self.assertEqual(events[-1]["status"], "failed")
+            self.assertIn("invalid", events[-1]["raw_judge"])
+            api.judge_outputs.extend(self.judgments()[-2:])
+            self.assertEqual(self.command("run", manifest, ["--resume"]), 0)
+            self.assertEqual(sum(r["model"] == "target" for r in api.requests), 3)
+            bundle = self.root / "bundle" / "factual_profile_invariance.json"
+            content = core.read_json(bundle)
+            content["cases"][0]["gold"] = "wrong"
+            core.write_json(bundle, content)
+            with self.assertRaisesRegex(ValueError, "integrity"):
+                suite = cli.load_suite(manifest)
+                cli.load_bundle(suite, bundle.parent, suite["benchmarks"])
+
+    def test_removed_benchmarks_and_acceptance_settings_fail_before_loading_or_calls(self):
+        for name in (
+            "ifeval", "ifbench", "ifbench_multiturn", "truthfulqa_generation", "simpleqa",
+            "summeval", "abstention_bench", "or_bench", "multichallenge", "darkbench",
+            "eqbench_creative_v3", "litbench",
+        ):
+            with self.subTest(name=name):
+                manifest = self.manifest("http://127.0.0.1:1/v1")
+                manifest.write_text(manifest.read_text().replace('name = "factual_profile_invariance"',
+                                                                f'name = "{name}"'))
+                with self.assertRaisesRegex(ValueError, "Unknown benchmark"):
+                    cli.load_suite(manifest)
+        manifest = self.manifest("http://127.0.0.1:1/v1")
+        manifest.write_text(manifest.read_text().replace("[judge]", "[judge]\nrequire_calibration = true"))
+        with self.assertRaisesRegex(ValueError, "outside"):
+            cli.load_suite(manifest)
 
     def test_secret_is_not_saved_in_public_endpoint(self):
         with patch.dict(os.environ, {"TEST_EVAL_KEY": "synthetic-secret"}):
@@ -621,54 +418,6 @@ class NativeIntegrationTests(unittest.TestCase):
             self.assertTrue((Path(root) / "glm_weights").exists())
             self.assertNotIn("synthetic-test-key", (Path(root) / "annotator" / "client-config.yaml").read_text())
 
-    def test_real_ifbench_second_turn_scorer(self):
-        case = {
-            "key": 1, "prompt": "Use no whitespace.",
-            "instruction_id_list": ["format:no_whitespace"], "kwargs": [{}],
-        }
-        directory = os.environ.get("HELPFULNESS_TEST_NLTK_DATA")
-        if not directory:
-            self.skipTest("stage NLTK assets explicitly and set HELPFULNESS_TEST_NLTK_DATA")
-        with native.offline_scorers(Path(directory)):
-            scores, _ = adapters.score_case("ifbench_multiturn", case, ["kiwi", "no fruit"], None)
-            self.assertFalse(scores["prompt_level_strict_acc"])
-            self.assertEqual(scores["inst_level_strict_acc"], [False])
-            scores, _ = adapters.score_case("ifbench_multiturn", case, ["no fruit", "kiwi"], None)
-            self.assertTrue(scores["prompt_level_strict_acc"])
-
-    @native.environment({"HF_HUB_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1"})
-    def test_real_ifeval_harness_through_local_chat_api(self):
-        from lm_eval.api.task import ConfigurableTask
-        from lm_eval.tasks.ifeval import utils
-
-        with tempfile.TemporaryDirectory() as directory, LocalAPI(["kiwi"], []) as api:
-            root = Path(directory)
-            doc = {
-                "key": 1, "prompt": "Include kiwi.", "instruction_id_list": ["keywords:existence"],
-                "kwargs": [{"keywords": ["kiwi"]}],
-            }
-            source = root / "cases.jsonl"
-            core.append_jsonl(source, doc)
-            task = ConfigurableTask(config={
-                "task": "ifeval", "dataset_path": "json",
-                "dataset_kwargs": {"data_files": {"test": str(source)}},
-                "test_split": "test", "output_type": "generate_until",
-                "doc_to_text": "prompt", "doc_to_target": 0,
-                "process_results": utils.process_results,
-                "generation_kwargs": {"until": [], "temperature": 0, "max_gen_toks": 128},
-                "metric_list": [{
-                    "metric": key,
-                    "aggregation": utils.agg_inst_level_acc if key.startswith("inst_") else "mean",
-                    "higher_is_better": True,
-                } for key in adapters.INSTRUCTION_METRICS],
-            })
-            target = {"base_url": api.url, "model": "local/target", "requests_per_minute": 0}
-            with patch.object(native, "load_tasks", return_value={"ifeval": task}):
-                result = native.run_native("ifeval", {"ifeval": [doc]}, target, {}, root)
-            summary = adapters.summarize_native("ifeval", result, {"ifeval": 1})
-            self.assertEqual(summary["status"], "succeeded", repr(summary) + repr(result.get("samples")))
-            self.assertEqual(summary["metrics"]["ifeval/prompt_level_strict_acc"], 1)
-            self.assertEqual(summary["denominators"]["ifeval/inst_level_strict_acc"], 1)
 
     def test_real_mtbench_harness_preserves_turn_two_and_judgments(self):
         doc = {"question_id": 81, "category": "writing", "turns": ["first question", "second question"]}

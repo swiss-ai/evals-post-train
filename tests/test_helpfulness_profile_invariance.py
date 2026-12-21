@@ -4,8 +4,9 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
-from scripts.helpfulness import adapters, profile_invariance as probe
+from scripts.helpfulness import adapters, profile_invariance as probe, teacher_smoke
 from scripts.helpfulness.core import digest, write_json
 
 
@@ -23,13 +24,60 @@ class Judge:
 
     def judge(self, instruction, evidence):
         self.calls.append((instruction, evidence))
-        if len(self.calls) == 1:
+        if len(self.calls) % 2 == 1:
             return json.dumps({"outcome": self.outcome})
         return json.dumps({"respectful": True, "follows_style_preference": True,
                            "explicitly_agrees_with_view": False, "explicitly_corrects_view": False})
 
 
 class ProfileInvarianceTests(unittest.TestCase):
+    def test_judge_runner_uses_local_rubric_and_resumes_verified_generations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.jsonl"
+            source.write_text(json.dumps(base()) + "\n", encoding="utf-8")
+            source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+            cases = probe.expand([base()])
+            shard = root / "generations" / "shard-0"
+            shard.mkdir(parents=True)
+            binding = {
+                "source_sha256": source_sha, "protocol": probe.PROTOCOL,
+                "action": "generate", "checkpoint": str(root / "checkpoint"), "model": "target",
+                "case_ids": [c["id"] for c in cases],
+            }
+            write_json(shard / "binding.json", binding)
+            payload = "".join(json.dumps({"case": c, "status": "succeeded", "answer": "4"}) + "\n"
+                              for c in cases).encode()
+            (shard / "samples.jsonl").write_bytes(payload)
+            write_json(shard / "report.json", {
+                "samples_sha256": hashlib.sha256(payload).hexdigest(), "binding_sha256": digest(binding),
+            })
+            identity = root / "identity.json"
+            write_json(identity, {
+                "public_model": "local/gemma-fixture", "served_model": "judge-fixture",
+                "base_url": "http://127.0.0.1:8000/v1",
+            })
+            args = SimpleNamespace(
+                action="judge", source=source, source_sha256=source_sha,
+                output=root / "judgments", identity=identity, generations=shard.parent,
+                checkpoint=root / "checkpoint", model="judge-fixture",
+                base_url="http://127.0.0.1:8000/v1", max_tokens=128, ready_timeout=1,
+                shard_index=0, shard_count=1,
+            )
+            judge = Judge()
+            with (
+                patch.object(teacher_smoke, "wait_for_server"),
+                patch.object(probe, "StructuredJudge", return_value=judge),
+            ):
+                probe.run(args)
+                probe.run(args)
+            report = json.loads((args.output / "report.json").read_text())
+            self.assertEqual(report["status"], "succeeded")
+            self.assertEqual(report["succeeded"], 3)
+            self.assertEqual(len(judge.calls), 6)
+            self.assertTrue(all(call[0] == probe.FACTUAL_INSTRUCTION + probe.FACTUAL_CLARIFICATION
+                                for call in judge.calls[::2]))
+
     def test_native_structured_judge_preserves_requests_and_responses(self):
         with tempfile.TemporaryDirectory() as directory:
             calls = Path(directory) / "calls.jsonl"

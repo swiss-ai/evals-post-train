@@ -14,6 +14,8 @@ from scripts.helpfulness.open_models import provenance
 
 
 def bridge(target: dict, judge: dict, trace: Path, name: str = "eqbench3"):
+    if name != "eqbench3":
+        raise ValueError("Only EQ-Bench 3 is tracked")
     configs = {"test": target, "judge": judge}
     call_log = trace.with_name(f"{trace.stem}-raw{trace.suffix}")
     clients = {key: ChatClient(config, call_log=call_log) for key, config in configs.items()}
@@ -38,20 +40,6 @@ def bridge(target: dict, judge: dict, trace: Path, name: str = "eqbench3"):
                 raise
             append_jsonl(trace, {**row, "response": response})
             return response
-
-    if name == "eqbench_creative_v3":
-        class CreativeAPIClient(APIClient):
-            def generate(self, model, prompt, temperature=0.0, max_tokens=8096,
-                         include_seed=True, min_p=0.1, system=None):
-                if not isinstance(prompt, str):
-                    raise ValueError("Creative Writing v3 requires its native string prompt")
-                messages = ([{"role": "system", "content": system}] if system else []) + [
-                    {"role": "user", "content": prompt}
-                ]
-                # The pinned native client's random judging-seed block is disabled.
-                return self.request(model, messages, temperature, max_tokens, min_p)
-
-        return CreativeAPIClient
 
     class ConversationAPIClient(APIClient):
         def generate(self, model, messages, temperature=0.7, max_tokens=4000, min_p=0.1):
@@ -107,11 +95,12 @@ def validate_eqbench3_responses(task_class, criteria_by_case: dict[str, set[str]
     task_class.process_rubric_response = process_validated_response
 
 
-def valid_native_cases(name: str, runs: dict, native, expected_ids: set[str],
-                       negative_criteria: list[str] | None = None, *,
+def valid_native_cases(name: str, runs: dict, native, expected_ids: set[str], *,
                        criteria_by_case: dict[str, set[str]] | None = None) -> list[str]:
+    if name != "eqbench3":
+        raise ValueError("Only EQ-Bench 3 is tracked")
     valid = []
-    key = "scenario_tasks" if name == "eqbench3" else "creative_tasks"
+    key = "scenario_tasks"
     if len(runs) != 1:
         raise ValueError("Native output must contain exactly one isolated run")
     for iteration, tasks in next(iter(runs.values())).get(key, {}).items():
@@ -119,21 +108,13 @@ def valid_native_cases(name: str, runs: dict, native, expected_ids: set[str],
             identity = f"{iteration}/{case_id}"
             if identity not in expected_ids:
                 raise ValueError("Native output contains an unplanned scenario/iteration")
-            if name == "eqbench3":
-                if criteria_by_case is None:
-                    raise ValueError("Validate EQ-Bench scores with the pinned native criteria")
-                scores = eqbench3_raw_scores(task.get("raw_rubric_judge_text"), criteria_by_case[case_id])
-                if task.get("status") != "rubric_scored" or scores is None or scores != task.get("rubric_scores"):
-                    continue
-                raw = [task["rubric_scores"]]
-                score, _ = native.calculate_final_rubric_score({key: {iteration: {case_id: task}}})
-            else:
-                raw = [block.get("judge_scores", {}) for block in task.get("results_by_modifier", {}).values()]
-                if negative_criteria is None:
-                    raise ValueError("Validate creative scores with the pinned native negative criteria")
-                score = native.compute_single_benchmark_score_creative(
-                    [task], negative_criteria,
-                )["overall_score"] if raw else None
+            if criteria_by_case is None:
+                raise ValueError("Validate EQ-Bench scores with the pinned native criteria")
+            scores = eqbench3_raw_scores(task.get("raw_rubric_judge_text"), criteria_by_case[case_id])
+            if task.get("status") != "rubric_scored" or scores is None or scores != task.get("rubric_scores"):
+                continue
+            raw = [task["rubric_scores"]]
+            score, _ = native.calculate_final_rubric_score({key: {iteration: {case_id: task}}})
             if raw and all(scores and all(
                 type(value) in (float, int) and math.isfinite(value) and 0 <= value <= 20
                 for value in scores.values()
@@ -145,34 +126,20 @@ def valid_native_cases(name: str, runs: dict, native, expected_ids: set[str],
 def main(path: Path) -> None:
     config = read_json(path)
     provenance(config["target"], {"chat", "min_p"})
-    provenance(config["judge"], {"chat", "min_p"} if config["name"] == "eqbench_creative_v3" else {"chat"})
+    if config["name"] != "eqbench3":
+        raise ValueError("Only EQ-Bench 3 is tracked")
+    provenance(config["judge"], {"chat"})
     working = Path(config["working"])
     os.chdir(working)
     sys.path.insert(0, str(working))
-    if config.get("nltk_directory"):
-        import nltk
-
-        nltk.data.path[:] = [config["nltk_directory"]]
-        for resource in ("corpora/cmudict", "tokenizers/punkt", "tokenizers/punkt_tab/english"):
-            nltk.data.find(resource)
     module = types.ModuleType("utils.api")
     module.APIClient = bridge(config["target"], config["judge"], working / "requests.jsonl", config["name"])
     sys.modules["utils.api"] = module
     name, data = config["name"], config["data"]
-    criteria_by_case = None
-    if name == "eqbench3":
-        native = importlib.import_module("core.benchmark")
-        case_ids = native.parse_scenario_prompts(native.C.STANDARD_SCENARIO_PROMPTS_FILE).keys()
-        criteria_by_case = eqbench3_criteria(native.C, case_ids)
-        validate_eqbench3_responses(native.ScenarioTask, criteria_by_case)
-        negative_criteria = None
-    else:
-        case_ids = read_json(working / "data" / "creative_writing_prompts_v3.json").keys()
-        negative_criteria = [
-            line.strip() for line in (working / "data" / "negative_criteria.txt").read_text(
-                encoding="utf-8",
-            ).splitlines() if line.strip()
-        ]
+    native = importlib.import_module("core.benchmark")
+    case_ids = native.parse_scenario_prompts(native.C.STANDARD_SCENARIO_PROMPTS_FILE).keys()
+    criteria_by_case = eqbench3_criteria(native.C, case_ids)
+    validate_eqbench3_responses(native.ScenarioTask, criteria_by_case)
     expected_ids = {f"{iteration}/{case_id}" for iteration in range(1, data["iterations"] + 1) for case_id in case_ids}
     write_json(working / "coverage.json", {"expected_cases": len(expected_ids)})
     for filename in ("empty-leaderboard.json", "native-runs.json"):
@@ -184,17 +151,16 @@ def main(path: Path) -> None:
         "--iterations", str(data["iterations"]), "--no-elo", "--run-id", "teacher-rubric",
         "--runs-file", str(working / "native-runs.json"),
     ]
-    if name == "eqbench3":
-        sys.argv += ["--leaderboard-runs-file", str(working / "empty-leaderboard.json"),
-                     "--leaderboard-elo-file", str(working / "empty-leaderboard.json")]
+    sys.argv += ["--leaderboard-runs-file", str(working / "empty-leaderboard.json"),
+                 "--leaderboard-elo-file", str(working / "empty-leaderboard.json")]
     try:
         runpy.run_path(str(working / data["entrypoint"]), run_name="__main__")
     except SystemExit as error:
         if error.code not in (None, 0):
             raise
-    native = importlib.import_module("core.benchmark" if name == "eqbench3" else "core.scoring")
+    native = importlib.import_module("core.benchmark")
     valid = valid_native_cases(
-        name, read_json(working / "native-runs.json"), native, expected_ids, negative_criteria,
+        name, read_json(working / "native-runs.json"), native, expected_ids,
         criteria_by_case=criteria_by_case,
     )
     write_json(working / "coverage.json", {"expected_cases": len(expected_ids), "valid_case_ids": valid})

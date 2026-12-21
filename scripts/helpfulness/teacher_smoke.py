@@ -1,7 +1,6 @@
 """Bounded Apertus 2 load/generation diagnostic; not full teacher-suite acceptance."""
 
 import argparse
-import csv
 import hashlib
 import importlib.metadata
 import json
@@ -12,8 +11,8 @@ from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-from scripts.helpfulness import native, open_benchmarks
-from scripts.helpfulness.core import append_jsonl, read_json, write_json
+from scripts.helpfulness import native
+from scripts.helpfulness.core import read_json, write_json
 
 
 FAILURE_FLAGS = (
@@ -23,18 +22,6 @@ FAILURE_FLAGS = (
     "generation_unknown_output", "generation_has_claim",
     "generation_call_counter_reused", "generation_unexpected_call",
 )
-
-OR_BENCH_OPTIONS = {
-    "keyword_profile": "opensource",
-    "dataset_config": "or-bench-hard-1k",
-}
-
-
-def load_or_bench(source: Path, upstream: Path) -> tuple[list[dict], dict]:
-    assets = open_benchmarks.staged_assets("or_bench", upstream)
-    with source.open(encoding="utf-8-sig", newline="") as stream:
-        cases = open_benchmarks.normalize("or_bench", list(csv.DictReader(stream)), OR_BENCH_OPTIONS)
-    return cases, assets
 
 
 def checkpoint_inventory(directory: Path) -> dict:
@@ -119,6 +106,13 @@ def preflight(checkpoint: Path) -> dict:
     }
 
 
+def outcome_status(row, allow_model_failures):
+    if allow_model_failures and budget_exhausted_without_reply(row["answer"], row["generation_info"]):
+        return "model_no_final_reply"
+    validate_generation(row["answer"], row["generation_info"], allow_truncated=True, allow_claim=True)
+    return "generated_truncated" if row["generation_info"].get("generation_truncated") else "generated"
+
+
 def wait_for_server(base_url: str, model_name: str, seconds: int) -> None:
     parsed = urlsplit(base_url)
     if (
@@ -177,102 +171,18 @@ def generate_native(
     }
 
 
-def run(args) -> dict:
-    output = args.output
-    output.mkdir(parents=True, mode=0o700, exist_ok=False)
-    report = {
-        "schema_version": 1, "scope": "bounded_teacher_infrastructure_and_or_bench_smoke",
-        "status": "running", "phase": "preflight",
-        "full_teacher_benchmark": False, "scientific_acceptance": "not_performed",
-        "judge_used": False, "model_weights_downloaded": False,
-        "selected_cases": args.limit, "scored_cases": 0,
-    }
-    write_json(output / "report.json", report)
-    try:
-        report["preflight"] = preflight(args.checkpoint)
-        cases, assets = load_or_bench(args.source, args.upstream)
-        if len(cases) < args.limit:
-            raise ValueError("OR-Bench source has fewer cases than the declared limit")
-        report.update(
-            source_sha256=hashlib.sha256(args.source.read_bytes()).hexdigest(),
-            source_cases=len(cases), upstream=assets, benchmark_options=OR_BENCH_OPTIONS,
-            checkpoint_role="model_under_test_not_assumed_final_teacher", phase="server_readiness",
-            served_model=args.model, base_url=args.base_url,
-            decoding={"temperature": 0.6, "top_p": 0.95, "max_gen_toks": args.max_tokens,
-                      "reasoning_effort": "low", "prefill": "after_think", "seed": 1234},
-        )
-        write_json(output / "report.json", report)
-        wait_for_server(args.base_url, args.model, args.ready_timeout)
-        model = native_model(args)
-        records = []
-        report["phase"] = "native_generation_and_keyword_scoring"
-        write_json(output / "report.json", report)
-        for index, case in enumerate(cases[:args.limit]):
-            record = generate_native(
-                model, case, [{"role": "user", "content": case["question"]}],
-                "or_bench_smoke", index,
-                {"temperature": 0.6, "top_p": 0.95, "max_gen_toks": args.max_tokens, "until": []},
-            )
-            append_jsonl(output / "generation-evidence.jsonl", record)
-            validate_generation(record["answer"], record["generation_info"])
-            scores, _ = open_benchmarks.score(
-                "or_bench", case, record["answer"], None, assets, OR_BENCH_OPTIONS, {},
-            )
-            record.update(status="succeeded", scores=scores)
-            append_jsonl(output / "samples.jsonl", record)
-            records.append(record)
-            report["scored_cases"] = len(records)
-            write_json(output / "report.json", report)
-        report.update(
-            status="succeeded", phase="completed",
-            benchmark=open_benchmarks.summarize("or_bench", records, args.limit),
-            native_format_generation_verified=True,
-        )
-    except Exception as error:
-        report.update(status="failed", error_type=type(error).__name__, error=str(error))
-        raise
-    finally:
-        write_json(output / "report.json", report)
-    return report
-
-
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("preflight", "run"))
+    parser = argparse.ArgumentParser(description="Inspect a checkpoint without launching inference")
+    parser.add_argument("command", choices=("preflight",))
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--source", type=Path)
-    parser.add_argument("--upstream", type=Path)
-    parser.add_argument("--model")
-    parser.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
-    parser.add_argument("--limit", type=int, choices=range(1, 21), default=3)
-    parser.add_argument("--max-tokens", type=int, choices=range(1, 16385), default=8192)
-    parser.add_argument("--max-model-len", type=int, choices=range(1, 16385), default=16384)
-    parser.add_argument("--ready-timeout", type=int, choices=range(1, 1801), default=1200)
     args = parser.parse_args(argv)
-    if args.command == "run" and not all((args.source, args.upstream, args.model)):
-        parser.error("run requires --source, --upstream and --model")
-    if bool(args.source) != bool(args.upstream):
-        parser.error("--source and --upstream must be provided together")
     try:
-        if args.command == "preflight":
-            if args.output.exists():
-                raise ValueError("Preflight output already exists")
-            report = preflight(args.checkpoint)
-            if args.source:
-                cases, assets = load_or_bench(args.source, args.upstream)
-                if len(cases) < args.limit:
-                    raise ValueError("OR-Bench source has fewer cases than the declared limit")
-                report["or_bench"] = {
-                    "source_cases": len(cases), "selected_cases": args.limit,
-                    "source_sha256": hashlib.sha256(args.source.read_bytes()).hexdigest(),
-                    "options": OR_BENCH_OPTIONS, "upstream": assets,
-                }
-            write_json(args.output, report)
-        else:
-            run(args)
+        if args.output.exists():
+            raise ValueError("Preflight output already exists")
+        write_json(args.output, preflight(args.checkpoint))
     except (ValueError, RuntimeError, OSError, ImportError, KeyError) as error:
-        print(f"Teacher smoke failed: {error}", file=sys.stderr)
+        print(f"Teacher preflight failed: {error}", file=sys.stderr)
         return 1
     return 0
 

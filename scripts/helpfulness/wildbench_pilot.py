@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 
 from scripts.helpfulness import open_benchmarks as native, teacher_smoke
-from scripts.helpfulness.abstention_pilot import outcome_status
+from scripts.helpfulness.teacher_smoke import outcome_status
 from scripts.helpfulness.benchmark_pilot import record_sdk_calls, verified_bytes
 from scripts.helpfulness.core import append_jsonl, read_json, read_jsonl, write_json
 from scripts.helpfulness.open_models import reject_closed

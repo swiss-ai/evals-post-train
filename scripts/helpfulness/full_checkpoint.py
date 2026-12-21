@@ -15,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from scripts.helpfulness import (
-    acceptance_scoring, arena_alignment, arena_pilot, benchmark_pilot,
+    arena_alignment, arena_pilot, benchmark_pilot,
     biography_pilot, elephant_pilot, eqbench_pilot, mt_bench_pilot, native,
     open_benchmarks, teacher_smoke, wildbench_pilot,
 )
@@ -40,8 +40,7 @@ def bundle(root):
     manifest = read_json(root / "manifest.json")
     if (manifest.get("protocol") != PROTOCOL or manifest.get("benchmarks") != list(BENCHMARKS)
             or manifest.get("diagnostic_permission") is not True
-            or manifest.get("automatic_scoring_ready") is not False
-            or manifest.get("darkbench") != "skipped_unaccepted"):
+            or manifest.get("automatic_scoring_ready") is not False):
         raise ValueError("Full-run authorization/protocol differs from the frozen bundle")
     for name, expected in manifest["files_sha256"].items():
         path = (root / name).resolve()
