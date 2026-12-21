@@ -440,10 +440,10 @@ async def main():
         for i, r in enumerate(results)
     ]
 
-    # Succeeded whenever there is anything to show: real graded results, or at least one
-    # deliverable generated even if ungraded.
+    # Succeeded only when at least one deliverable was generated (an empty results_payload
+    # from a configured judge with 0/N generated tasks is still a failure).
     any_deliverable = len(generation_errors) < len(rows)
-    status = "succeeded" if results_payload is not None or any_deliverable else "failed"
+    status = "succeeded" if any_deliverable else "failed"
     payload = {"status": status, "results": results_payload, "samples": samples}
     if status == "failed":
         payload["error"] = f"every one of {len(rows)} tasks failed to generate: " + ", ".join(
