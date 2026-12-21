@@ -94,11 +94,15 @@ def completion(output) -> str:
     return output.completion
 
 
+class _DuplicateFieldError(ValueError):
+    pass
+
+
 def _unique_fields(pairs):
     result = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError(f"Duplicate judge field: {key}")
+            raise _DuplicateFieldError(f"Duplicate judge field: {key}")
         result[key] = value
     return result
 
@@ -119,17 +123,25 @@ def extract_json(raw: str, *, allow_prose: bool = False) -> dict:
         return strict_json(raw)
     try:
         return strict_json(raw)
+    except _DuplicateFieldError:
+        raise
     except ValueError:
         pass
-    fences = _ANY_FENCE_RE.findall(raw)
-    if fences:
-        return strict_json(fences[-1])
+    for block in reversed(_ANY_FENCE_RE.findall(raw)):
+        try:
+            return strict_json(block)
+        except _DuplicateFieldError:
+            raise
+        except ValueError:
+            continue
     decoder = json.JSONDecoder(object_pairs_hook=_unique_fields)
     for start in range(len(raw) - 1, -1, -1):
         if raw[start] != "{":
             continue
         try:
             value, end = decoder.raw_decode(raw, start)
+        except _DuplicateFieldError:
+            raise
         except ValueError:
             continue
         if isinstance(value, dict) and not raw[end:].strip():

@@ -226,8 +226,17 @@ class HelpfulnessInspectTests(unittest.TestCase):
         self.assertEqual(by_id["one"], {"score_1_10": 8.0, "wb_score": 60.0})
         self.assertEqual(by_id["two"], {"score_1_10": 6.0, "wb_score": 20.0})
         self.assertEqual(self.shared.strict_json('```json\n{"outcome": "CORRECT"}\n```'), {"outcome": "CORRECT"})
+        self.assertEqual(
+            self.shared.extract_json(
+                'Code snippet:\n```\nprint("hi")\n```\n\n{"strengths": "ok", "weaknesses": "none", "score": 7}',
+                allow_prose=True,
+            ),
+            {"strengths": "ok", "weaknesses": "none", "score": 7},
+        )
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             self.shared.extract_json('Analysis\n```json\n{"score": 5, "score": 6}\n```', allow_prose=True)
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            self.shared.extract_json('Analysis\n{"score": 5, "score": 6}', allow_prose=True)
 
     def test_single_truncated_sample_within_threshold_does_not_abort_batch(self):
         root = self.fixture_sources("wildbench_v2", {
