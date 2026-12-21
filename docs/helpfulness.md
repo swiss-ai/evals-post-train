@@ -358,6 +358,8 @@ JSONL events (answers, grader text, scores, error phase).
 Custom benchmarks also retain request bodies and full response bodies (without
 HTTP headers) in `requests.jsonl`. The native EQ bridge records the same raw
 evidence in `native/requests-raw.jsonl`, alongside its existing trace.
+Native EQ-Bench 3 verdicts count only when the original judge JSON supplies
+every criterion for the scenario with numeric scores in the 0–20 range.
 
 Failed or truncated custom responses remain failures. Rates use successfully
 judged cases and always accompany scored/failed/unprocessed counts. A partial

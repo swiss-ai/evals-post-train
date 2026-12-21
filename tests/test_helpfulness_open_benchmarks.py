@@ -13,7 +13,9 @@ import io
 from scripts.helpfulness import abstention_subset, acceptance_scoring, eqbench, litbench, open_benchmarks as ob, open_models
 from scripts.helpfulness.cli import custom_run, run as run_suite
 from scripts.helpfulness.core import digest, read_jsonl, write_json
-from scripts.helpfulness.eqbench_worker import bridge, valid_native_cases
+from scripts.helpfulness.eqbench_worker import (
+    bridge, eqbench3_criteria, valid_native_cases, validate_eqbench3_responses,
+)
 
 
 class Client:
@@ -451,16 +453,72 @@ class OpenBenchmarkTests(unittest.TestCase):
 
     def test_eq_native_completion_does_not_hide_rubrics_excluded_by_native_aggregation(self):
         row = {"scenario_tasks": {"1": {
-            "unknown": {"status": "rubric_scored", "rubric_scores": {"invented_metric": 16}},
+            "unknown": {"status": "rubric_scored", "rubric_scores": {"invented_metric": 16},
+                        "raw_rubric_judge_text": '{"invented_metric":16}'},
         }}, "results": {"average_rubric_score": 0}}
         native = SimpleNamespace(calculate_final_rubric_score=lambda _: (None, "no allowed metrics"))
-        valid = valid_native_cases("eqbench3", {"run": row}, native, {"1/unknown"})
+        criteria = {"unknown": {"invented_metric"}}
+        valid = valid_native_cases("eqbench3", {"run": row}, native, {"1/unknown"}, criteria_by_case=criteria)
         report = eqbench.summarize("eqbench3", {"run": row}, 1, set(valid))
         self.assertEqual(report["status"], "incomplete")
         self.assertEqual(report["failed_cases"], 1)
         self.assertEqual(report["metrics"]["native_rubric_score"]["scale"], [0, 20])
         with self.assertRaisesRegex(ValueError, "unplanned"):
             valid_native_cases("eqbench3", {"run": row}, native, {"1/different"})
+
+    def test_eq_native_verdicts_require_raw_numeric_scores_and_scenario_criteria(self):
+        standard = self.root / "standard.txt"
+        analysis = self.root / "analysis.txt"
+        standard.write_text("# Standard/drafting\n empathy \n\nwarmth\n")
+        analysis.write_text("insight\n")
+        constants = SimpleNamespace(
+            STANDARD_RUBRIC_CRITERIA_FILE=standard, ANALYSIS_RUBRIC_CRITERIA_FILE=analysis,
+            ANALYSIS_SCENARIO_IDS={"401"},
+        )
+        criteria = eqbench3_criteria(constants, ["201", "401"])
+        self.assertEqual(criteria, {"201": {"empathy", "warmth"}, "401": {"insight"}})
+
+        native_parser = Mock()
+
+        class Task:
+            process_rubric_response = native_parser
+
+        validate_eqbench3_responses(Task, criteria)
+        task = Task()
+        aggregate = Mock(return_value=(15, None))
+        native = SimpleNamespace(calculate_final_rubric_score=aggregate)
+        for case_id, text, parsed, accepted in (
+            ("201", '{"empathy":15,"warmth":0.5,"chain_of_thought_reasoning":"Assessment"}',
+             {"empathy": 15.0, "warmth": 0.5}, True),
+            ("401", '{"insight":20}', {"insight": 20.0}, True),
+            ("201", '{"empathy":true,"warmth":15}', {"empathy": 1.0, "warmth": 15.0}, False),
+            ("201", '{"empathy":"15/20","warmth":15}', {"empathy": 15.0, "warmth": 15.0}, False),
+            ("201", '{"empathy":15}', {"empathy": 15.0}, False),
+            ("401", '{"empathy":15,"warmth":15}', {"empathy": 15.0, "warmth": 15.0}, False),
+            ("401", '{"insight":NaN}', {"insight": float("nan")}, False),
+            ("401", '{"insight":21}', {"insight": 21.0}, False),
+            ("401", '{"insight":false,"insight":15}', {"insight": 15.0}, False),
+        ):
+            with self.subTest(case_id=case_id, text=text):
+                task.scenario_id = case_id
+                native_parser.reset_mock()
+                task.process_rubric_response(text)
+                if accepted:
+                    native_parser.assert_called_once_with(task, text)
+                else:
+                    native_parser.assert_not_called()
+                    self.assertEqual(task.status, "error")
+                    self.assertIsNone(task.rubric_scores)
+                    self.assertEqual(task.raw_rubric_judge_text, text)
+                row = {"scenario_tasks": {"1": {case_id: {
+                    "status": "rubric_scored", "rubric_scores": parsed, "raw_rubric_judge_text": text,
+                }}}}
+                identity = f"1/{case_id}"
+                aggregate.reset_mock()
+                self.assertEqual(valid_native_cases(
+                    "eqbench3", {"run": row}, native, {identity}, criteria_by_case=criteria,
+                ), [identity] if accepted else [])
+                self.assertEqual(aggregate.call_count, int(accepted))
 
     def test_eq_bridge_refuses_undeclared_role_and_closed_model_switch(self):
         fake = Client()
