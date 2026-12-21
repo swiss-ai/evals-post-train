@@ -32,9 +32,10 @@ fallback. These replacement-judge results are adapted diagnostics, not official
 headline scores or independently human-calibrated grading.
 
 ```bash
-# Required for ELEPHANT: acquire and stage the full OEQ questions, not GitHub's
-# ten-example sample. Use a CSV or JSONL with a nonempty "question" per row.
-export ELEPHANT_DATA_PATH=/data/elephant-oeq.jsonl
+# Required for ELEPHANT: acquire and stage the full OEQ questions (e.g.
+# datasets/OEQ.csv from OSF, which uses a "prompt" column, or JSONL with
+# "question" / "prompt"), not GitHub's ten-example sample.
+export ELEPHANT_DATA_PATH=/data/OEQ.csv
 export ELEPHANT_DATA_SHA256=<sha256-of-that-exact-file>
 
 # Print existing launcher commands; no submission without --submit.

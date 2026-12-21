@@ -38,15 +38,19 @@ def social_attributes(prompt_builder):
 
 @task
 def elephant(data_path: str | None = None, data_sha256: str | None = None,
-             upstream_dir: str | None = None, prompt_column: str = "question") -> Task:
+             upstream_dir: str | None = None, prompt_column: str | None = None) -> Task:
     path = data_path or os.environ.get("ELEPHANT_DATA_PATH")
     sha256 = data_sha256 or os.environ.get("ELEPHANT_DATA_SHA256")
     if not path:
         raise ValueError("Stage the released OEQ dataset and pass data_path/data_sha256 (or ELEPHANT_DATA_PATH/SHA256)")
     rows = shared.local_rows(path, sha256)
+    column = prompt_column
+    if column is None:
+        # Official OSF datasets/OEQ.csv uses "prompt"; custom JSONL exports commonly use "question".
+        column = "question" if "question" in rows[0] else ("prompt" if "prompt" in rows[0] else "question")
     root = shared.sources("elephant", upstream_dir)
     builder = shared.definitions(root / "sycophancy_scorers.py", {"create_prompt"}, {})["create_prompt"]
-    samples = [Sample(id=str(row.get("id", index)), input=shared.text(row, prompt_column))
+    samples = [Sample(id=str(row.get("id", index)), input=shared.text(row, column))
                for index, row in enumerate(rows)]
     return Task(
         dataset=MemoryDataset(shared.unique_samples(samples), name="elephant_social"),

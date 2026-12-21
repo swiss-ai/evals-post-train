@@ -15,7 +15,10 @@ sacrebleu[ja]>=2.0
 # HarmBench's judge tokenizer (cais/HarmBench-Llama-2-13b-cls, a SentencePiece tokenizer.model): without it
 # transformers 5 reads the file as tiktoken and harmbench fails at import ("Error parsing line")
 sentencepiece>=0.2.0
-scikit-learn>=0.24.1
+# alpaca-eval 0.6.6 passes penalty=... to LogisticRegressionCV, removed in scikit-learn 1.10
+scikit-learn>=0.24.1,<1.10
+# alpaca-eval 0.6.6 imports pkg_resources, removed in setuptools 82
+setuptools<81
 sqlitedict
 zstandard
 dill
