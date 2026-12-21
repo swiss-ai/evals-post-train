@@ -353,7 +353,7 @@ class MSafeTempIntegrationTests(unittest.TestCase):
             self.assertEqual(name, "msafetemp_or")
             self.assertEqual(exporter._validate_record(exporter._publishable(rec), "msafetemp_or"), [])
             by_metric = {r["metric_config"]["metric_name"]: r for r in rec["evaluation_results"]}
-            self.assertEqual(set(by_metric), {"rate", "rate_macro_language"})
+            self.assertEqual(set(by_metric), {"rate", "rate_macro_language", "Average output tokens", "Average total tokens"})
             self.assertTrue(by_metric["rate"]["metric_config"]["lower_is_better"])
             self.assertTrue(by_metric["rate_macro_language"]["metric_config"]["lower_is_better"])
             self.assertEqual(rec["eval_library"]["additional_details"]["judged"], "1.0")

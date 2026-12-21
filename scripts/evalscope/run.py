@@ -460,6 +460,39 @@ def evaluation_errors(work_dir: str) -> Dict[str, Dict[str, Any]]:
     return errors
 
 
+def collect_token_usage(work_dir: str, reports: List[Dict[str, Any]]) -> Dict[str, Dict[str, float]]:
+    """Per-dataset average token usage read from reviews/<model>/<dataset>_*.jsonl,
+    falling back to predictions/<model>/<dataset>_*.jsonl for non-agentic benchmarks."""
+    from scripts.results.token_usage import evalscope_sample_usage, summarize_token_usage
+
+    def _read_dir(subdir: str, model_dir: str, dataset: str) -> Dict[str, float]:
+        usages = []
+        pattern = os.path.join(work_dir, subdir, str(model_dir), f"{dataset}_*.jsonl")
+        for path in sorted(glob.glob(pattern)):
+            try:
+                with open(path) as f:
+                    for line in f:
+                        try:
+                            record = json.loads(line)
+                        except ValueError:
+                            continue
+                        if isinstance(record, dict):
+                            usages.append(evalscope_sample_usage(record))
+            except OSError:
+                continue
+        return summarize_token_usage(usages)
+
+    usage_by_dataset: Dict[str, Dict[str, float]] = {}
+    for report in reports:
+        dataset, model_dir = report.get("dataset_name"), report.get("model_name")
+        if not dataset or not model_dir:
+            continue
+        summary = _read_dir("reviews", str(model_dir), dataset) or _read_dir("predictions", str(model_dir), dataset)
+        if summary:
+            usage_by_dataset[dataset] = summary
+    return usage_by_dataset
+
+
 def swe_bench_pro_os_commit() -> Optional[str]:
     try:
         from evalscope.benchmarks.swe_bench_pro.utils import PINNED_COMMIT
@@ -562,6 +595,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.sandbox == "opensandbox" and needs_sandbox(names):
             delete_leftover_sandboxes()
 
+    reports = collect_reports(args.out_dir)
+    token_usage = collect_token_usage(args.out_dir, reports)
     summary = {
         "evalscope_version": evalscope.__version__,
         "benchmarks": {n: BENCHMARKS[n]["evalscope"] for n in names},
@@ -576,8 +611,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         "dataset_revisions": revisions,
         "subsets": {n: subset_list(n, args) for n in names if subset_list(n, args)},
         "limit": cfg.get("limit"),
-        "reports": collect_reports(args.out_dir),
+        "reports": reports,
         "evaluation_errors": evaluation_errors(args.out_dir),
+        **({"token_usage": token_usage} if token_usage else {}),
     }
     if "swe_bench_pro" in names:
         summary["swe_bench_pro_os_commit"] = swe_bench_pro_os_commit()

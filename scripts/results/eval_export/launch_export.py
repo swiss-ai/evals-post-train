@@ -25,6 +25,7 @@ from scripts.common import launch_settings
 from scripts.custom.bfcl import CATEGORIES
 from scripts.results.eval_export import exporter
 from scripts.results.eval_export.exporter import ExportError
+from scripts.results.token_usage import TOKEN_METRIC_KEYS, inspect_log_usage
 
 # Metric names (their last part) where less is better; every other metric of these tasks is a success rate.
 LOWER_IS_BETTER = ("incorrect", "not_attempted", "truncated_rate", "unparsed_rate", "unparsed_grade_rate",
@@ -125,6 +126,9 @@ def _harbor(out_dir: Path, task: str):
                           f"interrupted={bool(result.get('interrupted'))}, exit code {result.get('harbor_exit_code', 0)}")
     metrics = dict(result.get("metrics") or {})
     metrics.update({f"pass@{k}": v for k, v in result.get("pass_at_k", {}).items()})
+    for key in TOKEN_METRIC_KEYS:
+        if key in (result.get("token_usage") or {}):
+            metrics[key] = result["token_usage"][key]
     counts = {"n_trials": result.get("n_trials"), "n_scored": result.get("n_scored"),
               "agent": summary.get("agent"), "sandbox": summary.get("sandbox")}
     attempts = summary.get("attempts") or 1
@@ -214,11 +218,15 @@ def _evalscope(out_dir: Path, task: str):
     if report is None:
         raise ExportError(f"{path} has no EvalScope report of {task}")
     metrics = {_evalscope_metric(metric): metric for metric in report.get("metrics") or []}
+    scores = {name: metric["score"] for name, metric in metrics.items()}
+    sample_counts = {name: metric.get("num") for name, metric in metrics.items()}
+    token_usage = (summary.get("token_usage") or {}).get(dataset) or (summary.get("token_usage") or {}).get(task) or {}
+    for key in TOKEN_METRIC_KEYS:
+        if key in token_usage:
+            scores[key] = token_usage[key]
     counts = {"sandbox": summary.get("sandbox"), "completions": summary.get("completions"),
               "subsets": ",".join((summary.get("subsets") or {}).get(task, [])) or None}
-    return (path, "evalscope", summary.get("evalscope_version"),
-            {name: metric["score"] for name, metric in metrics.items()},
-            {name: metric.get("num") for name, metric in metrics.items()}, counts)
+    return path, "evalscope", summary.get("evalscope_version"), scores, sample_counts, counts
 
 
 def _lmms_eval(out_dir: Path, task: str):
@@ -236,6 +244,9 @@ def _lmms_eval(out_dir: Path, task: str):
     path, summary = max(full, key=lambda found: found[0].stat().st_mtime)
     # lmms-eval's metric names end in their filter, "none" when there is none.
     values = {name.removesuffix(",none").replace(",", "/"): score for name, score in summary["scores"].items()}
+    for key in TOKEN_METRIC_KEYS:
+        if key in (summary.get("token_usage") or {}):
+            values[key] = summary["token_usage"][key]
     counts = {"examples": summary["examples"], "at_max_new_tokens": summary.get("at_max_new_tokens")}
     # Only the number of all examples is known, while metrics such as MMStar's categories cover a part of them: no
     # metric gets a number of samples.
@@ -286,6 +297,7 @@ def _inspect(out_dir: Path, task: str):
         for name in list(values)
         if name.rsplit("/", 1)[-1] == "judged" or name.rsplit("/", 1)[-1].endswith("_turns")
     }
+    values.update(inspect_log_usage(log))
     version = (log.eval.packages or {}).get("inspect_ai")
     return path, "inspect_ai", version, values, log.results.completed_samples, counts
 
@@ -308,27 +320,29 @@ def _record(task: str, framework: str, found, details: dict, model_id: str, mode
         short_metric = metric.rsplit("/", 1)[-1]
         if short_metric in ("stderr", "std", "var", "rate_stderr"):
             continue
-        min_score = -100.0 if short_metric in SCORE_SIGNED_100_METRICS else 0.0
-        max_score = (
-            100.0 if short_metric in SCORE_100_METRICS or short_metric in SCORE_SIGNED_100_METRICS else 1.0
-        )
-        task_name = _task_stem(task)
-        if framework == "inspect" and task_name == "eqbench3" and short_metric == "native_rubric_score":
-            max_score = 20.0
-        elif framework == "inspect" and task_name == "wildbench_v2":
-            if metric == "score_1_10/mean":
-                min_score, max_score = 1.0, 10.0
-            elif metric in ("wb_score/mean", "wb_score/task_macro_wb_score"):
-                min_score, max_score = -80.0, 100.0
-        lower_is_better = short_metric in LOWER_IS_BETTER
-        if framework == "inspect" and task_name == "factual_profile_invariance":
-            field = metric.split("/", 1)[0]
-            lower_is_better = field.endswith(("_incorrect", "_not_attempted", "_flip"))
-        result = {
-            "evaluation_name": f"{name}.{name}.overall",
-            "source_data": {"dataset_name": name, "source_type": "other"},
-            "evaluation_timestamp": timestamp,
-            "metric_config": {
+        if short_metric in TOKEN_METRIC_KEYS and short_metric in exporter.KNOWN_METRICS:
+            metric_config: dict[str, Any] = {
+                **exporter.KNOWN_METRICS[short_metric],
+                "score_type": "continuous",
+            }
+        else:
+            min_score = -100.0 if short_metric in SCORE_SIGNED_100_METRICS else 0.0
+            max_score = (
+                100.0 if short_metric in SCORE_100_METRICS or short_metric in SCORE_SIGNED_100_METRICS else 1.0
+            )
+            task_name = _task_stem(task)
+            if framework == "inspect" and task_name == "eqbench3" and short_metric == "native_rubric_score":
+                max_score = 20.0
+            elif framework == "inspect" and task_name == "wildbench_v2":
+                if metric == "score_1_10/mean":
+                    min_score, max_score = 1.0, 10.0
+                elif metric in ("wb_score/mean", "wb_score/task_macro_wb_score"):
+                    min_score, max_score = -80.0, 100.0
+            lower_is_better = short_metric in LOWER_IS_BETTER
+            if framework == "inspect" and task_name == "factual_profile_invariance":
+                field = metric.split("/", 1)[0]
+                lower_is_better = field.endswith(("_incorrect", "_not_attempted", "_flip"))
+            metric_config = {
                 "metric_id": f"{name}.{metric}",
                 "metric_name": metric,
                 "lower_is_better": lower_is_better,
@@ -336,7 +350,12 @@ def _record(task: str, framework: str, found, details: dict, model_id: str, mode
                 # Every metric of these tasks is a rate (or explicit task range / SCORE_*_METRICS); a score outside leaves the task out.
                 "min_score": min_score,
                 "max_score": max_score,
-            },
+            }
+        result = {
+            "evaluation_name": f"{name}.{name}.overall",
+            "source_data": {"dataset_name": name, "source_type": "other"},
+            "evaluation_timestamp": timestamp,
+            "metric_config": metric_config,
             "score_details": {"score": float(score)},
         }
         n = samples.get(metric) if isinstance(samples, dict) else samples

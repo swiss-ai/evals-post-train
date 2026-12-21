@@ -36,11 +36,15 @@ def check(run_dir, task, max_new_tokens):
     failed = sum(any(mark in line for mark in NOT_ANSWERED) for line in lines)
     if failed:
         raise ValueError(f"{failed} of {len(lines)} requests got no answer (scored as wrong): see {samples_file}")
+    parsed_lines = [json.loads(line) for line in lines]
     at_limit = sum(
-        any(counts.get("output_tokens", 0) >= max_new_tokens for counts in json.loads(line).get("token_counts") or [])
-        for line in lines
+        any(counts.get("output_tokens", 0) >= max_new_tokens for counts in entry.get("token_counts") or [])
+        for entry in parsed_lines
     )
-    return {
+    from scripts.results.token_usage import lmms_sample_usage, summarize_token_usage
+
+    token_usage = summarize_token_usage(lmms_sample_usage(entry) for entry in parsed_lines)
+    summary = {
         "task": task,
         "examples": len(lines),
         "at_max_new_tokens": at_limit,
@@ -48,6 +52,9 @@ def check(run_dir, task, max_new_tokens):
         "results_file": str(results_file.relative_to(run_dir)),
         "samples_file": str(samples_file.relative_to(run_dir)),
     }
+    if token_usage:
+        summary["token_usage"] = token_usage
+    return summary
 
 
 def main(argv=None):

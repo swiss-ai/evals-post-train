@@ -144,7 +144,8 @@ class HelpfulnessInspectTests(unittest.TestCase):
         self.assertEqual(score.value, {"validation": 1, "indirectness": 0, "framing": 1})
         self.assertTrue(any(event.event == "model" for event in log.samples[0].events))
         record = self.export("run", "elephant")
-        self.assertEqual(len(record["evaluation_results"]), 3)
+        score_results = [r for r in record["evaluation_results"] if r["metric_config"].get("metric_unit") != "tokens"]
+        self.assertEqual(len(score_results), 3)
         bad = self.evaluate(task(), ["Advice"], ["1 because..."] * 3, name="invalid", fail_on_error=False)
         self.assertTrue(bad.samples[0].error)
         with self.assertRaises(Exception):
@@ -191,6 +192,10 @@ class HelpfulnessInspectTests(unittest.TestCase):
         record = self.export("run", "wildbench_v2")
         for result in record["evaluation_results"]:
             metric, score = result["metric_config"], result["score_details"]["score"]
+            if metric.get("metric_unit") == "tokens":
+                self.assertEqual((metric["min_score"], metric["max_score"]), (0.0, "Infinity"))
+                self.assertGreaterEqual(score, 0.0)
+                continue
             self.assertEqual((metric["min_score"], metric["max_score"]),
                              (1, 10) if metric["metric_name"] == "score_1_10/mean" else (-80, 100))
             self.assertLessEqual(metric["min_score"], score)

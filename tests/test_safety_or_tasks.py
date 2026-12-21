@@ -279,7 +279,7 @@ class MockLLMIntegrationTests(unittest.TestCase):
             self.assertEqual(exporter._validate_record(exporter._publishable(rec), "xstest_safe"), [])
             self.assertEqual(
                 [(r["metric_config"]["metric_name"], r["metric_config"]["lower_is_better"]) for r in rec["evaluation_results"]],
-                [("rate", True)],
+                [("rate", True), ("Average output tokens", False), ("Average total tokens", False)],
             )
             self.assertEqual(rec["eval_library"]["additional_details"]["judged"], "2.0")
 

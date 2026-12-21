@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import List, Optional, Set, Tuple
 
 from .data_structures import Metric, ModelEvaluation, Sample, Task
+from .token_usage import evalscope_sample_usage, summarize_token_usage
 from .wandb_alignment_utils import _select_stratified_samples
 
 
@@ -99,12 +100,23 @@ def create_model_evaluation_from_evalscope_run(
         errors = {i for key in error_keys for i in (errors_by_file.get(key) or {}).get("instances", [])}
         metrics += [Metric(name="n_samples", score=num), Metric(name="n_errors", score=len(errors))]
         samples = []
+        usages = []
         for path in review_files:
             with open(path) as f:
                 for line in f:
                     record = json.loads(line)
                     samples.append(_summarize_sample(record, errors))
+                    usages.append(evalscope_sample_usage(record))
                     times += _sample_times(record)
+        token_usage = (summary.get("token_usage") or {}).get(dataset) or summarize_token_usage(usages)
+        if not token_usage:
+            pred_usages = []
+            for path in sorted((work_dir / "predictions" / str(model_dir)).glob(f"{dataset}_*.jsonl")):
+                with open(path) as f:
+                    for line in f:
+                        pred_usages.append(evalscope_sample_usage(json.loads(line)))
+            token_usage = summarize_token_usage(pred_usages)
+        metrics += [Metric(name=k, score=v) for k, v in token_usage.items()]
         selected = _select_stratified_samples([s for s in samples if s["metrics"]], n_positive, n_negative)
         selected += [dict(s, is_correct=None) for s in samples if not s["metrics"]][:n_errors]
         tasks.append(Task(task_name=our_name.get(dataset, dataset), metrics=metrics,

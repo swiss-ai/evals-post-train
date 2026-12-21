@@ -969,14 +969,18 @@ def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False, ks: Optio
     ks (--pass-at-k) picks the k of pass_at_k; without it, Harbor's own."""
     rewards: List[float] = []
     metrics: Dict[str, List[float]] = {}
+    usages: List[Dict[str, float]] = []
     errors: List[Dict[str, str]] = []
     errors_by_type: Dict[str, int] = {}
     no_reward_file: List[Dict[str, str]] = []
+    from scripts.results.token_usage import harbor_trial_usage, summarize_token_usage
+
     for path in sorted(glob.glob(str(job_dir / "*" / "result.json"))):
         with open(path) as f:
             trial = json.load(f)
         error_type = evaluation_error(trial, missing_reward_is_zero, Path(path).parent)
         if error_type is None:
+            usages.append(harbor_trial_usage(trial, Path(path).parent))
             verifier_rewards = (trial.get("verifier_result") or {}).get("rewards")
             if verifier_rewards:
                 rewards.append(float(verifier_rewards.get("reward", 0.0)))
@@ -1016,6 +1020,8 @@ def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False, ks: Optio
     }
     if no_reward_file:
         summary["no_reward_file"] = no_reward_file
+    if token_usage := summarize_token_usage(usages):
+        summary["token_usage"] = token_usage
     # With --attempts > 1, Harbor's own pass@k over the attempts of each task.
     job_result = job_dir / "result.json"
     if job_result.exists():

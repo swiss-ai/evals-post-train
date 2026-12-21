@@ -48,7 +48,7 @@ def create_model_evaluation_from_automation_bench_run(
         Metric(name="n_with_errors", score=summary["n_with_errors"]),
         Metric(name="total_input_tokens", score=summary["total_input_tokens"]),
         Metric(name="total_output_tokens", score=summary["total_output_tokens"]),
-    ]
+    ] + [Metric(name=k, score=v) for k, v in (summary.get("token_usage") or {}).items()]
 
     tasks: List[Task] = []
     if len(by_domain) == 1:
