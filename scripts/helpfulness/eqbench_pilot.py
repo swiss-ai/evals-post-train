@@ -414,10 +414,18 @@ def judge(args):
                 row = judgment(n, sample, response)
                 rows.append(row)
                 append_jsonl(args.output / "judgments.jsonl", row)
-                write_json(args.output / "report.json", summarize(n, samples, rows))
+                write_json(args.output / "report.json", {
+                    **summarize(n, samples, rows), "status": "running", "judge_identity": identity,
+                })
+        calls_path = args.output / "judge-calls.jsonl"
+        calls = read_jsonl(calls_path) if calls_path.exists() else []
+        rebuilt, report = replay(n, samples, calls, args.model)
+        if rebuilt != rows:
+            raise ValueError("EQ-Bench saved verdicts differ from raw SDK replay")
+        write_json(args.output / "report.json", {**report, "judge_identity": identity})
     except Exception as error:
         report = summarize(n, samples, rows)
-        report.update(status="failed", error_type=type(error).__name__, error=str(error))
+        report.update(status="failed", error_type=type(error).__name__, error=str(error), judge_identity=identity)
         write_json(args.output / "report.json", report)
         raise
 
