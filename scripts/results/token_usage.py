@@ -136,8 +136,6 @@ def _select_model_usage(model_usage: Mapping[str, Any] | None, target_model: str
         ]
         if len(matches) == 1:
             return matches[0]
-    if len(model_usage) == 1 and not target_model:
-        return next(iter(model_usage.values()))
     if len(model_usage) == 1:
         # Single model recorded in a run with no separate judge: safe to use even if aliases differ.
         return next(iter(model_usage.values()))
@@ -344,10 +342,14 @@ def stirrup_run_usage(run_result: Any) -> dict[str, float]:
 
 
 def _stirrup_usage_obj(obj: Any) -> dict[str, float]:
-    inp = _num(_get(obj, "input_tokens")) or _num(_get(obj, "prompt_tokens"))
+    inp = _num(_get(obj, "input_tokens"))
+    if inp is None:
+        inp = _num(_get(obj, "prompt_tokens"))
     ans = _num(_get(obj, "answer_tokens"))
     think = _num(_get(obj, "reasoning_tokens"))
-    out = _num(_get(obj, "output_tokens")) or _num(_get(obj, "completion_tokens"))
+    out = _num(_get(obj, "output_tokens"))
+    if out is None:
+        out = _num(_get(obj, "completion_tokens"))
     if out is None and (ans is not None or think is not None):
         out = (ans or 0.0) + (think or 0.0)
     tot = _num(_get(obj, "total_tokens"))

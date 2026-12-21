@@ -219,6 +219,22 @@ class TokenUsageUnitTest(unittest.TestCase):
             self.assertEqual(by_name["avg_output_tokens"], 100.0)
             self.assertEqual(by_name["avg_total_tokens"], 600.0)
 
+            # Non-agentic EvalScope tasks store model_output.usage under predictions/ instead of reviews/.
+            pred = root / "predictions" / "m" / "live_code_bench_default.jsonl"
+            pred.parent.mkdir(parents=True)
+            pred.write_text(
+                json.dumps({
+                    "index": 0,
+                    "model_output": {"usage": {"prompt_tokens": 200, "completion_tokens": 80, "reasoning_tokens": 50}},
+                }) + "\n"
+            )
+            lcb_reports = [{"dataset_name": "live_code_bench", "model_name": "m", "metrics": []}]
+            lcb_usage = evalscope_token_usage(str(root), lcb_reports)
+            self.assertEqual(
+                lcb_usage["live_code_bench"],
+                {"avg_thinking_tokens": 50.0, "avg_output_tokens": 80.0, "avg_total_tokens": 280.0},
+            )
+
     def test_tau2_assistant_only_token_usage(self):
         sim = {
             "task_id": "0",
@@ -293,6 +309,11 @@ class TokenUsageUnitTest(unittest.TestCase):
         self.assertEqual(
             stirrup_run_usage((None, [], stirrup_meta)),
             {"input_tokens": 1000.0, "output_tokens": 400.0, "total_tokens": 1400.0, "thinking_tokens": 250.0},
+        )
+        zero_out = SimpleNamespace(token_usage=SimpleNamespace(input_tokens=0, output_tokens=0))
+        self.assertEqual(
+            stirrup_run_usage((None, [], zero_out)),
+            {"input_tokens": 0.0, "output_tokens": 0.0, "total_tokens": 0.0},
         )
         self.assertEqual(
             summarize_token_usage([evalscope_sample_usage({}), lmms_sample_usage({})]),

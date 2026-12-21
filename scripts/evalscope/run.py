@@ -461,16 +461,13 @@ def evaluation_errors(work_dir: str) -> Dict[str, Dict[str, Any]]:
 
 
 def collect_token_usage(work_dir: str, reports: List[Dict[str, Any]]) -> Dict[str, Dict[str, float]]:
-    """Per-dataset average token usage read from reviews/<model>/<dataset>_*.jsonl."""
+    """Per-dataset average token usage read from reviews/<model>/<dataset>_*.jsonl,
+    falling back to predictions/<model>/<dataset>_*.jsonl for non-agentic benchmarks."""
     from scripts.results.token_usage import evalscope_sample_usage, summarize_token_usage
 
-    usage_by_dataset: Dict[str, Dict[str, float]] = {}
-    for report in reports:
-        dataset, model_dir = report.get("dataset_name"), report.get("model_name")
-        if not dataset or not model_dir:
-            continue
+    def _read_dir(subdir: str, model_dir: str, dataset: str) -> Dict[str, float]:
         usages = []
-        pattern = os.path.join(work_dir, "reviews", str(model_dir), f"{dataset}_*.jsonl")
+        pattern = os.path.join(work_dir, subdir, str(model_dir), f"{dataset}_*.jsonl")
         for path in sorted(glob.glob(pattern)):
             try:
                 with open(path) as f:
@@ -483,7 +480,15 @@ def collect_token_usage(work_dir: str, reports: List[Dict[str, Any]]) -> Dict[st
                             usages.append(evalscope_sample_usage(record))
             except OSError:
                 continue
-        if summary := summarize_token_usage(usages):
+        return summarize_token_usage(usages)
+
+    usage_by_dataset: Dict[str, Dict[str, float]] = {}
+    for report in reports:
+        dataset, model_dir = report.get("dataset_name"), report.get("model_name")
+        if not dataset or not model_dir:
+            continue
+        summary = _read_dir("reviews", str(model_dir), dataset) or _read_dir("predictions", str(model_dir), dataset)
+        if summary:
             usage_by_dataset[dataset] = summary
     return usage_by_dataset
 

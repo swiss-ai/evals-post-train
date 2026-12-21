@@ -109,6 +109,13 @@ def create_model_evaluation_from_evalscope_run(
                     usages.append(evalscope_sample_usage(record))
                     times += _sample_times(record)
         token_usage = (summary.get("token_usage") or {}).get(dataset) or summarize_token_usage(usages)
+        if not token_usage:
+            pred_usages = []
+            for path in sorted((work_dir / "predictions" / str(model_dir)).glob(f"{dataset}_*.jsonl")):
+                with open(path) as f:
+                    for line in f:
+                        pred_usages.append(evalscope_sample_usage(json.loads(line)))
+            token_usage = summarize_token_usage(pred_usages)
         metrics += [Metric(name=k, score=v) for k, v in token_usage.items()]
         selected = _select_stratified_samples([s for s in samples if s["metrics"]], n_positive, n_negative)
         selected += [dict(s, is_correct=None) for s in samples if not s["metrics"]][:n_errors]

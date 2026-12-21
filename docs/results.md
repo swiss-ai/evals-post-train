@@ -19,6 +19,14 @@ without any uploader configuration. The length families (`task_name/thinking_len
 `task_name/response_length_tokens`, ...) arrive the same way, but only if the eval was launched
 with `--log-length-metrics`, which makes the harness aggregate them.
 
+Across all frameworks, when token usage for the model under test is available (excluding judges,
+graders and user simulators), runners and W&B/EEE exporters also report three per-task averages
+(`scripts/results/token_usage.py`): `avg_thinking_tokens` (reasoning tokens per sample/conversation,
+omitted when unavailable), `avg_output_tokens` (generated tokens per sample/conversation), and
+`avg_total_tokens` (cumulative input + output tokens per sample/conversation). In Every Eval Ever
+exports, these are emitted with `metric_kind: "count"`, `metric_unit: "tokens"`, `min_score: 0.0`,
+and `max_score: "Infinity"`.
+
 ### Sample Upload (Stratified)
 
 Per task, example prompts are uploaded as W&B tables below `samples/{task_name}`.
