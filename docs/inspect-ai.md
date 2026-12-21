@@ -1,6 +1,6 @@
-# Inspect AI and Artificial Analysis benchmarks
+# Inspect AI and standalone GDPval-AA benchmarks
 
-Benchmarks that need their own scorer, a judge or a simulated user: Inspect AI tasks (`inspect_evals` and `scripts/aaii/`), and the standalone GDPval-AA runner in `scripts/aaii/`.
+Benchmarks that need their own scorer, a judge or a simulated user: Inspect AI tasks (`inspect_evals` and `scripts/inspect_ai/tasks/`), and the standalone GDPval-AA runner in `scripts/custom/run_gdpval.sh`.
 
 ## Inspect AI evals
 
@@ -90,32 +90,14 @@ scripts/inspect_ai/run_inspect_eval.sh --task hle \
   --model-role grader_2=openai-api/swissai/CSCS-Inference/swiss-ai/Apertus-v1.5-8B \
   --task-arg judge_prompt=grade_c_i --limit 5
 
-# AAII-wrapped GPQA Diamond (scripts/aaii/gpqa_diamond.py; a full path, not an inspect_evals
-# name, so it is used as-is). Pins Artificial Analysis's Intelligence Index default of
-# --epochs 5 (plain "gpqa_diamond" above keeps inspect_evals' 4) in the task itself. No
-# --model-role needed:
-scripts/inspect_ai/run_inspect_eval.sh --task scripts/aaii/gpqa_diamond.py \
+# SciCode (inspect_evals/scicode). Pass `--task-arg provide_scientific_background=true` and
+# `-- --epochs 3` for Artificial Analysis's protocol (defaults: background off, 1 epoch). Needs a
+# real Docker daemon for sandboxed code execution; without one (e.g. in CSCS containers), pass
+# `--sandbox opensandbox` (Kata microVM per sample, isolated; see "Sandboxes on OpenSandbox" below)
+# or `--sandbox local` (plain, non-isolated subprocess):
+scripts/inspect_ai/run_inspect_eval.sh --task scicode \
   --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
-  --limit 5
-
-# AAII-wrapped HLE (scripts/aaii/hle.py, same full-path convention). Pins the text-only
-# subset, the official judge prompt and a single "grader" role (AA's protocol) in the task, so
-# unlike plain hle no grader_2 role is needed. It still needs a "grader" role, and the same
-# judge_prompt=original caveat applies (a served vLLM model may hang, see plain hle above):
-scripts/inspect_ai/run_inspect_eval.sh --task scripts/aaii/hle.py \
-  --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
-  --model-role grader=openai/gpt-5.6-luna --limit 5
-
-# AAII-wrapped SciCode (scripts/aaii/scicode.py, same full-path convention). Pins
-# provide_scientific_background=True and --epochs 3 (AA's protocol; plain scicode below keeps
-# inspect_evals' background-free, --epochs 1 defaults) in the task. Needs a real Docker daemon
-# for sandboxed code execution (true on a login node or inside the sbatch container). Without
-# one (e.g. in CSCS containers), pass --sandbox opensandbox (a Kata microVM per sample,
-# isolated; see "Sandboxes on OpenSandbox" below) or --sandbox local (a plain, non-isolated
-# subprocess). That is a deployment choice, not part of the AA protocol, so it is not baked in:
-scripts/inspect_ai/run_inspect_eval.sh --task scripts/aaii/scicode.py \
-  --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
-  --limit 2
+  --task-arg provide_scientific_background=true --limit 2 -- --epochs 3
 
 # tau2-bench (four domains: airline, banking, retail, telecom; no single default task) needs a
 # second "user"-role model to play the customer, and supports extra task params like
@@ -146,12 +128,12 @@ scripts/inspect_ai/run_inspect_eval.sh --task gdpval \
   --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
   --limit 1
 
-# AA-Omniscience (scripts/aaii/aa_omniscience.py, formerly custom_tasks/omniscience.py; full
+# AA-Omniscience (scripts/inspect_ai/tasks/aa_omniscience.py; full
 # path, used as-is; see the module docstring for why it's a from-scratch task). Needs a
 # "grader" role for its judge model, like tau2's "user" role. Artificial Analysis's protocol
 # uses a fixed external judge (GPT-5.6 Luna); the model under test grading itself works
 # (verified) but is not AAII-comparable:
-scripts/inspect_ai/run_inspect_eval.sh --task scripts/aaii/aa_omniscience.py \
+scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/aa_omniscience.py \
   --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
   --model-role grader=openai-api/swissai/CSCS-Inference/swiss-ai/Apertus-v1.5-8B --limit 5
 
@@ -162,15 +144,15 @@ INSPECT_HTTP_POOL_KEEPALIVE_CONNECTIONS=0 JUDGE_BASE_URL=http://<node>:8002/v1 J
   --model <model> --api-base-url <url> --model-role grader=openai-api/judge/qwen3-32b \
   --task-arg tavily_cache=<absolute directory> --limit 5 -- -M stream=false -M client_timeout=86400 -M max_retries=0
 
-# AA-LCR (scripts/aaii/aa_lcr.py, formerly custom_tasks/aa_lcr.py; same full-path / "grader"
+# AA-LCR (scripts/inspect_ai/tasks/aa_lcr.py; same full-path / "grader"
 # role convention as AA-Omniscience). Each sample is a ~100k-token prompt (the full Document
 # Set), unlike every other task here. Keep --limit at 1 for a smoke test unless you mean to
 # spend real time/money on a full 100-question run:
-scripts/inspect_ai/run_inspect_eval.sh --task scripts/aaii/aa_lcr.py \
+scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/aa_lcr.py \
   --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
   --model-role grader=openai-api/swissai/CSCS-Inference/swiss-ai/Apertus-v1.5-8B --limit 1
 
-# CritPt (scripts/aaii/aa_critpt.py, research-level physics reasoning; see the module docstring
+# CritPt (scripts/inspect_ai/tasks/aa_critpt.py, research-level physics reasoning; see the module docstring
 # for the two-step reasoning-then-parse protocol and why grading happens in an Inspect Hook).
 # No grader role: grading is a fixed external HTTP server (Artificial Analysis's
 # /api/v2/critpt/evaluate), not an LLM judge. Set CRITPT_API_KEY (access is granted case by
@@ -179,7 +161,7 @@ scripts/inspect_ai/run_inspect_eval.sh --task scripts/aaii/aa_lcr.py \
 # <logs-dir>/critpt_submissions/). --epochs is a native `inspect eval` flag, so it goes behind
 # a literal `--`, as for GPQA Diamond above; the real protocol runs 5, use `-- --epochs 1` for
 # a smoke test:
-scripts/inspect_ai/run_inspect_eval.sh --task scripts/aaii/aa_critpt.py \
+scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/aa_critpt.py \
   --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
   --limit 2 -- --epochs 1
 
@@ -340,12 +322,12 @@ Tasks that run code in a Docker sandbox (SciCode, HumanEval, MBPP, BigCodeBench,
 - **Clean-up:** a sample's sandbox is killed when it ends; whatever a crash leaves is deleted at the end of the run (by its run label, `OPENSANDBOX_RUN_LABEL`), and every sandbox expires after 12 hours anyway. `OPENSANDBOX_MAX_SANDBOXES` caps how many run at once (default 16). `OPENSANDBOX_LOG_DIR`, if set, keeps each sandbox's diagnostic events and logs (the server's own, which go with the sandbox) as `<sandbox id>.log`, saved just before it is killed.
 
 ```bash
-scripts/inspect_ai/run_inspect_eval.sh --task scripts/aaii/scicode.py --sandbox opensandbox \
+scripts/inspect_ai/run_inspect_eval.sh --task scicode --sandbox opensandbox \
   --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
   --limit 2
 ```
 
-## Standalone Artificial Analysis runner: GDPval-AA v2
+## Standalone GDPval-AA v2 runner (`scripts/custom/run_gdpval.sh`)
 
 The GDPval-AA v2 runner is a standalone script rather than an Inspect AI task: it does not go through `run_inspect_eval.sh` or `inspect_evals`. The `inspect_evals` port of GDPval above is an independent, narrower implementation, not the same code, and does not necessarily match Artificial Analysis's real protocol values. tau2-bench has its own runner, [custom tau2](custom-tau2.md). Terminal-Bench with Artificial Analysis's protocol runs through the [Harbor runner](harbor.md): `--benchmark terminal_bench_2_1 --attempts 3`.
 
@@ -355,10 +337,10 @@ The script runs from its own locked venv (`requirements/gdpval-runtime.lock`): t
 # GDPval-AA v2 (Stirrup, the full 220-task openai/gdpval gold set, up to 250 turns, E2B sandbox
 # by default, needs E2B_API_KEY; pass --sandbox-backend opensandbox for a Kata microVM per task
 # on OpenSandbox (needs OPENSANDBOX_API_KEY; E2B's public code-interpreter image, pinned, so
-# the agent sees the same libraries; scripts/aaii/gdpval_opensandbox.py), or
+# the agent sees the same libraries; scripts/custom/gdpval_opensandbox.py), or
 # --sandbox-backend local for the free, non-isolated subprocess backend). Grading needs at
 # least one of GDPVAL_JUDGE_{OPENAI,GOOGLE,ANTHROPIC}_API_KEY set; ungraded deliverables are
 # still written. Smoke test, free sandbox, no grading:
-scripts/aaii/run_gdpval.sh --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B \
+scripts/custom/run_gdpval.sh --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B \
   --api-base-url https://api.swissai.svc.cscs.ch/v1 --sandbox-backend local --limit 1
 ```

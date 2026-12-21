@@ -106,7 +106,7 @@
 #   WANDB_ENTITY, WANDB_PROJECT -- see --wandb-entity/--wandb-project above.
 #   WANDB_API_KEY -- for the W&B upload (without it, no upload).
 #   TAVILY_API_KEY -- web search for the BrowseComp task (scripts/inspect_ai/tasks/browsecomp_search.py).
-#   CRITPT_API_KEY -- grading-server credential for the CritPt task (scripts/aaii/aa_critpt.py).
+#   CRITPT_API_KEY -- grading-server credential for the CritPt task (scripts/inspect_ai/tasks/aa_critpt.py).
 #   Optional -- unset is the expected state until Artificial Analysis
 #   grants access (email critpt@artificialanalysis.ai); the run still completes and writes its
 #   submission batch to a local file instead of posting it.
@@ -254,7 +254,7 @@ if (( ${#MODEL_ROLES[@]} > 0 )); then
         "(e.g. OPENAI_API_KEY for an openai/... role) -- that's on you to set." >&2
 fi
 
-# CritPt's grading-server credential (scripts/aaii/aa_critpt.py's own on_task_end Hook reads this
+# CritPt's grading-server credential (scripts/inspect_ai/tasks/aa_critpt.py's own on_task_end Hook reads this
 # directly from the environment) -- unconditional, like CSCS_SERVING_API above, since it's
 # harmless to export for tasks that never look at it. Optional: unset just means that Hook
 # writes its submission batch to a local file instead of posting it.

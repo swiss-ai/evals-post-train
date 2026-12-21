@@ -10,7 +10,7 @@ for SciCode in CSCS containers) to write an oversized `python -c <code>`
 command to a temp file and run that instead, when the code would risk
 "OSError: [Errno 7] Argument list too long".
 
-Confirmed as a real failure, not a theoretical one: a live scripts/aaii/scicode run
+Confirmed as a real failure, not a theoretical one: a live inspect_evals/scicode run
 crashed 146 of 195 samples in with exactly that OSError, from
 subprocess.Popen -> execve inside LocalSandboxEnvironment.exec. Root cause,
 read directly from the installed inspect_evals/scicode/scorer.py: SciCode's
