@@ -254,6 +254,15 @@ class EeeExportBoundsTests(unittest.TestCase):
         self.assertTrue(by_name["hallucination_rate"]["lower_is_better"])
         self.assertTrue(by_name["calibration_error"]["lower_is_better"])
 
+    def test_inspect_file_loader_imports_aa_omniscience(self):
+        # Inspect AI's `inspect eval <path>` uses load_module without inserting into sys.modules;
+        # verify the module executes cleanly under that loader (e.g. no @dataclass + future annotations crash).
+        from inspect_ai._util.module import load_module
+
+        path = Path(__file__).resolve().parents[1] / "scripts" / "inspect_ai" / "tasks" / "aa_omniscience.py"
+        mod = load_module(path)
+        self.assertTrue(callable(getattr(mod, "aa_omniscience", None)))
+
 
 if __name__ == "__main__":
     unittest.main()

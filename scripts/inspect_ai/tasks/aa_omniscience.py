@@ -32,8 +32,8 @@ import csv
 import hashlib
 import re
 from collections import Counter
-from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from huggingface_hub import hf_hub_download
 from inspect_ai import Task, task
@@ -60,8 +60,7 @@ from inspect_ai.solver import Generate, Solver, TaskState, generate, solver
 CSV_FILENAME = "AA-Omniscience_dataset_public.csv"
 
 
-@dataclass(frozen=True)
-class DatasetSpec:
+class DatasetSpec(NamedTuple):
     name: str
     repo: str
     revision: str

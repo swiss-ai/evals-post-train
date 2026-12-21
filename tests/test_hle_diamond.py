@@ -180,6 +180,13 @@ class IntegrationTests(unittest.TestCase):
         self.assertIn("Exact Answer:", messages_by_id["r1"][0].text)
         self.assertIn("Answer: {your chosen answer}", messages_by_id["k1"][0].text)
 
+    def test_inspect_file_loader_imports_hle_diamond(self):
+        from inspect_ai._util.module import load_module
+
+        path = Path(__file__).resolve().parents[1] / "scripts" / "inspect_ai" / "tasks" / "hle_diamond.py"
+        mod = load_module(path)
+        self.assertTrue(callable(getattr(mod, "hle_diamond", None)))
+
 
 if __name__ == "__main__":
     unittest.main()
