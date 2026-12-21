@@ -1,5 +1,5 @@
 """AA-LCR (Artificial Analysis Long Context Reasoning benchmark), run via
-`inspect eval scripts/aaii/aa_lcr.py` (formerly custom_tasks/aa_lcr.py) -- no
+`inspect eval scripts/inspect_ai/tasks/aa_lcr.py` (formerly custom_tasks/aa_lcr.py) -- no
 inspect_evals implementation exists to lean on (unlike hle/gpqa_diamond), so
 this is a from-scratch task.
 

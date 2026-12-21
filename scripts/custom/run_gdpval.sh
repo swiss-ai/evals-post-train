@@ -20,7 +20,7 @@
 # straight through Stirrup's OpenAI-SDK client (needs its own OPENAI_API_KEY).
 #
 # Usage:
-#   scripts/aaii/run_gdpval.sh --model <model> [--api-base-url <url>] [options]
+#   scripts/custom/run_gdpval.sh --model <model> [--api-base-url <url>] [options]
 #
 # Required:
 #   --model <model>             Model under test.
@@ -38,7 +38,7 @@
 #   --sandbox-backend <name>    "e2b" (default here -- AA's real protocol; isolated, real
 #                               per-second cost, needs E2B_API_KEY), "opensandbox" (a Kata
 #                               microVM per task on an OpenSandbox server, isolated, needs
-#                               OPENSANDBOX_API_KEY; scripts/aaii/gdpval_opensandbox.py) or "local"
+#                               OPENSANDBOX_API_KEY; scripts/custom/gdpval_opensandbox.py) or "local"
 #                               (free plain subprocess, NOT isolated from the agent's own
 #                               generated code).
 #   --e2b-template <name>       E2B sandbox template (default: code-interpreter-v1).
@@ -76,7 +76,7 @@
 # (status/results/samples/error).
 #
 # Example (smoke test, free local sandbox, no grading credentials):
-#   scripts/aaii/run_gdpval.sh --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B \
+#   scripts/custom/run_gdpval.sh --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B \
 #     --api-base-url https://api.swissai.svc.cscs.ch/v1 --sandbox-backend local --limit 1
 
 set -uo pipefail
@@ -268,7 +268,7 @@ def build_code_exec_provider(sandbox_backend, e2b_template):
         return E2BCodeExecToolProvider(template=e2b_template)
     if sandbox_backend == "opensandbox":
         # Run from the repository root (`python3 -`), so scripts.* imports.
-        from scripts.aaii.gdpval_opensandbox import DEFAULT_IMAGE, OpenSandboxCodeExecToolProvider
+        from scripts.custom.gdpval_opensandbox import DEFAULT_IMAGE, OpenSandboxCodeExecToolProvider
 
         return OpenSandboxCodeExecToolProvider(image=os.environ.get("GDPVAL_OPENSANDBOX_IMAGE") or DEFAULT_IMAGE)
     return LocalCodeExecToolProvider()

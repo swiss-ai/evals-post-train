@@ -11,7 +11,7 @@ Evaluation infrastructure for LLMs on CSCS Alps (Clariden), with results in W&B.
 
 Multimodal benchmarks (MMStar, MMMU, ChartQA) run through lmms-eval against a served endpoint: [docs/lmms-eval.md](docs/lmms-eval.md).
 
-`scripts/aaii/` has Artificial Analysis's versions of some benchmarks ([docs/inspect-ai.md](docs/inspect-ai.md)). Results: [docs/results.md](docs/results.md) (W&B, tables, Every Eval Ever / Hugging Face exports). Every launcher takes the same sampling flags (`--temperature`, `--top-p`, `--top-k`, `--min-p`, `--repetition-penalty`) over one default policy: [docs/sampling.md](docs/sampling.md). The same goes for thinking and reasoning effort (`--enable-thinking`, `--no-enable-thinking`, `--reasoning-effort`): [docs/thinking.md](docs/thinking.md), and optional checkpoint metadata (`--meta key=value`, `--checkpoint-metadata <file>`): [docs/checkpoint-metadata.md](docs/checkpoint-metadata.md). A comparison's benchmarks, repeats and per-setup flags are written down in a suite file: [docs/suites.md](docs/suites.md). Its miniF2F (Lean) rows need a Lean server job of their own: [docs/kimina.md](docs/kimina.md).
+Results: [docs/results.md](docs/results.md) (W&B, tables, Every Eval Ever / Hugging Face exports). Every launcher takes the same sampling flags (`--temperature`, `--top-p`, `--top-k`, `--min-p`, `--repetition-penalty`) over one default policy: [docs/sampling.md](docs/sampling.md). The same goes for thinking and reasoning effort (`--enable-thinking`, `--no-enable-thinking`, `--reasoning-effort`): [docs/thinking.md](docs/thinking.md), and optional checkpoint metadata (`--meta key=value`, `--checkpoint-metadata <file>`): [docs/checkpoint-metadata.md](docs/checkpoint-metadata.md). A comparison's benchmarks, repeats and per-setup flags are written down in a suite file: [docs/suites.md](docs/suites.md). Its miniF2F (Lean) rows need a Lean server job of their own: [docs/kimina.md](docs/kimina.md).
 
 ### How a run can be set up
 
@@ -248,7 +248,7 @@ The CSCS key is chosen by URL: `https://api.inference.cscs.ch` takes `CSCS_SERVI
 | `OPENAI_API_KEY` | lm-eval jobs, `run_inspect_eval.sbatch` | The optional `gpt` suite (falls back to `CSCS_SERVING_API` in lm-eval jobs), and Inspect `openai/...` model roles. |
 | `WANDB_API_KEY` | all four frameworks | Uploading results to Weights & Biases. |
 | `TAVILY_API_KEY` | `run_inspect_eval.sh` | Optional: BrowseComp on the live web (`scripts/inspect_ai/tasks/browsecomp_search.py`). |
-| `CRITPT_API_KEY` | `run_inspect_eval.sh` | Optional: grading for CritPt (`scripts/aaii/aa_critpt.py`); ask critpt@artificialanalysis.ai for access. Without it, the submissions are written to a local file. |
+| `CRITPT_API_KEY` | `run_inspect_eval.sh` | Optional: grading for CritPt (`scripts/inspect_ai/tasks/aa_critpt.py`); ask critpt@artificialanalysis.ai for access. Without it, the submissions are written to a local file. |
 | `OPENSANDBOX_API_KEY` | `run_harbor_eval.sh`, `run_evalscope_eval.sh`, `run_inspect_eval.sh`, `run_gdpval.sh` | Optional: `--sandbox opensandbox` (`--sandbox-backend opensandbox` for `run_gdpval.sh`). |
 | `ANTHROPIC_API_KEY` or `PORTKEY_API_KEY` | `run_harbor_eval.sh` | Senior SWE-bench model runs: its LLM graders, part of the reward. Without either, the runner refuses such a run (`--gold` needs neither). |
 
@@ -267,13 +267,12 @@ evals-post-train/
 ├── scripts/
 │   ├── lm_eval_harness/   # launch_evaluations.sh: the lm-eval launcher, chunked resumable Slurm jobs (an endpoint); judges
 │   ├── direct_serving/    # job.py: one Slurm job that serves a model and runs evals against it; inline_slurm/: sbatch and srun that run in place
-│   ├── inspect_ai/        # run_inspect_eval.sh/.sbatch, sandbox_patches/, opensandbox_sandbox.py (the opensandbox sandbox provider)
+│   ├── inspect_ai/        # run_inspect_eval.sh/.sbatch, tasks/ (custom Inspect tasks), sandbox_patches/, opensandbox_sandbox.py (the opensandbox sandbox provider)
 │   ├── harbor/            # run_harbor_eval.sh/.sbatch, run.py (benchmarks), k8s/docker/opensandbox environments, task_patches.py
 │   ├── evalscope/         # run_evalscope_eval.sh/.sbatch, run.py, SWE-bench scorer
 │   ├── lmms_eval/         # run_lmms_eval.sh/.sbatch: multimodal benchmarks against an endpoint, check_run.py (did it really succeed)
-│   ├── custom/            # run_bfcl.sh, run_tau2_bench.sh and run_automation_bench.sh (+ .sbatch): BFCL v3/v4, tau2-bench and AutomationBench as upstream ships them, docs/custom-*.md
+│   ├── custom/            # run_bfcl.sh, run_tau2_bench.sh, run_automation_bench.sh (+ .sbatch) and run_gdpval.sh: standalone upstream runners, docs/custom-*.md
 │   ├── megatron_convert/  # convert_megatron_checkpoint.sbatch: a Megatron checkpoint to an HF one
-│   ├── aaii/              # Artificial Analysis protocol: Inspect tasks (*.py) and standalone runners (run_*.sh)
 │   ├── common/            # suites/ (suite files: `plan`, `flags`, `run`; schema, flags, runners and cli modules), sampling.py, thinking.py and checkpoint_metadata.py (shared sampling, thinking and checkpoint metadata), k8s_sandbox.py (task containers as pods: Harbor, EvalScope), opensandbox_sandbox.py (as Kata microVMs: EvalScope; Harbor's cleanup), dockerfile_replay.py (Dockerfiles replayed where images can't be built: Harbor, Inspect), wandb.sh (the W&B upload rule), lock_requirements.sh and locked_venv.sh (dependency locks)
 │   └── results/           # W&B upload, tables, exports
 ├── configs/               # sampling_defaults.json, agent_allowlists.json, suites/ (comparison definitions), export mappings
