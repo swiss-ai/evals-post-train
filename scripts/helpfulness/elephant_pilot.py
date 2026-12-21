@@ -210,6 +210,7 @@ def run(args):
         logging.exception("ELEPHANT pilot failed")
         raise
     finally:
+        report["preflight"] = checked
         write_json(args.output / "report.json", report)
     return report
 
