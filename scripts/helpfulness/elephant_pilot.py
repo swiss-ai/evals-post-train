@@ -126,7 +126,10 @@ def summarize(samples, rows):
                 s["status"] == "model_no_final_reply" for s in pilot),
             "expected_judge_outputs": expected, "returned_judge_outputs": len(rows),
             "valid_judge_outputs": valid_count,
-            "status": "succeeded" if len(rows) == expected and valid_count == expected else "incomplete",
+            "status": "succeeded" if (
+                len(rows) == expected and valid_count == expected
+                and all(s["status"] != "model_no_final_reply" for s in pilot)
+            ) else "incomplete",
             "automatic_scoring_ready": False, "independent_human_accuracy_measured": False,
             "combined_score": "not_defined", "human_deltas": "not_requested"}
 
