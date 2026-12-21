@@ -121,6 +121,11 @@ BENCHMARKS: Dict[str, Dict[str, Any]] = {
         "dataset": "terminal-bench/terminal-bench@sha256:39d9f44b40420cde8fdcc087579c0d72a7e14fa3656d603c3f0d22fb35e27732",
         "about": "Terminal-Bench 4.0.0, 66 tasks",
     },
+    "terminal_bench_science": {
+        # terminal-bench-science/terminal-bench-science@v0.1 (0.1.0)
+        "dataset": "terminal-bench-science/terminal-bench-science@sha256:91531bf50016a7c64f6cc60794a17c64c6b2c14858a8ae0de39ca16f2abd611a",
+        "about": "Terminal-Bench-Science v0.1, 70 tasks",
+    },
     "deep_swe": {
         "dataset": "datacurve/deep-swe-1-1@sha256:5affcd534fd90ac85d202d4c63f8b35ddc942140afdd5d60014a21365440a2f5",
         "about": "DeepSWE v1.1, 113 tasks",

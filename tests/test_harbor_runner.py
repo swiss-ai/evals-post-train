@@ -232,6 +232,12 @@ class RunArgsTest(unittest.TestCase):
         for name, spec in run.BENCHMARKS.items():
             if "dataset" in spec:
                 self.assertRegex(spec["dataset"], r"@(\d|sha256:[0-9a-f]{64}$)", name)
+        self.assertIn("terminal_bench_science", run.BENCHMARKS)
+        self.assertTrue(
+            run.BENCHMARKS["terminal_bench_science"]["dataset"].startswith(
+                "terminal-bench-science/terminal-bench-science@sha256:"
+            )
+        )
 
 
 class HarborCommandTest(unittest.TestCase):
