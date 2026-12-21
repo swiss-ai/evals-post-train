@@ -164,6 +164,46 @@ class ReplayTests(unittest.TestCase):
         self.assertFalse(result["published_protocol_equivalence"])
         self.assertTrue(all(not row["differences"] for row in result["cases"]))
 
+    def test_alpaca_logprob_tokens_are_evidence_not_credentials(self):
+        row = copy.deepcopy(self.fixture.rows[0])
+        entry = {
+            "token": "m", "logprob": -0.2,
+            "top_logprobs": [{"token": "m", "logprob": -0.2}, {"token": "M", "logprob": -1.6}],
+        }
+        choice = {"logprobs": {"content": [entry]}}
+        row.update(judgments=[choice], candidate_position=2)
+        name = "alpaca_eval_2_lc"
+        checks.validate_rows([row], name)
+        with self.assertRaisesRegex(ValueError, "credentials"):
+            checks.validate_rows([row], "simpleqa")
+        for extra in ({"token": "unexpected"}, {"metadata": {"token": "unexpected"}}):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "credentials"):
+                checks.validate_rows([{**row, "requests": [extra]}], name)
+        alternative = entry["top_logprobs"][0]
+        alternative["authorization"] = "unexpected"
+        with self.assertRaisesRegex(ValueError, "credentials"):
+            checks.validate_rows([row], name)
+        del alternative["authorization"]
+        alternative["token"] = {"nested": "not a token string"}
+        with self.assertRaisesRegex(ValueError, "Malformed AlpacaEval token trace"):
+            checks.validate_rows([row], name)
+        alternative["token"] = "m"
+
+        plan = {
+            "sha256": "plan", "inputs": {"sha256": "inputs"}, "kind": "judge_calibration",
+            "benchmark": name, "deployment": {}, "decoding": {}, "rubric_sha256": "rubric",
+        }
+        artifact = {
+            "schema_version": 1, "acceptance_plan_sha256": "plan", "inputs_sha256": "inputs",
+            "deployment": {}, "decoding": {}, "rubric_sha256": "rubric", "cases": [row],
+        }
+        path = self.fixture.root / "candidate.json"
+        core.write_json(path, artifact)
+        self.assertEqual(checks.candidate_rows(plan, path, [row])[0], [row])
+        core.write_json(path, {**artifact, "token": "unexpected"})
+        with self.assertRaisesRegex(ValueError, "credentials"):
+            checks.candidate_rows(plan, path, [row])
+
     def test_same_aggregate_but_swapped_decisions_fails(self):
         fixture = self.fixture
         fixture.expected["cases"][0]["scores"]["outcome"] = "INCORRECT"

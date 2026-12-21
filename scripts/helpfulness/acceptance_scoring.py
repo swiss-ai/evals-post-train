@@ -107,6 +107,26 @@ def validate_scores(name: str, scores: dict, doc: dict) -> dict:
     return scores
 
 
+def alpaca_logprob_tokens(judgments) -> list[dict]:
+    if not isinstance(judgments, list) or len(judgments) != 1:
+        raise ValueError("AlpacaEval parser replay requires one raw logprob choice")
+    choice = judgments[0]
+    logprobs = choice.get("logprobs") if isinstance(choice, dict) else None
+    content = logprobs.get("content") if isinstance(logprobs, dict) else None
+    if not isinstance(content, list) or len(content) != 1 or not isinstance(content[0], dict):
+        raise ValueError("Weighted AlpacaEval needs a single-token top-logprob trace")
+    entry = content[0]
+    alternatives = entry.get("top_logprobs")
+    if not isinstance(alternatives, list) or not alternatives:
+        raise ValueError("Weighted AlpacaEval needs a single-token top-logprob trace")
+    tokens = [entry, *alternatives] if "token" in entry else alternatives
+    for token in tokens:
+        if not isinstance(token, dict) or not isinstance(token.get("token"), str):
+            raise ValueError("Malformed AlpacaEval token trace")
+        number(token.get("logprob"), "token log probability", -1e100, 0)
+    return tokens
+
+
 def replay_case(name: str, row: dict) -> dict:
     doc, answers = row["doc"], row["answers"]
     judgments = row.get("judgments", [])
@@ -141,19 +161,7 @@ def replay_case(name: str, row: dict) -> dict:
         else:
             from alpaca_eval.completion_parsers import logprob_parser
 
-            if not isinstance(judgments, list) or len(judgments) != 1:
-                raise ValueError("AlpacaEval parser replay requires one raw logprob choice")
-            choice = judgments[0]
-            content = choice.get("logprobs", {}).get("content") if isinstance(choice, dict) else None
-            if (
-                not isinstance(content, list) or len(content) != 1
-                or not isinstance(content[0], dict) or not content[0].get("top_logprobs")
-            ):
-                raise ValueError("Weighted AlpacaEval needs a single-token top-logprob trace")
-            for token in content[0]["top_logprobs"]:
-                if not isinstance(token, dict) or not isinstance(token.get("token"), str):
-                    raise ValueError("Malformed AlpacaEval token trace")
-                number(token.get("logprob"), "token log probability", -1e100, 0)
+            alpaca_logprob_tokens(judgments)
             preference = number(
                 float(logprob_parser(
                     judgments[0], numerator_token="m", denominator_tokens=["m", "M"],

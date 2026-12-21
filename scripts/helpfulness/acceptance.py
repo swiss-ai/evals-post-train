@@ -98,19 +98,21 @@ def deployment(value: dict) -> dict:
     return value
 
 
-def reject_secrets(value) -> None:
+def reject_secrets(value, token_entries: frozenset[int] = frozenset()) -> None:
     if isinstance(value, dict):
         for key, item in value.items():
+            if key == "token" and id(value) in token_entries:
+                continue
             if key.lower() in {
                 "api_key", "password", "secret", "token", "authorization", "credentials",
                 "hf_token", "access_token", "api_token", "openai_api_key", "github_token",
                 "client_secret", "aws_secret_access_key", "cscs_serving_api", "env", "environment",
             }:
                 raise ValueError("Artifacts must not contain credentials")
-            reject_secrets(item)
+            reject_secrets(item, token_entries)
     elif isinstance(value, list):
         for item in value:
-            reject_secrets(item)
+            reject_secrets(item, token_entries)
 
 
 def validate_rows(rows: list[dict], name: str) -> None:
@@ -152,7 +154,15 @@ def validate_rows(rows: list[dict], name: str) -> None:
                 raise ValueError("Answers must be nonempty and include every evaluated turn")
     if len(set(ids)) != len(ids):
         raise ValueError("Duplicate acceptance case IDs")
-    reject_secrets(rows)
+    for row in rows:
+        tokens = ()
+        if (
+            name == "alpaca_eval_2_lc"
+            and row.get("replay_stage") != "annotation"
+            and row.get("judgments")
+        ):
+            tokens = scoring.alpaca_logprob_tokens(row["judgments"])
+        reject_secrets(row, frozenset(map(id, tokens)))
 
 
 def load_evidence(plan: dict) -> tuple[list[dict], dict]:
@@ -539,7 +549,7 @@ def candidate_rows(plan: dict, path: Path, frozen: list[dict]) -> tuple[list[dic
                 raise ValueError(f"Candidate changed frozen input {row['id']}/{key}")
         if plan["kind"] == "judge_calibration" and row["answers"] != candidate["answers"]:
             raise ValueError("Judge calibration must compare judgments of identical frozen answers")
-    reject_secrets(artifact)
+    reject_secrets({key: value for key, value in artifact.items() if key != "cases"})
     return [by_id[row["id"]] for row in frozen], {
         "path": str(path.resolve()), "sha256": hashlib.sha256(contents).hexdigest(), "artifact": artifact,
     }
