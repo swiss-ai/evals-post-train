@@ -8,7 +8,7 @@ from pathlib import Path
 from scripts.common import sampling, thinking
 
 SUITES_DIR = Path(__file__).resolve().parents[3] / "configs" / "suites"
-FRAMEWORKS = ("lm_eval", "inspect", "evalscope", "harbor", "tau2", "bfcl", "lmms_eval", "automation_bench")
+FRAMEWORKS = ("lm_eval", "inspect", "evalscope", "harbor", "tau2", "bfcl", "lmms_eval", "automation_bench", "gdpval")
 VIA = ("flag", "task")
 HELPERS = ("helper", "judge", "browsecomp_judge", "safeguard_judge", "ise_judge")  # the models rows call besides the one under test, filled in by --<name>-url
 LAUNCH_KEYS = ("model_path", "environment", "nodes", "time", "framework_args")
@@ -32,7 +32,8 @@ RESERVED = {"lm_eval": {"--repeats", "--reasoning-effort"},
             "evalscope": set(), "harbor": {"--reasoning-effort"}, "tau2": {"--reasoning-effort", "--sampling-profile"},
             "bfcl": {"--reasoning-effort", "--version", "--sampling-profile"},
             "lmms_eval": {"--sampling-profile"},
-            "automation_bench": {"--reasoning-effort", "--sampling-profile"}}
+            "automation_bench": {"--reasoning-effort", "--sampling-profile"},
+            "gdpval": {"--reasoning-effort"}}
 
 
 def _profile(where, name, profiles):

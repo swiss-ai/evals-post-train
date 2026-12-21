@@ -50,14 +50,25 @@
 #                               launchers, scripts/common/thinking.py): the client's reasoning_effort plus the
 #                               chat-template kwargs in the request's extra_body. Unset: the model's server-side
 #                               default. The judges never get them.
-#   --out-dir <path>            Scratch dir for generated deliverables (default: a temp dir
-#                               under /tmp).
+#   --out-dir <path>            Scratch dir for generated deliverables (default: <run folder>/
+#                               results/gdpval/<job id or timestamp> when --artifacts-dir,
+#                               --model-serve-id or SLURM_JOB_ID is set, else a temp dir under /tmp).
+#   --artifacts-dir <path>, --model-serve-id <id>
+#                               The run folder is <path>/<id> (scripts/common/artifacts.py).
+#   --model-id <owner/model>    Accepted for suite compatibility (no Every Eval Ever exporter yet).
+#   --judge-base-url <url>      OpenAI-compatible endpoint serving the pairwise judge (e.g. a
+#                               self-hosted vLLM judge or CSCS gateway; /v1 added if missing).
+#                               Requires --judge-model. Key comes from GDPVAL_JUDGE_API_KEY or
+#                               JUDGE_API_KEY (CSCS gateways use their key; other endpoints
+#                               default to "local" without leaking CSCS_SERVING_API). When set,
+#                               grades solely against this endpoint instead of the cloud panel.
+#   --judge-model <model>       Served model name at --judge-base-url (or GDPVAL_JUDGE_MODEL).
 #   --meta <key=value>, --checkpoint-metadata <file>
 #                               Optional arbitrary checkpoint metadata (repeatable --meta; numeric/bool/JSON
 #                               values keep their types): persisted to <out-dir>/checkpoint_metadata.json
 #                               (scripts/common/checkpoint_metadata.py).
-#   --no-grade                  Skip pairwise grading even if judge credentials are set --
-#                               deliverables are still generated.
+#   --no-grade                  Skip pairwise grading even if judge credentials or --judge-base-url
+#                               are set -- deliverables are still generated.
 #
 # Environment variables:
 #   E2B_API_KEY                 Required when --sandbox-backend e2b (the default).
@@ -66,9 +77,13 @@
 #                               Kata endpoint).
 #   BRAVE_API_KEY                Optional: web-search tool. Web-fetch works without it; missing
 #                               this is a tracked protocol deviation, not a refusal.
+#   GDPVAL_JUDGE_BASE_URL, GDPVAL_JUDGE_MODEL, GDPVAL_JUDGE_API_KEY (or JUDGE_API_KEY)
+#                               Self-hosted / OpenAI-compatible judge endpoint (overridden by
+#                               --judge-base-url and --judge-model).
 #   GDPVAL_JUDGE_OPENAI_MODEL/_API_KEY, GDPVAL_JUDGE_GOOGLE_MODEL/_API_KEY,
-#   GDPVAL_JUDGE_ANTHROPIC_MODEL/_API_KEY   Judge panel (need at least one MODEL+KEY pair to
-#                               grade at all; ungraded deliverables are still written).
+#   GDPVAL_JUDGE_ANTHROPIC_MODEL/_API_KEY   Cloud judge panel (used when --judge-base-url is not
+#                               set; need at least one MODEL+KEY pair to grade at all; ungraded
+#                               deliverables are still written).
 #
 # Results: one directory per task under <workdir>/gdpval_runs/<task_id>/ (every deliverable
 # file the agent produced), a printed win/tie/loss summary once grading completes (or a note
@@ -90,6 +105,8 @@ usage() {
 
 MODEL=""
 API_BASE_URL=${API_BASE_URL:-""}
+JUDGE_BASE_URL=${GDPVAL_JUDGE_BASE_URL:-""}
+JUDGE_MODEL=${GDPVAL_JUDGE_MODEL:-""}
 NUM_TASKS=220
 TASK_IDS=""
 MAX_TURNS=250
@@ -97,8 +114,10 @@ MAX_CONCURRENCY=4
 SANDBOX_BACKEND="e2b"
 E2B_TEMPLATE="code-interpreter-v1"
 OPENSANDBOX_IMAGE=""
+EEE_MODEL_ID=""
 WORKDIR=""
 NO_GRADE=0
+USE_ARTIFACTS_DIR=0
 THINKING_ARGS=(--format json)
 CHECKPOINT_META_ARGS=()
 CHECKPOINT_METADATA_JSON=""
@@ -107,6 +126,8 @@ while (( $# > 0 )); do
     case "$1" in
         --model) MODEL=$2; shift 2 ;;
         --api-base-url) API_BASE_URL=$2; shift 2 ;;
+        --judge-base-url) JUDGE_BASE_URL=$2; shift 2 ;;
+        --judge-model) JUDGE_MODEL=$2; shift 2 ;;
         --limit) NUM_TASKS=$2; shift 2 ;;
         --task-ids) TASK_IDS=$2; shift 2 ;;
         --max-turns) MAX_TURNS=$2; shift 2 ;;
@@ -114,6 +135,9 @@ while (( $# > 0 )); do
         --sandbox-backend) SANDBOX_BACKEND=$2; shift 2 ;;
         --e2b-template) E2B_TEMPLATE=$2; shift 2 ;;
         --opensandbox-image) OPENSANDBOX_IMAGE=$2; shift 2 ;;
+        --artifacts-dir) export ARTIFACTS_DIR=$2; USE_ARTIFACTS_DIR=1; shift 2 ;;
+        --model-serve-id) export MODEL_SERVE_ID=$2; USE_ARTIFACTS_DIR=1; shift 2 ;;
+        --model-id) EEE_MODEL_ID=$2; shift 2 ;;
         --out-dir) WORKDIR=$2; shift 2 ;;
         --no-grade) NO_GRADE=1; shift ;;
         --enable-thinking|--no-enable-thinking) THINKING_ARGS+=("$1"); shift ;;
@@ -133,6 +157,22 @@ if (( ${#CHECKPOINT_META_ARGS[@]} > 0 )); then
 fi
 [[ "$SANDBOX_BACKEND" == e2b || "$SANDBOX_BACKEND" == opensandbox || "$SANDBOX_BACKEND" == local ]] ||
     die "--sandbox-backend must be e2b, opensandbox or local, got: $SANDBOX_BACKEND"
+if [[ "$NO_GRADE" == 1 ]]; then
+    unset GDPVAL_JUDGE_OPENAI_API_KEY GDPVAL_JUDGE_GOOGLE_API_KEY GDPVAL_JUDGE_ANTHROPIC_API_KEY
+    unset GDPVAL_JUDGE_BASE_URL GDPVAL_JUDGE_MODEL GDPVAL_JUDGE_API_KEY
+    JUDGE_BASE_URL=""
+    JUDGE_MODEL=""
+elif [[ -n "$JUDGE_BASE_URL" ]]; then
+    [[ -n "$JUDGE_MODEL" ]] || die "--judge-base-url requires --judge-model (or GDPVAL_JUDGE_MODEL)."
+    JUDGE_BASE_URL="${JUDGE_BASE_URL%/}"
+    [[ "$JUDGE_BASE_URL" == */v1 ]] || JUDGE_BASE_URL="${JUDGE_BASE_URL}/v1"
+    # shellcheck source=scripts/common/secrets.sh
+    source scripts/common/secrets.sh
+    GDPVAL_JUDGE_API_KEY="${GDPVAL_JUDGE_API_KEY:-${JUDGE_API_KEY:-}}"
+    export_endpoint_key GDPVAL_JUDGE_API_KEY "$JUDGE_BASE_URL" || exit 1
+    export GDPVAL_JUDGE_BASE_URL="$JUDGE_BASE_URL"
+    export GDPVAL_JUDGE_MODEL="$JUDGE_MODEL"
+fi
 if [[ "$SANDBOX_BACKEND" == opensandbox ]]; then
     # shellcheck source=scripts/common/secrets.sh
     source scripts/common/secrets.sh
@@ -156,7 +196,15 @@ if [[ "$SANDBOX_BACKEND" == "e2b" && -z "${E2B_API_KEY:-}" ]]; then
     die "--sandbox-backend e2b needs E2B_API_KEY (or pass --sandbox-backend local for the free," \
         "non-isolated subprocess backend)."
 fi
-WORKDIR=${WORKDIR:-"$(mktemp -d /tmp/gdpval.XXXXXX)"}
+if [[ -z "$WORKDIR" ]]; then
+    if [[ "$USE_ARTIFACTS_DIR" == 1 || -n "${SLURM_JOB_ID:-}" ]]; then
+        ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "$MODEL") || exit 1
+        eval "$ARTIFACTS_OUT"
+        WORKDIR="$RUN_DIR/results/gdpval/${SLURM_JOB_ID:-$(date +%Y%m%d-%H%M%S)}"
+    else
+        WORKDIR="$(mktemp -d /tmp/gdpval.XXXXXX)"
+    fi
+fi
 mkdir -p "$WORKDIR"
 if [[ -n "$CHECKPOINT_METADATA_JSON" ]]; then
     python3 -m scripts.common.checkpoint_metadata --from-json "$CHECKPOINT_METADATA_JSON" \
@@ -164,17 +212,14 @@ if [[ -n "$CHECKPOINT_METADATA_JSON" ]]; then
 fi
 
 if [[ -n "$API_BASE_URL" ]]; then
-    [[ "$API_BASE_URL" == */v1 || "$API_BASE_URL" == */v1/ ]] || API_BASE_URL="${API_BASE_URL%/}/v1"
+    API_BASE_URL="${API_BASE_URL%/}"
+    [[ "$API_BASE_URL" == */v1 ]] || API_BASE_URL="${API_BASE_URL}/v1"
     # shellcheck source=scripts/common/secrets.sh
     source scripts/common/secrets.sh
     TARGET_API_KEY="${TARGET_API_KEY:-${CSCS_SERVING_API:-}}"
     export CSCS_SERVING_API="$TARGET_API_KEY"
 else
     API_BASE_URL="https://api.openai.com/v1"
-fi
-
-if [[ "$NO_GRADE" = 1 ]]; then
-    unset GDPVAL_JUDGE_OPENAI_API_KEY GDPVAL_JUDGE_GOOGLE_API_KEY GDPVAL_JUDGE_ANTHROPIC_API_KEY
 fi
 
 # Stirrup and the rest come from requirements/gdpval-runtime.lock: in the prebuilt image
@@ -325,55 +370,7 @@ def _readable_text(paths):
     return "\n\n".join(parts) if parts else "(no deliverable files produced)"
 
 
-_JUDGE_PROMPT = """You are comparing two deliverables produced for the same real-world \
-work task. Judge which one better satisfies the task, considering correctness, \
-completeness, and professional quality. Ties are allowed when neither is clearly better.
-
-[TASK]
-{prompt}
-
-[DELIVERABLE A]
-{a}
-
-[DELIVERABLE B]
-{b}
-
-Reply with exactly one line: "WINNER: A", "WINNER: B", or "WINNER: TIE"."""
-
-
-def _judge_pool():
-    pool = []
-    for provider, default_model in (
-        ("openai", "gpt-5.5"), ("google", "gemini-3.1-pro-preview"), ("anthropic", "claude-opus-4-8")
-    ):
-        model = os.environ.get(f"GDPVAL_JUDGE_{provider.upper()}_MODEL", default_model)
-        key = os.environ.get(f"GDPVAL_JUDGE_{provider.upper()}_API_KEY")
-        if key:
-            pool.append((provider, model, key))
-    return pool
-
-
-async def _call_judge(provider, model, key, prompt):
-    if provider == "openai":
-        from openai import AsyncOpenAI
-
-        resp = await AsyncOpenAI(api_key=key).chat.completions.create(
-            model=model, messages=[{"role": "user", "content": prompt}]
-        )
-        return resp.choices[0].message.content or ""
-    if provider == "google":
-        from google import genai
-
-        resp = await genai.Client(api_key=key).aio.models.generate_content(model=model, contents=prompt)
-        return resp.text or ""
-    if provider == "anthropic":
-        from anthropic import AsyncAnthropic
-
-        resp = await AsyncAnthropic(api_key=key).messages.create(
-            model=model, max_tokens=1024, messages=[{"role": "user", "content": prompt}]
-        )
-        return "".join(b.text for b in resp.content if hasattr(b, "text"))
-    raise ValueError(provider)
+from scripts.custom.gdpval_judge import JUDGE_PROMPT, call_judge, judge_pool, parse_verdict
 
 
 async def grade_one_task(result, pool):
@@ -386,21 +383,13 @@ async def grade_one_task(result, pool):
     candidate_is_a = random.random() < 0.5
     a = candidate_text if candidate_is_a else reference_text
     b = reference_text if candidate_is_a else candidate_text
-    provider, model, key = random.choice(pool)
-    prompt = _JUDGE_PROMPT.format(prompt=row["prompt"][:4000], a=a, b=b)
+    provider, model, key, base_url = random.choice(pool)
+    prompt = JUDGE_PROMPT.format(prompt=row["prompt"][:4000], a=a, b=b)
     try:
-        verdict = await _call_judge(provider, model, key, prompt)
+        verdict = await call_judge(provider, model, key, prompt, base_url=base_url)
     except Exception as exc:  # noqa: BLE001 -- a judge failure must not sink the run
         return {"task_id": row["task_id"], "judge": f"{provider}/{model}", "error": str(exc)}
-    verdict_upper = verdict.upper()
-    if "WINNER: A" in verdict_upper:
-        outcome = "win" if candidate_is_a else "loss"
-    elif "WINNER: B" in verdict_upper:
-        outcome = "loss" if candidate_is_a else "win"
-    elif "WINNER: TIE" in verdict_upper:
-        outcome = "tie"
-    else:
-        outcome = "unparsed"
+    outcome = parse_verdict(verdict, candidate_is_a)
     return {"task_id": row["task_id"], "judge": f"{provider}/{model}", "outcome": outcome}
 
 
@@ -415,7 +404,7 @@ async def main():
     results = await asyncio.gather(
         *[run_one_task(row, semaphore, max_turns, sandbox_backend, e2b_template) for row in rows]
     )
-    pool = _judge_pool()
+    pool = judge_pool()
     grades = await asyncio.gather(*[grade_one_task(r, pool) for r in results])
 
     generation_errors = [r["row"]["task_id"] for r in results if r["error"]]
@@ -478,7 +467,10 @@ async def main():
     if pool and n_graded:
         print(json.dumps(metrics, indent=2))
     elif not pool:
-        print("no judge credentials configured (GDPVAL_JUDGE_*_MODEL/_API_KEY) -- deliverables written, not graded")
+        print(
+            "no judge configured (--judge-base-url/--judge-model or GDPVAL_JUDGE_*_API_KEY)"
+            " -- deliverables written, not graded"
+        )
     if status == "failed":
         # Every task failed (an unreachable or rate-limited model): the run exits non-zero.
         raise SystemExit(payload["error"])

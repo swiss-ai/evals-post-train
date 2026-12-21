@@ -668,7 +668,8 @@ class SuiteTests(unittest.TestCase):
         repo = Path(__file__).resolve().parents[1]
         for framework, runner in suites.RUNNERS.items():
             text = (repo / runner.script).with_suffix(".sh").read_text()  # the .sbatch files forward to the .sh
-            wanted = {"--model", "--api-base-url", "--limit", "--artifacts-dir", "--model-serve-id", runner.task_flag}
+            wanted = {"--model", "--api-base-url", "--limit", "--artifacts-dir", "--model-serve-id"}
+            wanted |= {runner.task_flag} if runner.task_flag else set()
             wanted |= {runner.out_flag} if runner.out_flag else set()
             wanted |= {"--wandb-project", "--no-wandb"} if runner.wandb else set()
             wanted |= {"--sampling-profile"} if runner.sampling_profile else set()
@@ -1032,6 +1033,64 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("4 launches: 1 model x 4 benchmarks", err)
         self.assertEqual(len(out.splitlines()), 4)
+
+    def test_aaii_v5_suite_covers_public_benchmarks_and_substitutes_judge_url_in_flags_and_env(self):
+        self.assertIn("aaii/v5", suites.suite_names())
+        suite = suites.load("aaii/v5")
+        tasks = [b["task"] for b in suite["benchmarks"]]
+        self.assertEqual(
+            tasks,
+            [
+                "terminal_bench_4",
+                "terminal_bench_science",
+                "all",
+                "scripts/inspect_ai/tasks/aa_omniscience.py",
+                "scripts/inspect_ai/tasks/hle_diamond.py",
+                "scripts/inspect_ai/tasks/aa_critpt.py",
+                "gdpval_aa_v2",
+            ],
+        )
+        # Missing --judge-url must be refused.
+        with self.assertRaisesRegex(ValueError, "--judge-url"):
+            suites.commands(suite, {"chonk-lc-131k-v0.4-iter_0018548-high": "chonk"})
+        rows = suites.commands(
+            suite,
+            {"chonk-lc-131k-v0.4-iter_0018548-high": "chonk"},
+            api_base_url="http://model:8000/v1",
+            judge_url=JUDGE_SERVER,
+            limit=2,
+            no_wandb=True,
+        )
+        self.assertEqual(len(rows), 7)
+        by_label = {r["label"]: r["argv"] for r in rows}
+        # Harbor row: terminal_bench_science
+        tbs = by_label["Terminal-Bench-Science v0.1"]
+        self.assertIn("scripts/harbor/run_harbor_eval.sbatch", tbs)
+        self.assertEqual(tbs[tbs.index("--benchmark") + 1], "terminal_bench_science")
+        self.assertEqual(tbs[tbs.index("--reasoning-effort") + 1], "high")
+        # Inspect judged rows get JUDGE_BASE_URL from --judge-url
+        omni = by_label["AA-Omniscience v1.1"]
+        self.assertIn(f"JUDGE_BASE_URL={JUDGE_SERVER}", omni)
+        self.assertEqual(omni[omni.index("--epochs") + 1], "3")
+        hle = by_label["HLE-Diamond (text-only)"]
+        self.assertIn(f"JUDGE_BASE_URL={JUDGE_SERVER}", hle)
+        self.assertIn("include_multi_modal=false", hle)
+        # GDPval row uses run_gdpval.sbatch with no task flag, substitutes {judge_url} in flags, no wandb flags
+        gdp = by_label["GDPval-AA v2 (AA-Briefcase stand-in)"]
+        self.assertIn("scripts/custom/run_gdpval.sbatch", gdp)
+        self.assertNotIn("gdpval_aa_v2", [x for x in gdp if not x.endswith("/gdpval/gdpval_aa_v2")])
+        self.assertEqual(gdp[gdp.index("--judge-base-url") + 1], JUDGE_SERVER)
+        self.assertEqual(gdp[gdp.index("--judge-model") + 1], "google/gemma-4-31B-it")
+        self.assertEqual(gdp[gdp.index("--reasoning-effort") + 1], "high")
+        self.assertNotIn("--no-wandb", gdp)
+        self.assertNotIn("--wandb-project", gdp)
+        # CLI `serve --serve-only` emits --judge-url "$JUDGE_URL" even when {judge_url} appears only in flags.
+        from scripts.common.suites.cli import _evaluate_line
+        gdp_only = {**suite, "benchmarks": [suite["benchmarks"][-1]]}
+        args = type("A", (), {"suite": "aaii/v5", "setup": ["chonk-lc-131k-v0.4-iter_0018548-high"],
+                              "partition": None, "qos": None, "artifacts_dir": None})()
+        eval_line = _evaluate_line(gdp_only, args, ["--server chonk-lc-131k-v0.4-iter_0018548-high=123"])
+        self.assertIn('--judge-url "$JUDGE_URL"', eval_line)
 
 
 if __name__ == "__main__":
