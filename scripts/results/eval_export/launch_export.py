@@ -28,9 +28,10 @@ from scripts.results.eval_export.exporter import ExportError
 
 # Metric names (their last part) where less is better; every other metric of these tasks is a success rate.
 LOWER_IS_BETTER = ("incorrect", "not_attempted", "truncated_rate", "unparsed_rate", "unparsed_grade_rate",
-                   "rate", "rate_macro_language")
-# Metric names (their last part) on a 0-100 scale rather than 0-1 rates.
+                   "rate", "rate_macro_language", "hallucination_rate", "calibration_error")
+# Metric names (their last part) on a 0-100 or -100..100 scale rather than 0-1 rates.
 SCORE_100_METRICS = ("sacrebleu",)
+SCORE_SIGNED_100_METRICS = ("omniscience_index",)
 # lm-eval's shares of samples that failed for another reason than the model: requests, miniF2F's Lean checks.
 FAILURES = ("generation_request_failed", "sample_server_error")
 # Tasks whose scorer counts a judge reply it cannot use against the model, without a trace in the results: not
@@ -303,8 +304,12 @@ def _record(task: str, framework: str, found, details: dict, model_id: str, mode
             continue
         # Inspect's spread of a score is not a score of its own.
         short_metric = metric.rsplit("/", 1)[-1]
-        if short_metric in ("stderr", "std", "var", "rate_stderr"):
+        if short_metric in ("stderr", "std", "var", "rate_stderr", "all_pass_stderr"):
             continue
+        min_score = -100.0 if short_metric in SCORE_SIGNED_100_METRICS else 0.0
+        max_score = (
+            100.0 if short_metric in SCORE_100_METRICS or short_metric in SCORE_SIGNED_100_METRICS else 1.0
+        )
         result = {
             "evaluation_name": f"{name}.{name}.overall",
             "source_data": {"dataset_name": name, "source_type": "other"},
@@ -314,9 +319,9 @@ def _record(task: str, framework: str, found, details: dict, model_id: str, mode
                 "metric_name": metric,
                 "lower_is_better": short_metric in LOWER_IS_BETTER,
                 "score_type": "continuous",
-                # Every metric of these tasks is a rate (or 0-100 for SCORE_100_METRICS); a score outside leaves the task out.
-                "min_score": 0.0,
-                "max_score": 100.0 if short_metric in SCORE_100_METRICS else 1.0,
+                # Every metric of these tasks is a rate (or 0-100 / -100..100 for SCORE_*_METRICS); a score outside leaves the task out.
+                "min_score": min_score,
+                "max_score": max_score,
             },
             "score_details": {"score": float(score)},
         }

@@ -128,14 +128,32 @@ scripts/inspect_ai/run_inspect_eval.sh --task gdpval \
   --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
   --limit 1
 
-# AA-Omniscience (scripts/inspect_ai/tasks/aa_omniscience.py; full
-# path, used as-is; see the module docstring for why it's a from-scratch task). Needs a
-# "grader" role for its judge model, like tau2's "user" role. Artificial Analysis's protocol
-# uses a fixed external judge (GPT-5.6 Luna); the model under test grading itself works
-# (verified) but is not AAII-comparable:
+# AA-Omniscience v1.1 (scripts/inspect_ai/tasks/aa_omniscience.py; pinned 300-question public
+# v1.1 slice with verbatim Apache-2.0 AA answerer and grader prompts, inline reasoning stripping,
+# and strict omniscience_accuracy + non_hallucination_rate; pass -T dataset_version=v1 for the
+# legacy 600-question v1.0 set). Needs a separate "grader" model role:
 scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/aa_omniscience.py \
   --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
   --model-role grader=openai-api/swissai/CSCS-Inference/swiss-ai/Apertus-v1.5-8B --limit 5
+
+# HLE-Diamond (scripts/inspect_ai/tasks/hle_diamond.py; pinned cais/hle-diamond, gated on HF so
+# HF_TOKEN is required). Defaults to task_set=text-only-v1 (728 text-only questions), official
+# by_type prompts, and JSON-parsed judge output (pass -T use_response_schema=true for strict
+# JSON-schema decoding on servers that support it, or -T task_set=all -T include_images=true
+# for multimodal models):
+scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/hle_diamond.py \
+  --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
+  --model-role grader=openai-api/swissai/Qwen/Qwen3-32B --limit 5
+
+# GDP.pdf (scripts/inspect_ai/tasks/gdp_pdf.py; pinned tolo6474/GDP.pdf, 75 text-only tasks by
+# default or -T task_set=all for all 100). Reads pre-extracted LiteParse per-page OCR text from
+# -T prepared_texts=<dir>/texts.jsonl (or GDP_PDF_TEXTS); prepare once in an env with
+# `liteparse==2.5.0` via `python scripts/inspect_ai/prepare_gdp_pdf.py --out-dir <dir>`. Reports
+# all_pass (headline), mean_pass, and unparsed_grade_rate:
+scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/gdp_pdf.py \
+  --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
+  --model-role grader=openai-api/swissai/Qwen/Qwen3-32B \
+  --task-arg prepared_texts=/path/to/gdp_pdf_prepared/texts.jsonl --limit 2
 
 # BrowseComp on the live web (scripts/inspect_ai/tasks/browsecomp_search.py; see "BrowseComp" below).
 # It needs TAVILY_API_KEY and a "grader" role, Qwen3-32B, and the model arguments of BrowseComp-Plus:
