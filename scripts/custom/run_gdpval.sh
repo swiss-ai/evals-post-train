@@ -157,6 +157,10 @@ if (( ${#CHECKPOINT_META_ARGS[@]} > 0 )); then
 fi
 [[ "$SANDBOX_BACKEND" == e2b || "$SANDBOX_BACKEND" == opensandbox || "$SANDBOX_BACKEND" == local ]] ||
     die "--sandbox-backend must be e2b, opensandbox or local, got: $SANDBOX_BACKEND"
+# Load scripts/secrets.env once up front (before --no-grade clears judge vars) so a later
+# source cannot restore judge keys from secrets.env.
+# shellcheck source=scripts/common/secrets.sh
+source scripts/common/secrets.sh
 if [[ "$NO_GRADE" == 1 ]]; then
     unset GDPVAL_JUDGE_OPENAI_API_KEY GDPVAL_JUDGE_GOOGLE_API_KEY GDPVAL_JUDGE_ANTHROPIC_API_KEY
     unset GDPVAL_JUDGE_BASE_URL GDPVAL_JUDGE_MODEL GDPVAL_JUDGE_API_KEY
@@ -166,16 +170,12 @@ elif [[ -n "$JUDGE_BASE_URL" ]]; then
     [[ -n "$JUDGE_MODEL" ]] || die "--judge-base-url requires --judge-model (or GDPVAL_JUDGE_MODEL)."
     JUDGE_BASE_URL="${JUDGE_BASE_URL%/}"
     [[ "$JUDGE_BASE_URL" == */v1 ]] || JUDGE_BASE_URL="${JUDGE_BASE_URL}/v1"
-    # shellcheck source=scripts/common/secrets.sh
-    source scripts/common/secrets.sh
     GDPVAL_JUDGE_API_KEY="${GDPVAL_JUDGE_API_KEY:-${JUDGE_API_KEY:-}}"
     export_endpoint_key GDPVAL_JUDGE_API_KEY "$JUDGE_BASE_URL" || exit 1
     export GDPVAL_JUDGE_BASE_URL="$JUDGE_BASE_URL"
     export GDPVAL_JUDGE_MODEL="$JUDGE_MODEL"
 fi
 if [[ "$SANDBOX_BACKEND" == opensandbox ]]; then
-    # shellcheck source=scripts/common/secrets.sh
-    source scripts/common/secrets.sh
     [[ -n "${OPENSANDBOX_API_KEY:-}" ]] ||
         die "--sandbox-backend opensandbox needs OPENSANDBOX_API_KEY (environment or scripts/secrets.env)"
     export OPENSANDBOX_API_KEY
@@ -214,9 +214,7 @@ fi
 if [[ -n "$API_BASE_URL" ]]; then
     API_BASE_URL="${API_BASE_URL%/}"
     [[ "$API_BASE_URL" == */v1 ]] || API_BASE_URL="${API_BASE_URL}/v1"
-    # shellcheck source=scripts/common/secrets.sh
-    source scripts/common/secrets.sh
-    TARGET_API_KEY="${TARGET_API_KEY:-${CSCS_SERVING_API:-}}"
+    TARGET_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
     export CSCS_SERVING_API="$TARGET_API_KEY"
 else
     API_BASE_URL="https://api.openai.com/v1"
@@ -373,7 +371,7 @@ def _readable_text(paths):
 from scripts.custom.gdpval_judge import JUDGE_PROMPT, call_judge, judge_pool, parse_verdict
 
 
-async def grade_one_task(result, pool):
+async def grade_one_task(result, pool, semaphore):
     if result["error"] or not pool:
         return None
     row = result["row"]
@@ -385,10 +383,11 @@ async def grade_one_task(result, pool):
     b = reference_text if candidate_is_a else candidate_text
     provider, model, key, base_url = random.choice(pool)
     prompt = JUDGE_PROMPT.format(prompt=row["prompt"][:4000], a=a, b=b)
-    try:
-        verdict = await call_judge(provider, model, key, prompt, base_url=base_url)
-    except Exception as exc:  # noqa: BLE001 -- a judge failure must not sink the run
-        return {"task_id": row["task_id"], "judge": f"{provider}/{model}", "error": str(exc)}
+    async with semaphore:
+        try:
+            verdict = await call_judge(provider, model, key, prompt, base_url=base_url)
+        except Exception as exc:  # noqa: BLE001 -- a judge failure must not sink the run
+            return {"task_id": row["task_id"], "judge": f"{provider}/{model}", "error": str(exc)}
     outcome = parse_verdict(verdict, candidate_is_a)
     return {"task_id": row["task_id"], "judge": f"{provider}/{model}", "outcome": outcome}
 
@@ -405,7 +404,7 @@ async def main():
         *[run_one_task(row, semaphore, max_turns, sandbox_backend, e2b_template) for row in rows]
     )
     pool = judge_pool()
-    grades = await asyncio.gather(*[grade_one_task(r, pool) for r in results])
+    grades = await asyncio.gather(*[grade_one_task(r, pool, semaphore) for r in results])
 
     generation_errors = [r["row"]["task_id"] for r in results if r["error"]]
     graded = [g for g in grades if g and "outcome" in g]

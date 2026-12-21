@@ -117,7 +117,8 @@ class GdpvalRunnerTest(unittest.TestCase):
                 f'"GDPVAL_JUDGE_OPENAI_API_KEY")}}))\''
             )
             result = run(
-                "run_gdpval.sh", "--model", "m", "--sandbox-backend", "local", "--limit", "1",
+                "run_gdpval.sh", "--model", "m", "--api-base-url", "http://model:8000",
+                "--sandbox-backend", "local", "--limit", "1",
                 "--judge-base-url", "http://judge-node:8000",
                 "--judge-model", "google/gemma-4-31B-it",
                 "--no-grade", "--out-dir", os.path.join(d, "work"),
@@ -191,6 +192,12 @@ class GdpvalJudgeUnitTest(unittest.TestCase):
                 captured["init"] = kwargs
                 self.chat = types.SimpleNamespace(completions=FakeCompletions())
 
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                captured["closed"] = True
+
         fake_openai = types.ModuleType("openai")
         fake_openai.AsyncOpenAI = FakeAsyncOpenAI
         with mock.patch.dict(sys.modules, {"openai": fake_openai}):
@@ -207,6 +214,7 @@ class GdpvalJudgeUnitTest(unittest.TestCase):
         self.assertEqual(captured["init"], {"api_key": "local", "base_url": "http://judge:8000/v1"})
         self.assertEqual(captured["create"]["model"], "google/gemma-4-31B-it")
         self.assertEqual(captured["create"]["temperature"], 0.0)
+        self.assertTrue(captured.get("closed"))
 
 
 if __name__ == "__main__":

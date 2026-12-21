@@ -106,21 +106,22 @@ async def call_judge(provider: str, model: str, key: str, prompt: str, base_url:
     if provider == "openai_compat":
         from openai import AsyncOpenAI
 
-        client = AsyncOpenAI(api_key=key, base_url=base_url)
-        resp = await client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.0,
-        )
-        return resp.choices[0].message.content or ""
+        async with AsyncOpenAI(api_key=key, base_url=base_url) as client:
+            resp = await client.chat.completions.create(
+                model=model,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.0,
+            )
+            return resp.choices[0].message.content or ""
     if provider == "openai":
         from openai import AsyncOpenAI
 
-        resp = await AsyncOpenAI(api_key=key).chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        return resp.choices[0].message.content or ""
+        async with AsyncOpenAI(api_key=key) as client:
+            resp = await client.chat.completions.create(
+                model=model,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            return resp.choices[0].message.content or ""
     if provider == "google":
         from google import genai
 
@@ -129,10 +130,11 @@ async def call_judge(provider: str, model: str, key: str, prompt: str, base_url:
     if provider == "anthropic":
         from anthropic import AsyncAnthropic
 
-        resp = await AsyncAnthropic(api_key=key).messages.create(
-            model=model,
-            max_tokens=1024,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        return "".join(b.text for b in resp.content if hasattr(b, "text"))
+        async with AsyncAnthropic(api_key=key) as client:
+            resp = await client.messages.create(
+                model=model,
+                max_tokens=1024,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            return "".join(b.text for b in resp.content if hasattr(b, "text"))
     raise ValueError(provider)
