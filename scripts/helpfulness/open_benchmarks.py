@@ -237,10 +237,15 @@ def generate(name: str, case: dict, target, max_tokens: int) -> list[str]:
 
 
 def strict_json(raw: str) -> dict:
-    candidate = raw.strip()
-    if candidate.startswith("```") and candidate.endswith("```"):
-        candidate = re.sub(r"^```(?:json)?\s*", "", candidate)[:-3].strip()
-    value = json.loads(candidate)
+    def unique_fields(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError(f"Duplicate judge JSON field: {key}")
+            value[key] = item
+        return value
+
+    value = json.loads(raw, object_pairs_hook=unique_fields)
     if not isinstance(value, dict):
         raise ValueError("Judge must return a JSON object; malformed output is not a negative label")
     return value
