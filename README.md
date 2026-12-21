@@ -15,6 +15,9 @@ Results: [docs/results.md](docs/results.md) (W&B, tables, Every Eval Ever / Hugg
 
 ### How a run can be set up
 
+**Helpfulness diagnostics:** the [native suite](configs/suites/helpfulness.json)
+uses existing harness benchmarks and four [Inspect tasks](docs/helpfulness.md).
+
 | Framework | Model | Runner runs on | Task containers |
 |---|---|---|---|
 | lm-eval-harness | an OpenAI-compatible endpoint¹ (`completions` or `chat-completions`) | Clariden CPU job (`run_lm_eval.sbatch`) | — |

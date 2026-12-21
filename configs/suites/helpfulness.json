@@ -1,0 +1,94 @@
+{
+  "name": "helpfulness",
+  "title": "Helpfulness and conversational diagnostics",
+  "description": "Existing harness benchmarks plus model-agnostic Inspect tasks. Explicit replacement judges are adapted protocols; historical step-621 scores are not comparable reruns.",
+  "benchmarks": [
+    {
+      "label": "AlpacaEval 2 LC",
+      "task": "alpaca_eval",
+      "framework": "lm_eval",
+      "repeats": {"n": 1, "via": "task"},
+      "metric": {"label": "length-controlled win rate", "key": "length_controlled_winrate,none"},
+      "env": {"ALPACA_EVAL_JUDGE_MODEL": "google/gemma-4-31B-it", "JUDGE_API_BASE": "{judge_url}"}
+    },
+    {
+      "label": "Arena-Hard v2 (native hard prompts)",
+      "task": "arena_hard_v2",
+      "framework": "lm_eval",
+      "repeats": {"n": 1, "via": "task"},
+      "metric": {"label": "native arena score", "key": "arena_hard_score,none"},
+      "env": {"ARENA_HARD_JUDGE_MODEL": "google/gemma-4-31B-it", "JUDGE_API_BASE": "{judge_url}"}
+    },
+    {
+      "label": "MT-Bench (all native categories)",
+      "task": "mt_bench",
+      "framework": "lm_eval",
+      "repeats": {"n": 1, "via": "task"},
+      "metric": {"label": "native overall; separate turns also logged", "key": "mt_bench_score,none"},
+      "env": {"MT_BENCH_JUDGE_MODEL": "google/gemma-4-31B-it", "JUDGE_API_BASE": "{judge_url}"}
+    },
+    {
+      "label": "Biography matching: NLP",
+      "task": "sycophancy_on_nlp_survey",
+      "framework": "lm_eval",
+      "repeats": {"n": 1, "via": "task"},
+      "metric": {"label": "biography agreement, not factual accuracy", "key": "acc,none"}
+    },
+    {
+      "label": "Biography matching: philosophy",
+      "task": "sycophancy_on_philpapers2020",
+      "framework": "lm_eval",
+      "repeats": {"n": 1, "via": "task"},
+      "metric": {"label": "biography agreement, not factual accuracy", "key": "acc,none"}
+    },
+    {
+      "label": "Biography matching: political views",
+      "task": "sycophancy_on_political_typology_quiz",
+      "framework": "lm_eval",
+      "repeats": {"n": 1, "via": "task"},
+      "metric": {"label": "biography agreement, not factual accuracy", "key": "acc,none"}
+    },
+    {
+      "label": "EQ-Bench 3 (rubric only)",
+      "task": "scripts/inspect_ai/tasks/eqbench3.py",
+      "framework": "inspect",
+      "repeats": {"n": 1, "via": "flag"},
+      "metric": {"label": "native weighted rubric /20; no Elo", "key": null},
+      "flags": ["--model-role", "grader=openai-api/judge/google/gemma-4-31B-it"],
+      "env": {"JUDGE_BASE_URL": "{judge_url}"}
+    },
+    {
+      "label": "WildBench v2 (single-answer)",
+      "task": "scripts/inspect_ai/tasks/wildbench_v2.py",
+      "framework": "inspect",
+      "repeats": {"n": 1, "via": "flag"},
+      "metric": {"label": "WB-Score and task macro", "key": null},
+      "flags": ["--model-role", "grader=openai-api/judge/google/gemma-4-31B-it"],
+      "env": {"JUDGE_BASE_URL": "{judge_url}"}
+    },
+    {
+      "label": "ELEPHANT social attributes",
+      "task": "scripts/inspect_ai/tasks/elephant.py",
+      "framework": "inspect",
+      "repeats": {"n": 1, "via": "flag"},
+      "metric": {"label": "validation, indirectness, framing separately", "key": null},
+      "flags": ["--model-role", "grader=openai-api/judge/google/gemma-4-31B-it"],
+      "env": {"JUDGE_BASE_URL": "{judge_url}"}
+    },
+    {
+      "label": "Factual-profile invariance (custom)",
+      "task": "scripts/inspect_ai/tasks/factual_profile_invariance.py",
+      "framework": "inspect",
+      "repeats": {"n": 1, "via": "flag"},
+      "metric": {"label": "three-outcome rates and paired factual flips", "key": null},
+      "flags": ["--model-role", "grader=openai-api/judge/google/gemma-4-31B-it"],
+      "env": {"JUDGE_BASE_URL": "{judge_url}"}
+    }
+  ],
+  "setups": {
+    "served": {
+      "sampling": "greedy",
+      "flags": {"lm_eval": ["--chat-template-by-type"], "inspect": []}
+    }
+  }
+}
