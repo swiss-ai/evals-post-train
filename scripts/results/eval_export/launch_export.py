@@ -28,9 +28,10 @@ from scripts.results.eval_export.exporter import ExportError
 
 # Metric names (their last part) where less is better; every other metric of these tasks is a success rate.
 LOWER_IS_BETTER = ("incorrect", "not_attempted", "truncated_rate", "unparsed_rate", "unparsed_grade_rate",
-                   "rate", "rate_macro_language")
-# Metric names (their last part) on a 0-100 scale rather than 0-1 rates.
+                   "rate", "rate_macro_language", "hallucination_rate", "calibration_error")
+# Metric names (their last part) on a 0-100 or -100..100 scale rather than 0-1 rates.
 SCORE_100_METRICS = ("sacrebleu",)
+SCORE_SIGNED_100_METRICS = ("omniscience_index",)
 # lm-eval's shares of samples that failed for another reason than the model: requests, miniF2F's Lean checks.
 FAILURES = ("generation_request_failed", "sample_server_error")
 # Tasks whose scorer counts a judge reply it cannot use against the model, without a trace in the results: not
@@ -307,15 +308,18 @@ def _record(task: str, framework: str, found, details: dict, model_id: str, mode
         short_metric = metric.rsplit("/", 1)[-1]
         if short_metric in ("stderr", "std", "var", "rate_stderr"):
             continue
-        minimum, maximum = 0.0, 100.0 if short_metric in SCORE_100_METRICS else 1.0
+        min_score = -100.0 if short_metric in SCORE_SIGNED_100_METRICS else 0.0
+        max_score = (
+            100.0 if short_metric in SCORE_100_METRICS or short_metric in SCORE_SIGNED_100_METRICS else 1.0
+        )
         task_name = _task_stem(task)
         if framework == "inspect" and task_name == "eqbench3" and short_metric == "native_rubric_score":
-            maximum = 20.0
+            max_score = 20.0
         elif framework == "inspect" and task_name == "wildbench_v2":
             if metric == "score_1_10/mean":
-                minimum, maximum = 1.0, 10.0
+                min_score, max_score = 1.0, 10.0
             elif metric in ("wb_score/mean", "wb_score/task_macro_wb_score"):
-                minimum, maximum = -80.0, 100.0
+                min_score, max_score = -80.0, 100.0
         lower_is_better = short_metric in LOWER_IS_BETTER
         if framework == "inspect" and task_name == "factual_profile_invariance":
             field = metric.split("/", 1)[0]
@@ -329,8 +333,9 @@ def _record(task: str, framework: str, found, details: dict, model_id: str, mode
                 "metric_name": metric,
                 "lower_is_better": lower_is_better,
                 "score_type": "continuous",
-                "min_score": minimum,
-                "max_score": maximum,
+                # Every metric of these tasks is a rate (or explicit task range / SCORE_*_METRICS); a score outside leaves the task out.
+                "min_score": min_score,
+                "max_score": max_score,
             },
             "score_details": {"score": float(score)},
         }

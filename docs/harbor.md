@@ -19,6 +19,7 @@
 | `terminal_bench_2_{codex,hermes}` | Terminal-Bench 2.0, likewise, for `--agent codex` and `hermes` | 89 |
 | `terminal_bench_2_1` | Terminal-Bench 2.1, the version Artificial Analysis reports (their protocol: `terminus-2`, `--attempts 3`) | 89 |
 | `terminal_bench_4` | Terminal-Bench 4.0.0 | 66 |
+| `terminal_bench_science` | Terminal-Bench-Science v0.1 | 70 |
 | `deep_swe` | DeepSWE v1.1 | 113 |
 | `multi_swe_bench_{openhands,opencode,pi,codex,hermes}`, `deep_swe_{openhands,opencode,pi,codex,hermes}` | the two above, under their own names for `--agent openhands-sdk`, `opencode`, `pi`, `codex` and `hermes` (results next to terminus-2's) | 1,632, 113 |
 | `slop_code_bench` | SlopCodeBench | 36 |
