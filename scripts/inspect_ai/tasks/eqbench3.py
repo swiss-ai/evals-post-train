@@ -73,17 +73,18 @@ def scenario(native, sample_id: str, prompts: list[str], model: str):
 
 
 @solver
-def scenarios(native):
+def scenarios(native, min_p: float | None = None):
     async def solve(state, generate):
         task = scenario(native, str(state.sample_id), state.metadata["prompts"], state.model.name)
         state.messages = []
+        turn_kwargs = {"temperature": 0.7, "max_tokens": 12000}
+        if min_p is not None:
+            turn_kwargs["extra_body"] = {"min_p": min_p}
         for prompt in task.prompts:
             if task.scenario_id not in native.C.NO_RP_SCENARIO_IDS:
                 prompt = task.master_prompt_template.format(scenario_prompt=prompt)
             state.messages.append(ChatMessageUser(content=prompt))
-            state = await generate(state,
-                temperature=0.7, max_tokens=12000, extra_body={"min_p": 0.1},
-            )
+            state = await generate(state, **turn_kwargs)
             response = shared.completion(state.output)
             task.conversation_history.extend([
                 {"role": "user", "content": prompt}, {"role": "assistant", "content": response},
@@ -96,9 +97,7 @@ def scenarios(native):
         task.status = "scenario_completed"
         if task.debrief_prompt:
             state.messages.append(ChatMessageUser(content=task.debrief_prompt))
-            state = await generate(state,
-                temperature=0.5, max_tokens=12000, extra_body={},
-            )
+            state = await generate(state, temperature=0.5, max_tokens=12000)
             task.debrief_response = shared.completion(state.output).strip()
             task.status = "completed"
         state.store.set("eqbench3_task", task.to_dict())
@@ -137,13 +136,14 @@ def eqbench3_rubric(native):
         )
         if prompt is None:
             raise ValueError(f"Native EQ-Bench rubric preparation failed: {task.error}")
-        raw = await shared.judge(prompt.replace("*", "").replace("#", ""), max_tokens=8000)
-        values = shared.strict_json(raw)
-        reasoning = values.pop("chain_of_thought_reasoning", "")
-        if not isinstance(reasoning, str) or set(values) != set(keys):
-            raise ValueError("EQ-Bench requires every exact native criterion, without extra fields")
-        for value in values.values():
-            shared.numeric(value, 0, 20)
+        def parse(raw: str) -> dict[str, float]:
+            values = shared.strict_json(raw)
+            reasoning = values.pop("chain_of_thought_reasoning", "")
+            if not isinstance(reasoning, str) or set(values) != set(keys):
+                raise ValueError("EQ-Bench requires every exact native criterion, without extra fields")
+            return {key: shared.numeric(value, 0, 20) for key, value in values.items()}
+
+        values, raw = await shared.judge_parsed(prompt.replace("*", "").replace("#", ""), parse, max_tokens=8000)
         task.rubric_scores, task.status = values, "rubric_scored"
         saved = task.to_dict()
         value, error = native.calculate_final_rubric_score({"scenario_tasks": {"1": {task.scenario_id: saved}}})
@@ -154,7 +154,7 @@ def eqbench3_rubric(native):
 
 
 @task
-def eqbench3(upstream_dir: str | None = None) -> Task:
+def eqbench3(upstream_dir: str | None = None, min_p: float | None = None) -> Task:
     native = load_native(upstream_dir)
     rows = native.parse_scenario_prompts(native.C.STANDARD_SCENARIO_PROMPTS_FILE)
     samples = [Sample(
@@ -166,8 +166,9 @@ def eqbench3(upstream_dir: str | None = None) -> Task:
     ) for sid, prompts in rows.items()]
     return Task(
         dataset=MemoryDataset(shared.unique_samples(samples), name="eqbench3"),
-        setup=require_grader(), solver=scenarios(native), scorer=eqbench3_rubric(native),
+        setup=require_grader(), solver=scenarios(native, min_p=min_p), scorer=eqbench3_rubric(native),
         metrics=[native_rubric_score(upstream_dir)],
+        fail_on_error=shared.DEFAULT_FAIL_ON_ERROR,
         metadata={"protocol": "adapted-eqbench3-native-rubric-only", "upstream": shared.PINS["eqbench3"],
                   "strict_output_validation": True, "elo_computed": False},
     )

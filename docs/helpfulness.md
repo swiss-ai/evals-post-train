@@ -55,10 +55,16 @@ format or serving deployment. Configure its tokenizer/chat-format flags for the
 model before a full run. Biography likelihoods additionally require the native
 completions/logprob API and a compatible tokenizer; a chat-only endpoint is not
 sufficient. Native task-specific sampling and Inspect EQ-Bench scenario/debrief
-sampling remain benchmark-owned, not forced into one global policy.
+sampling remain benchmark-owned, not forced into one global policy (pass
+`--task-arg min_p=0.1` to `eqbench3.py` on vLLM backends if you want upstream's
+`min_p` parameter; it is omitted by default for generic OpenAI-compatible
+endpoints).
 
 Use the existing environment/key handling in [Inspect AI](inspect-ai.md) and
-[suites](suites.md). `JUDGE_API_KEY` belongs in the environment/secrets mechanism,
+[suites](suites.md): the three judged harness rows pass `JUDGE_API_BASE`
+(resolved by `run_lm_eval.sbatch` / `lm_eval.api.model_resolver`) and the four
+Inspect rows pass `JUDGE_BASE_URL` (resolved by `run_inspect_eval.sh`).
+`JUDGE_API_KEY` belongs in the environment/secrets mechanism,
 never a suite file. Explicit Inspect `grader` roles are required before any target
 generation. The suite does not start either model itself.
 

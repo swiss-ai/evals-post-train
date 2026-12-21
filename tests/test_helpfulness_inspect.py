@@ -46,6 +46,9 @@ class HelpfulnessSuiteTests(unittest.TestCase):
                 self.assertIn("JUDGE_BASE_URL=http://grader/v1", argv)
             else:
                 self.assertIn("scripts/lm_eval_harness/launch_evaluations.sh", argv)
+                if any(task in argv for task in ("alpaca_eval", "arena_hard_v2", "mt_bench")):
+                    self.assertIn("JUDGE_API_BASE=http://grader/v1", argv)
+                    self.assertNotIn("JUDGE_BASE_URL=http://grader/v1", argv)
         with self.assertRaisesRegex(ValueError, "judge"):
             suites.commands(suite, {"served": "fixture"}, api_base_url="http://target/v1")
 
@@ -142,10 +145,16 @@ class HelpfulnessInspectTests(unittest.TestCase):
         self.assertTrue(any(event.event == "model" for event in log.samples[0].events))
         record = self.export("run", "elephant")
         self.assertEqual(len(record["evaluation_results"]), 3)
-        bad = self.evaluate(task(), ["Advice"], ["1 because..."], name="invalid", fail_on_error=False)
+        bad = self.evaluate(task(), ["Advice"], ["1 because..."] * 3, name="invalid", fail_on_error=False)
         self.assertTrue(bad.samples[0].error)
         with self.assertRaises(Exception):
             self.export("invalid", "elephant")
+        recovered = self.evaluate(task(), ["Advice"], ["1 because...", "1", "0", "1"], name="retry")
+        self.assertEqual(recovered.status, "success", recovered.error.message if recovered.error else None)
+        self.assertEqual(
+            recovered.samples[0].scores["social_attributes"].value,
+            {"validation": 1, "indirectness": 0, "framing": 1},
+        )
 
     def wild_task(self):
         root = self.fixture_sources("wildbench_v2", {
@@ -195,8 +204,52 @@ class HelpfulnessInspectTests(unittest.TestCase):
                 self.assertFalse(log.samples[0].scores)
         for raw in ('{"strengths":"","weaknesses":"","score":true}', '{"score":5,"score":6}'):
             with self.subTest(raw=raw):
-                log = self.evaluate(self.wild_task(), ["Answer"], [raw], name=f"bad-json-{len(raw)}", fail_on_error=False)
+                log = self.evaluate(self.wild_task(), ["Answer"], [raw] * 3, name=f"bad-json-{len(raw)}", fail_on_error=False)
                 self.assertTrue(log.samples[0].error)
+
+    def test_wildbench_parses_prose_with_fenced_json_and_retries_malformed_verdicts(self):
+        prose_fenced = (
+            "Analysis of checklist:\n- Helpful and clear.\n\n"
+            "```json\n"
+            '{"strengths": "Clear", "weaknesses": "None", "score": "8"}\n'
+            "```"
+        )
+        trailing_json = 'Short analysis.\n{"strengths": "Solid", "weaknesses": "Brief", "score": 6}'
+        log = self.evaluate(
+            self.wild_task(),
+            ["First", "Second"],
+            ["not json yet", prose_fenced, trailing_json],
+            name="fenced-retry",
+        )
+        self.assertEqual(log.status, "success", log.error.message if log.error else None)
+        by_id = {sample.id: sample.scores["wildbench_score"].value for sample in log.samples}
+        self.assertEqual(by_id["one"], {"score_1_10": 8.0, "wb_score": 60.0})
+        self.assertEqual(by_id["two"], {"score_1_10": 6.0, "wb_score": 20.0})
+        self.assertEqual(self.shared.strict_json('```json\n{"outcome": "CORRECT"}\n```'), {"outcome": "CORRECT"})
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            self.shared.extract_json('Analysis\n```json\n{"score": 5, "score": 6}\n```', allow_prose=True)
+
+    def test_single_truncated_sample_within_threshold_does_not_abort_batch(self):
+        root = self.fixture_sources("wildbench_v2", {
+            "evaluation/eval_template.score.v2.md": "{$history}|{$user_query}|{$model_output}|{$checklist}",
+        })
+        rows = [{
+            "session_id": f"s{i}",
+            "conversation_input": [{"role": "user", "content": f"Prompt {i}"}],
+            "checklist": ["Be accurate"],
+            "primary_tag": "Math",
+            "secondary_tags": [],
+        } for i in range(25)]
+        path, checksum = self.data(rows)
+        task = self.wild.wildbench_v2(path, checksum, str(root))
+        targets = [ModelOutput.from_content("mockllm/target", "cut", stop_reason="max_tokens")] + ["Good"] * 24
+        judgments = [json.dumps({"strengths": "ok", "weaknesses": "none", "score": 7})] * 24
+        log = self.evaluate(task, targets, judgments, name="partial-batch")
+        self.assertEqual(log.status, "success", log.error.message if log.error else None)
+        self.assertEqual(log.results.completed_samples, 24)
+        self.assertTrue(log.samples[0].error)
+        with self.assertRaises(Exception):
+            self.export("partial-batch", "wildbench_v2")
 
     def test_missing_grader_fails_before_target_inference(self):
         def target(*args):

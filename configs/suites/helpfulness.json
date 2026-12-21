@@ -9,7 +9,7 @@
       "framework": "lm_eval",
       "repeats": {"n": 1, "via": "task"},
       "metric": {"label": "length-controlled win rate", "key": "length_controlled_winrate,none"},
-      "env": {"ALPACA_EVAL_JUDGE_MODEL": "google/gemma-4-31B-it", "JUDGE_BASE_URL": "{judge_url}"}
+      "env": {"ALPACA_EVAL_JUDGE_MODEL": "google/gemma-4-31B-it", "JUDGE_API_BASE": "{judge_url}"}
     },
     {
       "label": "Arena-Hard v2 (native hard prompts)",
@@ -17,7 +17,7 @@
       "framework": "lm_eval",
       "repeats": {"n": 1, "via": "task"},
       "metric": {"label": "native arena score", "key": "arena_hard_score,none"},
-      "env": {"ARENA_HARD_JUDGE_MODEL": "google/gemma-4-31B-it", "JUDGE_BASE_URL": "{judge_url}"}
+      "env": {"ARENA_HARD_JUDGE_MODEL": "google/gemma-4-31B-it", "JUDGE_API_BASE": "{judge_url}"}
     },
     {
       "label": "MT-Bench (all native categories)",
@@ -25,7 +25,7 @@
       "framework": "lm_eval",
       "repeats": {"n": 1, "via": "task"},
       "metric": {"label": "native overall; separate turns also logged", "key": "mt_bench_score,none"},
-      "env": {"MT_BENCH_JUDGE_MODEL": "google/gemma-4-31B-it", "JUDGE_BASE_URL": "{judge_url}"}
+      "env": {"MT_BENCH_JUDGE_MODEL": "google/gemma-4-31B-it", "JUDGE_API_BASE": "{judge_url}"}
     },
     {
       "label": "Biography matching: NLP",

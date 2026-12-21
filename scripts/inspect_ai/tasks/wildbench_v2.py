@@ -90,15 +90,17 @@ def task_macro_wb_score():
 
 @scorer(metrics={"score_1_10": [mean()], "wb_score": [mean(), task_macro_wb_score()]})
 def wildbench_score(template: str):
-    async def score(state, target):
-        raw = await shared.judge(prompt(state, template))
-        value = shared.strict_json(raw)
+    def parse(raw: str) -> float:
+        value = shared.extract_json(raw, allow_prose=True)
         if not all(isinstance(value.get(key), str) for key in ("strengths", "weaknesses")):
             raise ValueError("WildBench requires strengths and weaknesses")
         number = value.get("score")
         if isinstance(number, str) and re.fullmatch(r"\d+(?:\.\d+)?", number.strip()):
             number = float(number)
-        number = shared.numeric(number, 1, 10)
+        return shared.numeric(number, 1, 10)
+
+    async def score(state, target):
+        number, raw = await shared.judge_parsed(prompt(state, template), parse)
         return Score(value={"score_1_10": number, "wb_score": (number - 5) * 20},
                      explanation=raw, metadata={"task_groups": state.metadata["task_groups"]})
     return score
@@ -120,6 +122,7 @@ def wildbench_v2(data_path: str | None = None, data_sha256: str | None = None,
         dataset=MemoryDataset(samples(rows), name="wildbench_v2"),
         setup=require_grader(), solver=generate(),
         scorer=wildbench_score((root / "evaluation" / "eval_template.score.v2.md").read_text(encoding="utf-8")),
+        fail_on_error=shared.DEFAULT_FAIL_ON_ERROR,
         metadata={"protocol": "adapted-wildbench-v2-single-answer", "upstream": shared.PINS["wildbench_v2"],
                   "dataset": {"repository": DATASET, "revision": REVISION} if not data_path else "staged-local",
                   "data_sha256": data_sha256},

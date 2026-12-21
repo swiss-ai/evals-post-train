@@ -10,6 +10,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import tempfile
 import urllib.request
 
@@ -18,6 +19,10 @@ from inspect_ai.model import ChatMessageSystem, ChatMessageUser, GenerateConfig,
 
 ROOT = Path(__file__).resolve().parents[3]
 PINS = json.loads((ROOT / "requirements" / "helpfulness-upstream.json").read_text())
+DEFAULT_JUDGE_RETRIES = 3
+DEFAULT_FAIL_ON_ERROR = 0.05
+_STANDALONE_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*\r?\n(.*?)\r?\n```\s*$", re.DOTALL | re.IGNORECASE)
+_ANY_FENCE_RE = re.compile(r"```(?:json)?\s*\r?\n(.*?)\r?\n```", re.DOTALL | re.IGNORECASE)
 
 
 def sources(name: str, upstream_dir: str | None = None) -> Path:
@@ -89,19 +94,47 @@ def completion(output) -> str:
     return output.completion
 
 
-def strict_json(raw: str) -> dict:
-    def fields(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError(f"Duplicate judge field: {key}")
-            result[key] = value
-        return result
+def _unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate judge field: {key}")
+        result[key] = value
+    return result
 
-    value = json.loads(raw, object_pairs_hook=fields)
+
+def strict_json(raw: str) -> dict:
+    candidate = raw.strip()
+    fence = _STANDALONE_FENCE_RE.match(candidate)
+    if fence:
+        candidate = fence.group(1).strip()
+    value = json.loads(candidate, object_pairs_hook=_unique_fields)
     if not isinstance(value, dict):
         raise ValueError("Judge must return a JSON object")
     return value
+
+
+def extract_json(raw: str, *, allow_prose: bool = False) -> dict:
+    if not allow_prose:
+        return strict_json(raw)
+    try:
+        return strict_json(raw)
+    except ValueError:
+        pass
+    fences = _ANY_FENCE_RE.findall(raw)
+    if fences:
+        return strict_json(fences[-1])
+    decoder = json.JSONDecoder(object_pairs_hook=_unique_fields)
+    for start in range(len(raw) - 1, -1, -1):
+        if raw[start] != "{":
+            continue
+        try:
+            value, end = decoder.raw_decode(raw, start)
+        except ValueError:
+            continue
+        if isinstance(value, dict) and not raw[end:].strip():
+            return value
+    raise ValueError("Judge response did not contain a valid trailing JSON object")
 
 
 def numeric(value, minimum: float, maximum: float) -> float:
@@ -115,3 +148,22 @@ async def judge(prompt: str, system: str | None = None, max_tokens: int = 4096) 
     messages = ([ChatMessageSystem(content=system)] if system else []) + [ChatMessageUser(content=prompt)]
     output = await grader.generate(messages, config=GenerateConfig(temperature=0, max_tokens=max_tokens))
     return completion(output)
+
+
+async def judge_parsed(
+    prompt: str,
+    parse,
+    *,
+    system: str | None = None,
+    max_tokens: int = 4096,
+    max_retries: int = DEFAULT_JUDGE_RETRIES,
+):
+    last_error: Exception | None = None
+    for _ in range(max(1, max_retries)):
+        try:
+            raw = await judge(prompt, system=system, max_tokens=max_tokens)
+            return parse(raw), raw
+        except ValueError as error:
+            last_error = error
+    assert last_error is not None
+    raise last_error
