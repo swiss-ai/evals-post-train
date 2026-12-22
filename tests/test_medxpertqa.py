@@ -116,14 +116,14 @@ class MedXpertQATests(unittest.TestCase):
             from scripts.results.eval_export import launch_export
             found = launch_export._inspect(root / "logs", "scripts/inspect_ai/tasks/medxpertqa.py")
             _, _, _, exported_values, _, _ = found
-            self.assertEqual(set(exported_values), {"accuracy", "stderr", "truncated_rate", "avg_output_tokens", "avg_total_tokens"})
+            self.assertEqual(set(exported_values), {"accuracy", "stderr", "truncated_rate", "input_tokens", "response_length_tokens", "total_tokens"})
             self.assertAlmostEqual(exported_values["accuracy"], 0.5)
             self.assertAlmostEqual(exported_values["truncated_rate"], 0.5)
             _, record = launch_export._record(
                 "scripts/inspect_ai/tasks/medxpertqa.py", "inspect", found, {}, "swiss-ai/test", "test", "2026-01-01T00:00:00Z"
             )
             by_metric = {r["metric_config"]["metric_name"]: r for r in record["evaluation_results"]}
-            self.assertEqual(set(by_metric), {"accuracy", "truncated_rate", "Average output tokens", "Average total tokens"})
+            self.assertEqual(set(by_metric), {"accuracy", "truncated_rate", "Input tokens", "Response length (tokens)", "Total tokens"})
             self.assertFalse(by_metric["accuracy"]["metric_config"]["lower_is_better"])
             self.assertTrue(by_metric["truncated_rate"]["metric_config"]["lower_is_better"])
 

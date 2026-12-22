@@ -356,7 +356,7 @@ class MuSiQueFullTests(unittest.TestCase):
             eval_files = list((root / "logs").glob("*.eval"))
             model_eval, _ = create_model_evaluation_from_inspect_logs("mock", eval_files)
             wandb_metrics = {m.name: m.score for m in model_eval.tasks[0].metrics}
-            self.assertEqual(set(wandb_metrics), set(metrics) | {"avg_output_tokens", "avg_total_tokens"})
+            self.assertEqual(set(wandb_metrics), set(metrics) | {"input_tokens", "response_length_tokens", "total_tokens"})
             self.assertAlmostEqual(wandb_metrics["group_answer_sufficiency_f1"], 0.5)
 
             # Verify EEE launch_export reads all metrics with truncated_rate marked lower_is_better.
@@ -364,7 +364,7 @@ class MuSiQueFullTests(unittest.TestCase):
 
             found = launch_export._inspect(root / "logs", "scripts/inspect_ai/tasks/musique_full.py")
             _, _, _, exported_values, _, _ = found
-            self.assertEqual(set(exported_values), set(metrics) | {"avg_output_tokens", "avg_total_tokens"})
+            self.assertEqual(set(exported_values), set(metrics) | {"input_tokens", "response_length_tokens", "total_tokens"})
             _, record = launch_export._record(
                 "scripts/inspect_ai/tasks/musique_full.py",
                 "inspect",
@@ -375,7 +375,7 @@ class MuSiQueFullTests(unittest.TestCase):
                 "2026-01-01T00:00:00Z",
             )
             by_metric = {r["metric_config"]["metric_name"]: r for r in record["evaluation_results"]}
-            self.assertEqual(set(by_metric), set(metrics) | {"Average output tokens", "Average total tokens"})
+            self.assertEqual(set(by_metric), set(metrics) | {"Input tokens", "Response length (tokens)", "Total tokens"})
             self.assertTrue(by_metric["truncated_rate"]["metric_config"]["lower_is_better"])
             self.assertFalse(by_metric["group_answer_sufficiency_f1"]["metric_config"]["lower_is_better"])
 

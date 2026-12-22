@@ -73,7 +73,7 @@ def parse_metrics_file(path):
 THINKING_COUNT_SUFFIXES = frozenset({
     "response_length_words", "response_length_chars", "response_length_tokens",
     "thinking_length_words", "thinking_length_chars", "thinking_length_tokens",
-    "avg_thinking_tokens", "avg_output_tokens", "avg_total_tokens",
+    "input_tokens", "total_tokens",
 })
 
 
@@ -102,6 +102,9 @@ def thinking_specs(length_unit="tokens", format_detail=False):
     specs.append(("Thinking Format Correct (%)", "thinking_format_correct"))
     specs.append((f"Thinking Length ({length_unit})", f"thinking_length_{length_unit}"))
     specs.append((f"Response Length ({length_unit})", f"response_length_{length_unit}"))
+    if length_unit == "tokens":
+        specs.append(("Input Tokens", "input_tokens"))
+        specs.append(("Total Tokens", "total_tokens"))
     # Emitted by every API model (truncated) or only by apertus2-completions; empty
     # columns are dropped.
     specs.append(("Truncated (%)", "generation_truncated"))
