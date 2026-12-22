@@ -765,12 +765,11 @@ CONTEXT_OVERFLOW = re.compile(
 # Hermes stops a run with exit code 1 when its own stream guard catches the model in a repetition loop:
 # that is a model failure, not an infrastructure error.
 HERMES_MODEL_STOP = re.compile(r"Response Stopped.{0,10}Repetition Detected")
-# Server/network errors in agent/hermes.txt when Hermes hits AgentTimeoutError before completing.
+# Server/HTTP errors from the OpenAI/httpx client in agent/hermes.txt when Hermes hits AgentTimeoutError.
 HERMES_SERVER_ERROR = re.compile(
     r"APIConnectionError|APITimeoutError|InternalServerError|RateLimitError|"
-    r"ServiceUnavailable|Bad\s*Gateway|Gateway\s*Timeout|Connection(?:Refused|Reset|Aborted)Error|"
-    r"RemoteProtocolError|ReadTimeout|ConnectTimeout|HTTPStatusError.*\b(?:429|502|503|504)\b|"
-    r"Error code:\s*(?:429|502|503|504)\b",
+    r"ServiceUnavailable|Bad\s*Gateway|Gateway\s*Timeout|RemoteProtocolError|"
+    r"HTTPStatusError.*\b(?:429|502|503|504)\b|Error code:\s*(?:429|502|503|504)\b",
     re.I,
 )
 # Harbor's exceptions for an agent that exited with an error (NonZeroAgentExitCodeError and its subclasses).
@@ -895,14 +894,13 @@ def hermes_last_error(trial: Dict[str, Any], trial_dir: Path) -> Optional[str]:
 
 
 def hermes_server_failing(trial: Dict[str, Any], trial_dir: Path) -> bool:
-    """Whether Hermes timed out without producing any output/session, or with a server error at the tail
-    of agent/hermes.txt (as opposed to normal agent work cut off at the wall-clock limit)."""
+    """Whether agent/hermes.txt ends with a server/HTTP error when Hermes hit AgentTimeoutError.
+    An empty hermes.txt on timeout is NOT treated as an infra error: Harbor pipes `hermes | tee`,
+    so Python's block-buffered stdout can still be 0 bytes when SIGKILL arrives even after edits."""
     log_file = trial_dir / "agent" / "hermes.txt"
     text = log_file.read_text(errors="replace").strip() if log_file.is_file() else ""
     if not text:
-        session_file = trial_dir / "agent" / "hermes-session.jsonl"
-        has_session = session_file.is_file() and session_file.stat().st_size > 0
-        return not (trial.get("agent_result") or {}).get("n_output_tokens") and not has_session
+        return False
     tail = text[-2048:]
     if CONTEXT_OVERFLOW.search(tail) or HERMES_MODEL_STOP.search(tail):
         return False

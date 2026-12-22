@@ -918,34 +918,26 @@ class SummaryTest(unittest.TestCase):
             self.assertIsNone(codex_err([{"type": "turn.failed", "error": {"message": "context_length_exceeded"}}]))
             self.assertIsNone(codex_err([{"type": "error", "message": "503"}], reward=1.0))
 
-            # Hermes: empty output with no session -> unscored; trailing server error -> unscored; normal work -> scored.
+            # Hermes: trailing server error -> unscored; empty/buffered stdout, normal work, or model stops -> scored.
             hermes_log = Path(d, "hermes/agent/hermes.txt")
-            hermes_sess = Path(d, "hermes/agent/hermes-session.jsonl")
             hermes_log.parent.mkdir(parents=True)
 
-            def hermes_err(output, session_text=None, tokens=None, reward=0.0):
+            def hermes_err(output, reward=0.0):
                 hermes_log.write_text(output)
-                if session_text is None:
-                    hermes_sess.unlink(missing_ok=True)
-                else:
-                    hermes_sess.write_text(session_text)
                 trial = {
                     "verifier_result": {"rewards": {"reward": reward}},
                     "agent_info": {"name": "hermes"},
-                    "agent_result": {"n_output_tokens": tokens},
                     "exception_info": {"exception_type": "AgentTimeoutError"},
                 }
                 return run.evaluation_error(trial, False, Path(d, "hermes"))
 
-            self.assertEqual(hermes_err(""), "AgentTimeoutError")
             self.assertEqual(hermes_err("working...\nAPIConnectionError: Connection refused\n"), "AgentTimeoutError")
             self.assertEqual(hermes_err("working...\nError code: 504 - Gateway Timeout\n"), "AgentTimeoutError")
+            self.assertIsNone(hermes_err(""))  # block-buffered stdout on kill does not prove server failure
             self.assertIsNone(hermes_err("diff --git a/foo.py b/foo.py\n+fix\n"))
-            self.assertIsNone(hermes_err("", session_text='{"id":"1"}\n'))
-            self.assertIsNone(hermes_err("", tokens=10))
             self.assertIsNone(hermes_err("working...\n⚠️ **Response Stopped — Repetition Detected**\n"))
             self.assertIsNone(hermes_err("working...\nmaximum context length is 131072\n"))
-            self.assertIsNone(hermes_err("", reward=1.0))
+            self.assertIsNone(hermes_err("working...\nAPIConnectionError\n", reward=1.0))
 
     def test_unscored_trials_are_set_aside_for_a_rerun(self):
         with tempfile.TemporaryDirectory() as tmp:
