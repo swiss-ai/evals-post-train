@@ -120,26 +120,30 @@ class OfficialEeeValidationTest(unittest.TestCase):
             lm_eval = results / "lm_eval/apertus/p/model"
             launch(lm_eval, "lm_eval", "ifbench_think", "single", "--task", "ifbench_think")
             write(lm_eval / "harness/a/results_2026-12-01T00-00-00.json",
-                  {"results": {"ifbench_think": {"acc,none": 0.5, "avg_thinking_tokens,none": 350.0,
-                                                 "avg_output_tokens,none": 420.0, "avg_total_tokens,none": 1200.0}},
+                  {"results": {"ifbench_think": {"acc,none": 0.5, "input_tokens,none": 780.0,
+                                                 "thinking_length_tokens,none": 350.0,
+                                                 "response_length_tokens,none": 420.0,
+                                                 "total_tokens,none": 1200.0}},
                    "config": {"limit": None}})
 
             harbor = results / "harbor/swe_bench_openhands"
             launch(harbor, "harbor", "swe_bench_openhands")
             write(harbor / "summary.json", harbor_summary(
-                token_usage={"avg_thinking_tokens": 500.0, "avg_output_tokens": 800.0, "avg_total_tokens": 5000.0}
+                token_usage={"input_tokens": 4200.0, "thinking_length_tokens": 500.0,
+                             "response_length_tokens": 800.0, "total_tokens": 5000.0}
             ))
 
             evalscope = results / "evalscope/swe_bench"
             launch(evalscope, "evalscope", "swe_bench")
             write(evalscope / "summary.json", evalscope_summary(
-                token_usage={"swe_bench_verified_agentic": {"avg_thinking_tokens": 600.0, "avg_output_tokens": 900.0, "avg_total_tokens": 6000.0}}
+                token_usage={"swe_bench_verified_agentic": {"input_tokens": 5100.0, "thinking_length_tokens": 600.0,
+                                                            "response_length_tokens": 900.0, "total_tokens": 6000.0}}
             ))
 
             bfcl = results / "bfcl/v3"
             launch(bfcl, "bfcl", "bfcl_v3")
             write(bfcl / "summary.json", bfcl_summary(
-                token_usage={"avg_output_tokens": 120.0, "avg_total_tokens": 700.0}
+                token_usage={"input_tokens": 580.0, "response_length_tokens": 120.0, "total_tokens": 700.0}
             ))
 
             tau2 = results / "tau2/airline"
@@ -153,7 +157,7 @@ class OfficialEeeValidationTest(unittest.TestCase):
             lmms = results / "lmms_eval/mmstar"
             launch(lmms, "lmms_eval", "mmstar")
             lmms_data = lmms_summary("mmstar")
-            lmms_data["token_usage"] = {"avg_output_tokens": 45.0, "avg_total_tokens": 300.0}
+            lmms_data["token_usage"] = {"input_tokens": 255.0, "response_length_tokens": 45.0, "total_tokens": 300.0}
             write(lmms / "20261201-1/summary.json", lmms_data)
 
             inspect_dir = results / "inspect/pubmedqa"

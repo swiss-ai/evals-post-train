@@ -69,7 +69,7 @@ class EvalScopeWandbTests(unittest.TestCase):
         self.assertEqual(set(tasks), {"swe_bench", "swe_bench_pro"})
         self.assertEqual(
             {m.name: m.score for m in tasks["swe_bench_pro"].metrics},
-            {"accuracy": 0.25, "n_samples": 4, "n_errors": 1, "avg_output_tokens": 10.0, "avg_total_tokens": 110.0},
+            {"accuracy": 0.25, "n_samples": 4, "n_errors": 1, "input_tokens": 100.0, "response_length_tokens": 10.0, "total_tokens": 110.0},
         )
         self.assertEqual({m.name: m.score for m in tasks["swe_bench"].metrics}["n_errors"], 0)
         self.assertEqual(duration, 600)

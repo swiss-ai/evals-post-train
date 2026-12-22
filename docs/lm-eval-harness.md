@@ -388,8 +388,12 @@ Recorded per task, and uploaded to W&B as `<task>/<metric>` alongside a `_stderr
 | `thinking_format_has_open`             | rate `[0,1]` | tracking on **and** an open token is known |
 | `thinking_format_has_close`            | rate `[0,1]` | tracking on                                |
 | `thinking_format_correct`              | rate `[0,1]` | tracking on                                |
-| `response_length_{words,chars,tokens}` | raw count    | `--log-length-metrics`                     |
-| `thinking_length_{words,chars,tokens}` | raw count    | `--log-length-metrics`                     |
+| `input_tokens`                         | raw count    | always on (when input tokens are known)    |
+| `thinking_length_tokens`               | raw count    | always on (when reasoning tokens are known)|
+| `response_length_tokens`               | raw count    | always on (when output tokens are known)   |
+| `total_tokens`                         | raw count    | always on (when total tokens are known)    |
+| `response_length_{words,chars}`        | raw count    | `--log-length-metrics`                     |
+| `thinking_length_{words,chars}`        | raw count    | `--log-length-metrics`                     |
 
 > [!NOTE]
 > These exist **only for generative tasks** (`generate_until` / `multi_turn_generate`).

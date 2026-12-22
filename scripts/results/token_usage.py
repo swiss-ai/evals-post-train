@@ -1,9 +1,11 @@
 """Shared token-usage extraction and aggregation across evaluation frameworks.
 
-Canonical per-task average metrics (model under test only, never judges or user simulators):
-  - avg_thinking_tokens: mean reasoning tokens per sample/conversation (omitted when unknown)
-  - avg_output_tokens:   mean generated tokens per sample/conversation (thinking + answer + tools)
-  - avg_total_tokens:    mean cumulative input + output tokens per sample/conversation
+Canonical per-task average metrics (model under test only, never judges or user simulators),
+matching lm-evaluation-harness's naming:
+  - input_tokens:           mean prompt/input tokens per sample/conversation
+  - thinking_length_tokens: mean reasoning tokens per sample/conversation (omitted when unknown)
+  - response_length_tokens: mean generated tokens per sample/conversation (thinking + answer + tools)
+  - total_tokens:           mean cumulative input + output tokens per sample/conversation
 
 Standard library only so every framework runner, W&B uploader, and EEE exporter can import it.
 """
@@ -15,12 +17,18 @@ import math
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-TOKEN_METRIC_KEYS = ("avg_thinking_tokens", "avg_output_tokens", "avg_total_tokens")
+TOKEN_METRIC_KEYS = (
+    "input_tokens",
+    "thinking_length_tokens",
+    "response_length_tokens",
+    "total_tokens",
+)
 
 _SRC_TO_METRIC = (
-    ("thinking_tokens", "avg_thinking_tokens"),
-    ("output_tokens", "avg_output_tokens"),
-    ("total_tokens", "avg_total_tokens"),
+    ("input_tokens", "input_tokens"),
+    ("thinking_tokens", "thinking_length_tokens"),
+    ("output_tokens", "response_length_tokens"),
+    ("total_tokens", "total_tokens"),
 )
 
 
@@ -91,7 +99,8 @@ def usage_from_mapping(usage: Any, *, reasoning_text: str = "") -> dict[str, flo
 
 
 def summarize_token_usage(usages: Iterable[Mapping[str, Any] | None]) -> dict[str, float]:
-    """Average per-sample token counts into {avg_thinking_tokens, avg_output_tokens, avg_total_tokens}.
+    """Average per-sample token counts into {input_tokens, thinking_length_tokens,
+    response_length_tokens, total_tokens}.
 
     Keys with no valid sample observations are omitted rather than zero-filled.
     """
@@ -101,12 +110,18 @@ def summarize_token_usage(usages: Iterable[Mapping[str, Any] | None]) -> dict[st
             continue
         inp = _num(entry.get("input_tokens"))
         out = _num(entry.get("output_tokens"))
+        if out is None:
+            out = _num(entry.get("response_length_tokens"))
         tot = _num(entry.get("total_tokens"))
         if tot is None and inp is not None and out is not None:
             tot = inp + out
         think = _num(entry.get("thinking_tokens"))
         if think is None:
             think = _num(entry.get("reasoning_tokens"))
+        if think is None:
+            think = _num(entry.get("thinking_length_tokens"))
+        if inp is not None:
+            buckets["input_tokens"].append(inp)
         if think is not None:
             buckets["thinking_tokens"].append(think)
         if out is not None:

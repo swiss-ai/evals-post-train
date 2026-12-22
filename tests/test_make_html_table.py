@@ -44,6 +44,17 @@ class ThinkingColumnTests(unittest.TestCase):
         self.assertFalse(table.has_scores({"_repeat_labels": {}, "gsm8k/thinking_format_correct": None}))
         self.assertTrue(table.has_scores({"_repeat_labels": {}, "gsm8k/thinking_format_correct": 0.9}))
 
+    def test_thinking_specs_uses_canonical_token_metrics_and_keeps_chars_words(self):
+        token_suffixes = [suffix for _, suffix in table.thinking_specs("tokens")]
+        self.assertIn("thinking_length_tokens", token_suffixes)
+        self.assertIn("response_length_tokens", token_suffixes)
+        self.assertIn("input_tokens", token_suffixes)
+        self.assertIn("total_tokens", token_suffixes)
+
+        char_suffixes = [suffix for _, suffix in table.thinking_specs("chars")]
+        self.assertIn("thinking_length_chars", char_suffixes)
+        self.assertIn("response_length_chars", char_suffixes)
+
 
 if __name__ == "__main__":
     unittest.main()
