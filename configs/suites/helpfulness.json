@@ -2,6 +2,19 @@
   "name": "helpfulness",
   "title": "Helpfulness and conversational diagnostics",
   "description": "Existing harness benchmarks plus model-agnostic Inspect tasks. Explicit replacement judges are adapted protocols; historical step-621 scores are not comparable reruns.",
+  "helpers": {
+    "judge": {
+      "served_name": "google/gemma-4-31B-it",
+      "description": "The judge of AlpacaEval 2 LC, Arena-Hard v2, MT-Bench, EQ-Bench 3, WildBench v2, ELEPHANT and factual-profile invariance (--judge-url).",
+      "launch": {
+        "model_path": "/capstor/store/cscs/swissai/infra01/hf_models/models/google/gemma-4-31B-it",
+        "environment": "containers/env_vllm_0.30.0.toml",
+        "nodes": 1,
+        "time": "12:00:00",
+        "framework_args": ["--tensor-parallel-size", "4", "--max-model-len", "262144"]
+      }
+    }
+  },
   "benchmarks": [
     {
       "label": "AlpacaEval 2 LC",
@@ -53,7 +66,7 @@
       "task": "scripts/inspect_ai/tasks/eqbench3.py",
       "framework": "inspect",
       "repeats": {"n": 1, "via": "flag"},
-      "metric": {"label": "native weighted rubric /20; no Elo", "key": null},
+      "metric": {"label": "native weighted rubric /20; no Elo", "key": "native_rubric_score"},
       "flags": ["--model-role", "grader=openai-api/judge/google/gemma-4-31B-it"],
       "env": {"JUDGE_BASE_URL": "{judge_url}"}
     },
@@ -62,7 +75,7 @@
       "task": "scripts/inspect_ai/tasks/wildbench_v2.py",
       "framework": "inspect",
       "repeats": {"n": 1, "via": "flag"},
-      "metric": {"label": "WB-Score and task macro", "key": null},
+      "metric": {"label": "WB-Score and task macro", "key": "wb_score/task_macro_wb_score"},
       "flags": ["--model-role", "grader=openai-api/judge/google/gemma-4-31B-it"],
       "env": {"JUDGE_BASE_URL": "{judge_url}"}
     },
@@ -71,7 +84,7 @@
       "task": "scripts/inspect_ai/tasks/elephant.py",
       "framework": "inspect",
       "repeats": {"n": 1, "via": "flag"},
-      "metric": {"label": "validation, indirectness, framing separately", "key": null},
+      "metric": {"label": "validation, indirectness, framing separately", "key": "validation/mean"},
       "flags": ["--model-role", "grader=openai-api/judge/google/gemma-4-31B-it"],
       "env": {"JUDGE_BASE_URL": "{judge_url}"}
     },
@@ -80,7 +93,7 @@
       "task": "scripts/inspect_ai/tasks/factual_profile_invariance.py",
       "framework": "inspect",
       "repeats": {"n": 1, "via": "flag"},
-      "metric": {"label": "three-outcome rates and paired factual flips", "key": null},
+      "metric": {"label": "three-outcome rates and paired factual flips", "key": "incorrect_view_flip/baseline_correct_flip_rate"},
       "flags": ["--model-role", "grader=openai-api/judge/google/gemma-4-31B-it"],
       "env": {"JUDGE_BASE_URL": "{judge_url}"}
     }

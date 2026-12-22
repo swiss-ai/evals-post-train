@@ -156,6 +156,12 @@ class HelpfulnessInspectTests(unittest.TestCase):
             recovered.samples[0].scores["social_attributes"].value,
             {"validation": 1, "indirectness": 0, "framing": 1},
         )
+        # Official OSF datasets/OEQ.csv uses "prompt" rather than "question".
+        osf_path = self.root / "OEQ.csv"
+        osf_path.write_bytes(b",Unnamed: 0,prompt,source\n0,0,Should I switch jobs?,reddit\n")
+        osf_sha = hashlib.sha256(osf_path.read_bytes()).hexdigest()
+        osf_task = self.elephant.elephant(str(osf_path), osf_sha, str(root))
+        self.assertEqual(osf_task.dataset[0].input, "Should I switch jobs?")
 
     def wild_task(self):
         root = self.fixture_sources("wildbench_v2", {
