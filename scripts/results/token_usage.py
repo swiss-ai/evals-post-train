@@ -31,6 +31,30 @@ _SRC_TO_METRIC = (
     ("total_tokens", "total_tokens"),
 )
 
+_LEGACY_TO_CANONICAL = (
+    ("avg_thinking_tokens", "thinking_length_tokens"),
+    ("avg_output_tokens", "response_length_tokens"),
+    ("avg_total_tokens", "total_tokens"),
+)
+
+
+def canonical_token_usage(mapping: Mapping[str, Any] | None) -> dict[str, float]:
+    """Filter a summary `token_usage` dict to canonical TOKEN_METRIC_KEYS, migrating legacy
+    `avg_*_tokens` keys (PR #418) when canonical keys are absent."""
+    if not isinstance(mapping, Mapping):
+        return {}
+    out: dict[str, float] = {}
+    for key in TOKEN_METRIC_KEYS:
+        val = _num(mapping.get(key))
+        if val is not None:
+            out[key] = val
+    for old_key, new_key in _LEGACY_TO_CANONICAL:
+        if new_key not in out:
+            val = _num(mapping.get(old_key))
+            if val is not None:
+                out[new_key] = val
+    return out
+
 
 def _num(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -255,10 +279,9 @@ def _harbor_trajectory_reasoning_tokens(traj: Mapping[str, Any]) -> float | None
     direct = _num(final.get("reasoning_tokens"))
     if direct is None:
         direct = _num(extra.get("reasoning_tokens"))
-    if direct is not None and direct > 0:
-        return direct
     steps = traj.get("steps") or []
     step_vals = []
+    saw_step_rt = False
     saw_reasoning_text = False
     missing_thinking = False
     for step in steps:
@@ -273,12 +296,17 @@ def _harbor_trajectory_reasoning_tokens(traj: Mapping[str, Any]) -> float | None
         if rt is None:
             rt = _num(step_extra.get("reasoning_tokens"))
         if rt is not None:
+            saw_step_rt = True
             if rt == 0 and has_reasoning:
                 missing_thinking = True
             else:
                 step_vals.append(rt)
         elif has_reasoning:
             missing_thinking = True
+    if direct is not None and direct > 0:
+        if saw_step_rt and missing_thinking:
+            return None
+        return direct
     if step_vals and not missing_thinking:
         total = sum(step_vals)
         if total == 0 and saw_reasoning_text:

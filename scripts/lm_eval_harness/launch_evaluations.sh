@@ -125,8 +125,8 @@
 #   --autodetect-think-tokens - Read the open/close tokens from the model's chat template.
 #   --track-thinking-metrics <true|false>  - Force the thinking metrics on/off.
 #   --no-track-thinking-metrics              Default: on iff a close token is known.
-#   --log-length-metrics - Aggregate response_length_* / thinking_length_* into results and W&B.
-#                          thinking_format_* is aggregated regardless.
+#   --log-length-metrics - Aggregate response_length_{words,chars} / thinking_length_{words,chars}
+#                          into results and W&B. thinking_format_* and token counts are aggregated regardless.
 #   --reasoning-effort <level> - Chat-template argument reasoning_effort (e.g. low, medium, high)
 #                          for models whose template reads it (gpt-oss). Forces the chat template on. Letters, digits, '_' and '-'.
 #                          Other templates ignore it. For gpt-oss, combine with --thinking and

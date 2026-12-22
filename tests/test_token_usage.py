@@ -25,6 +25,7 @@ from scripts.results.lmms_eval_wandb_utils import create_model_evaluation_from_l
 from scripts.results.tau2_wandb_utils import create_model_evaluation_from_tau2_run
 from scripts.results.token_usage import (
     bfcl_entry_usage,
+    canonical_token_usage,
     evalscope_sample_usage,
     harbor_trial_usage,
     inspect_log_usage,
@@ -222,6 +223,35 @@ class TokenUsageUnitTest(unittest.TestCase):
                 },
             )
             self.assertNotIn("thinking_tokens", harbor_trial_usage({"agent_result": {"n_input_tokens": 100, "n_output_tokens": 80}}, t3))
+            # Same guard when final_metrics.reasoning_tokens only summed the partial step counts.
+            t4 = job / "task4__a"
+            write(
+                t4 / "agent" / "trajectory.json",
+                {
+                    "final_metrics": {"reasoning_tokens": 50},
+                    "steps": [
+                        {"reasoning_content": "a", "metrics": {"reasoning_tokens": 50}},
+                        {"reasoning_content": "b", "metrics": {}},
+                    ],
+                },
+            )
+            self.assertNotIn("thinking_tokens", harbor_trial_usage({"agent_result": {"n_input_tokens": 100, "n_output_tokens": 80}}, t4))
+            # Trajectory-level-only final_metrics.reasoning_tokens (no per-step reasoning_tokens at all) is trusted.
+            t5 = job / "task5__a"
+            write(
+                t5 / "agent" / "trajectory.json",
+                {
+                    "final_metrics": {"reasoning_tokens": 120},
+                    "steps": [
+                        {"reasoning_content": "a", "metrics": {}},
+                        {"reasoning_content": "b", "metrics": {}},
+                    ],
+                },
+            )
+            self.assertEqual(
+                harbor_trial_usage({"agent_result": {"n_input_tokens": 100, "n_output_tokens": 80}}, t5)["thinking_tokens"],
+                120.0,
+            )
 
             work = Path(tmp) / "work"
             write(work / "summary.json", {"benchmarks": {"tb": summary}})
@@ -458,6 +488,53 @@ class TokenUsageUnitTest(unittest.TestCase):
                 self.assertEqual(by_id["response_length_tokens"]["metric_config"]["metric_unit"], "tokens")
                 self.assertEqual(by_id["response_length_tokens"]["metric_config"]["max_score"], "Infinity")
                 self.assertGreater(by_id["response_length_tokens"]["score_details"]["score"], 1.0)
+
+    def test_eee_export_migrates_legacy_avg_token_usage_keys(self):
+        self.assertEqual(
+            canonical_token_usage(
+                {"avg_thinking_tokens": 40.0, "avg_output_tokens": 100.0, "avg_total_tokens": 300.0, "ignored": 999.0}
+            ),
+            {"thinking_length_tokens": 40.0, "response_length_tokens": 100.0, "total_tokens": 300.0},
+        )
+        # Canonical keys win over legacy aliases when both are present.
+        self.assertEqual(
+            canonical_token_usage({"response_length_tokens": 80.0, "avg_output_tokens": 50.0}),
+            {"response_length_tokens": 80.0},
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "run"
+            results = run_dir / "results"
+            legacy = {"avg_thinking_tokens": 420.5, "avg_output_tokens": 510.0, "avg_total_tokens": 1800.0}
+
+            harbor = results / "harbor/swe_bench_openhands"
+            launch(harbor, "harbor", "swe_bench_openhands")
+            write(harbor / "summary.json", harbor_summary(token_usage=legacy))
+
+            bfcl = results / "bfcl/v3"
+            launch(bfcl, "bfcl", "bfcl_v3")
+            write(bfcl / "summary.json", bfcl_summary("v3", token_usage={"avg_output_tokens": 50.0, "avg_total_tokens": 250.0, "unexpected_tokens": 999.0}))
+
+            evalscope = results / "evalscope/swe_bench"
+            launch(evalscope, "evalscope", "swe_bench")
+            write(evalscope / "summary.json", evalscope_summary(token_usage={"swe_bench_verified_agentic": legacy}))
+
+            lmms = results / "lmms_eval/mmstar"
+            launch(lmms, "lmms_eval", "mmstar")
+            lmms_sum = lmms_summary("mmstar")
+            lmms_sum["token_usage"] = {"avg_output_tokens": 80.0, "avg_total_tokens": 300.0}
+            write(lmms / "20261201-1/summary.json", lmms_sum)
+
+            out_dir, exported, left_out = export_launches(run_dir, "swiss-ai/Chonk")
+            self.assertEqual(left_out, {})
+            self.assertEqual(len(exported), 4)
+            self.assertEqual(validate_export(out_dir), [])
+            for record_path in sorted(out_dir.glob("**/eee/data/**/*.json")):
+                record = json.loads(record_path.read_text())
+                by_id = {r["metric_config"]["metric_id"]: r for r in record["evaluation_results"]}
+                self.assertIn("response_length_tokens", by_id)
+                self.assertIn("total_tokens", by_id)
+                self.assertNotIn("avg_output_tokens", by_id)
+                self.assertNotIn("unexpected_tokens", by_id)
 
 
 if __name__ == "__main__":

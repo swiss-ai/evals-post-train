@@ -25,7 +25,7 @@ from scripts.common import launch_settings
 from scripts.custom.bfcl import CATEGORIES
 from scripts.results.eval_export import exporter
 from scripts.results.eval_export.exporter import ExportError
-from scripts.results.token_usage import TOKEN_METRIC_KEYS, inspect_log_usage
+from scripts.results.token_usage import TOKEN_METRIC_KEYS, canonical_token_usage, inspect_log_usage
 
 # Metric names (their last part) where less is better; every other metric of these tasks is a success rate.
 LOWER_IS_BETTER = ("incorrect", "not_attempted", "truncated_rate", "unparsed_rate", "unparsed_grade_rate",
@@ -126,9 +126,7 @@ def _harbor(out_dir: Path, task: str):
                           f"interrupted={bool(result.get('interrupted'))}, exit code {result.get('harbor_exit_code', 0)}")
     metrics = dict(result.get("metrics") or {})
     metrics.update({f"pass@{k}": v for k, v in result.get("pass_at_k", {}).items()})
-    for key in TOKEN_METRIC_KEYS:
-        if key in (result.get("token_usage") or {}):
-            metrics[key] = result["token_usage"][key]
+    metrics.update(canonical_token_usage(result.get("token_usage")))
     counts = {"n_trials": result.get("n_trials"), "n_scored": result.get("n_scored"),
               "agent": summary.get("agent"), "sandbox": summary.get("sandbox")}
     attempts = summary.get("attempts") or 1
@@ -155,6 +153,9 @@ def _bfcl(out_dir: Path, task: str):
     evaluation, _ = create_model_evaluation_from_bfcl_run("", out_dir)
     values = {metric.name: metric.score for metric in evaluation.tasks[0].metrics}
     counts = {name: values.pop(name) for name in list(values) if name.startswith("n_")}
+    for key in summary.get("token_usage") or {}:
+        values.pop(key, None)
+    values.update(canonical_token_usage(summary.get("token_usage")))
     for name, score in (summary.get("v4_without_web_search") or {}).items():
         if name in summary["categories"]:
             values[f"without_web_search/{name}"] = score
@@ -221,9 +222,7 @@ def _evalscope(out_dir: Path, task: str):
     scores = {name: metric["score"] for name, metric in metrics.items()}
     sample_counts = {name: metric.get("num") for name, metric in metrics.items()}
     token_usage = (summary.get("token_usage") or {}).get(dataset) or (summary.get("token_usage") or {}).get(task) or {}
-    for key in TOKEN_METRIC_KEYS:
-        if key in token_usage:
-            scores[key] = token_usage[key]
+    scores.update(canonical_token_usage(token_usage))
     counts = {"sandbox": summary.get("sandbox"), "completions": summary.get("completions"),
               "subsets": ",".join((summary.get("subsets") or {}).get(task, [])) or None}
     return path, "evalscope", summary.get("evalscope_version"), scores, sample_counts, counts
@@ -244,9 +243,7 @@ def _lmms_eval(out_dir: Path, task: str):
     path, summary = max(full, key=lambda found: found[0].stat().st_mtime)
     # lmms-eval's metric names end in their filter, "none" when there is none.
     values = {name.removesuffix(",none").replace(",", "/"): score for name, score in summary["scores"].items()}
-    for key in TOKEN_METRIC_KEYS:
-        if key in (summary.get("token_usage") or {}):
-            values[key] = summary["token_usage"][key]
+    values.update(canonical_token_usage(summary.get("token_usage")))
     counts = {"examples": summary["examples"], "at_max_new_tokens": summary.get("at_max_new_tokens")}
     # Only the number of all examples is known, while metrics such as MMStar's categories cover a part of them: no
     # metric gets a number of samples.
