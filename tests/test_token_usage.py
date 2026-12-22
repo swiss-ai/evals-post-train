@@ -210,6 +210,18 @@ class TokenUsageUnitTest(unittest.TestCase):
                 },
             )
             self.assertEqual(harbor_trial_usage(json.loads((t1 / "result.json").read_text()), t1)["thinking_tokens"], 150.0)
+            # Partial missing reasoning_tokens on a step with reasoning_content must omit thinking_tokens.
+            t3 = job / "task3__a"
+            write(
+                t3 / "agent" / "trajectory.json",
+                {
+                    "steps": [
+                        {"reasoning_content": "a", "metrics": {"reasoning_tokens": 50}},
+                        {"reasoning_content": "b", "metrics": {}},
+                    ]
+                },
+            )
+            self.assertNotIn("thinking_tokens", harbor_trial_usage({"agent_result": {"n_input_tokens": 100, "n_output_tokens": 80}}, t3))
 
             work = Path(tmp) / "work"
             write(work / "summary.json", {"benchmarks": {"tb": summary}})

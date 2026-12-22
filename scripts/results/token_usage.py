@@ -260,10 +260,12 @@ def _harbor_trajectory_reasoning_tokens(traj: Mapping[str, Any]) -> float | None
     steps = traj.get("steps") or []
     step_vals = []
     saw_reasoning_text = False
+    missing_thinking = False
     for step in steps:
         if not isinstance(step, Mapping):
             continue
-        if step.get("reasoning_content"):
+        has_reasoning = bool(step.get("reasoning_content"))
+        if has_reasoning:
             saw_reasoning_text = True
         metrics = step.get("metrics") or {}
         step_extra = metrics.get("extra") or {}
@@ -271,8 +273,13 @@ def _harbor_trajectory_reasoning_tokens(traj: Mapping[str, Any]) -> float | None
         if rt is None:
             rt = _num(step_extra.get("reasoning_tokens"))
         if rt is not None:
-            step_vals.append(rt)
-    if step_vals:
+            if rt == 0 and has_reasoning:
+                missing_thinking = True
+            else:
+                step_vals.append(rt)
+        elif has_reasoning:
+            missing_thinking = True
+    if step_vals and not missing_thinking:
         total = sum(step_vals)
         if total == 0 and saw_reasoning_text:
             return None
