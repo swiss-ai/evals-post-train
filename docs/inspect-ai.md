@@ -359,6 +359,9 @@ The script runs from its own locked venv (`requirements/gdpval-runtime.lock`): t
 
 Pairwise grading supports either a self-hosted / OpenAI-compatible judge (`--judge-base-url <url> --judge-model <model>`, using `GDPVAL_JUDGE_API_KEY`/`JUDGE_API_KEY`, CSCS gateway keys when targeting CSCS, or `"local"` for local servers without leaking `CSCS_SERVING_API`; inline reasoning tags are stripped before parsing the verdict) or the 3-provider cloud panel (`GDPVAL_JUDGE_{OPENAI,GOOGLE,ANTHROPIC}_API_KEY`). Without either (or with `--no-grade`), deliverables are still generated and written.
 
+- **W&B:** Graded runs upload automatically when `WANDB_API_KEY` is set (default `apertus/e-p-t-pool`; `--wandb-entity`/`--wandb-project`/`--name` override, `--no-wandb` disables; `--wandb-traces` attaches `gdpval_result.json` gzipped). Ungraded runs skip W&B upload. Manual upload: `python -m scripts.results.update_wandb_gdpval --entity <e> --project <p> --name <name> --results-file <out-dir>/gdpval_result.json`.
+- **Every Eval Ever:** Pass `--model-id <owner/model>` to export complete, graded, non-`--limit` runs to `<out-dir>/eee_export/<time>/gdpval/gdpval_aa_v2/` (`scripts/common/eee_export.sh`, [docs/results.md](results.md)).
+
 ```bash
 # Smoke test, free local sandbox, no grading:
 scripts/custom/run_gdpval.sh --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B \

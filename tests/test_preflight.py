@@ -12,13 +12,13 @@ ENDPOINT = ["--api-base-url", "http://127.0.0.1:1/v1"]
 RUNNERS = {
     "scripts/custom/run_bfcl.sh": ["--version", "v4", "--model", "m", *ENDPOINT],
     "scripts/custom/run_tau2_bench.sh": ["--domain", "airline", "--model", "m", *ENDPOINT],
-    "scripts/custom/run_gdpval.sh": ["--sandbox-backend", "local", "--no-grade", "--model", "m", *ENDPOINT],
+    "scripts/custom/run_gdpval.sh": ["--sandbox-backend", "local", "--model", "m", *ENDPOINT],
     "scripts/inspect_ai/run_inspect_eval.sh": ["--task", "gsm8k", "--model", "m", *ENDPOINT],
     "scripts/harbor/run_harbor_eval.sh": ["--model", "m", *ENDPOINT],
     "scripts/evalscope/run_evalscope_eval.sh": ["--benchmark", "live_code_bench", "--model", "m", *ENDPOINT],
     "scripts/lm_eval_harness/launch_evaluations.sh": ["single", "--task", "gsm8k", "--model", "m", "--api-model-name", "m", *ENDPOINT],
 }
-NO_WANDB_RUNNERS = {"scripts/custom/run_tau2_bench.sh", "scripts/custom/run_gdpval.sh"}
+NO_WANDB_RUNNERS = {"scripts/custom/run_tau2_bench.sh"}
 
 
 class PreflightTest(unittest.TestCase):
@@ -50,11 +50,11 @@ class PreflightTest(unittest.TestCase):
 
     def test_gdpval_opensandbox_preflight_requires_api_key(self):
         runner = "scripts/custom/run_gdpval.sh"
-        bad = self._run(runner, "--sandbox-backend", "opensandbox")
+        bad = self._run(runner, "--no-wandb", "--sandbox-backend", "opensandbox")
         self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
         self.assertIn("OPENSANDBOX_API_KEY", bad.stderr)
         self.assertNotIn("preflight ok", bad.stdout)
-        good = self._run(runner, "--sandbox-backend", "opensandbox", OPENSANDBOX_API_KEY="k")
+        good = self._run(runner, "--no-wandb", "--sandbox-backend", "opensandbox", OPENSANDBOX_API_KEY="k")
         self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
         self.assertIn("preflight ok: run_gdpval.sh", good.stdout)
 

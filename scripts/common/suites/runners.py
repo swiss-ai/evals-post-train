@@ -55,7 +55,7 @@ RUNNERS = {
     "tau2": Runner("scripts/custom/run_tau2_bench.sbatch", "--domain", wandb=False, sampling_profile=True),
     "lmms_eval": Runner("scripts/lmms_eval/run_lmms_eval.sbatch", "--task", sampling_profile=True),
     "automation_bench": Runner("scripts/custom/run_automation_bench.sbatch", "--domains", sampling_profile=True),
-    "gdpval": Runner("scripts/custom/run_gdpval.sbatch", None, wandb=False),
+    "gdpval": Runner("scripts/custom/run_gdpval.sbatch", None),
 }
 
 

@@ -137,7 +137,7 @@ python scripts/results/export_eval_results.py launches <artifacts dir>/<served n
 ```
 
 The records go to a new `eee_export/<time>/` in the launch's output folder (or the folder given), one export a task in
-`eee_export/<time>/<framework>/<task>/` (lm-eval, Inspect, Harbor, BFCL, tau2, EvalScope and lmms-eval tasks; reading
+`eee_export/<time>/<framework>/<task>/` (lm-eval, Inspect, Harbor, BFCL, tau2, EvalScope, lmms-eval and GDPval tasks; reading
 Inspect logs needs `inspect_ai`). A task is its framework's: Harbor's and EvalScope's `swe_bench` are exported apart,
 EvalScope's records named `evalscope_<task>` (tau2's `tau2_<domain>`). The launch's settings are
 in `source_metadata.additional_details`: `launch_framework`, `launch_tasks`, `launch_command` (the launcher and its

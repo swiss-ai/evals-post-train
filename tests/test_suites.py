@@ -1097,15 +1097,24 @@ class SuiteTests(unittest.TestCase):
         self.assertIn(f"JUDGE_BASE_URL={JUDGE_SERVER}", gdp_pdf)
         self.assertIn("text_only=true", gdp_pdf)
         self.assertEqual(gdp_pdf[gdp_pdf.index("--epochs") + 1], "5")
-        # GDPval row uses run_gdpval.sbatch with no task flag, substitutes {judge_url} in flags, no wandb flags
+        # GDPval row uses run_gdpval.sbatch with no task flag, substitutes {judge_url} in flags, and passes wandb flags
         gdp = by_label["GDPval-AA v2 (AA-Briefcase stand-in)"]
         self.assertIn("scripts/custom/run_gdpval.sbatch", gdp)
         self.assertNotIn("gdpval_aa_v2", [x for x in gdp if not x.endswith("/gdpval/gdpval_aa_v2")])
         self.assertEqual(gdp[gdp.index("--judge-base-url") + 1], JUDGE_SERVER)
         self.assertEqual(gdp[gdp.index("--judge-model") + 1], "google/gemma-4-31B-it")
         self.assertEqual(gdp[gdp.index("--reasoning-effort") + 1], "high")
-        self.assertNotIn("--no-wandb", gdp)
+        self.assertIn("--no-wandb", gdp)
         self.assertNotIn("--wandb-project", gdp)
+        rows_wandb = suites.commands(
+            suite,
+            {"chonk-lc-131k-v0.4-iter_0018548-high": "chonk"},
+            api_base_url="http://model:8000/v1",
+            judge_url=JUDGE_SERVER,
+            no_wandb=False,
+        )
+        gdp_wandb = {r["label"]: r["argv"] for r in rows_wandb}["GDPval-AA v2 (AA-Briefcase stand-in)"]
+        self.assertEqual(gdp_wandb[gdp_wandb.index("--wandb-project") + 1], "aaii-v5")
         # CLI `serve --serve-only` emits --judge-url "$JUDGE_URL" even when {judge_url} appears only in flags.
         from scripts.common.suites.cli import _evaluate_line
         gdp_only = {**suite, "benchmarks": [suite["benchmarks"][-1]]}

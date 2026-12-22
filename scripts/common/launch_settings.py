@@ -29,9 +29,9 @@ FOLDER = "launch_settings"
 # Settings that launchers read from the environment and that change a result: the judges of some lm-eval and
 # Inspect tasks, and how long Inspect waits for one request. No secrets.
 RESULT_ENV = (
-    "AYA_REDTEAMING_JUDGE_MODEL", "GATEWAY_BASE_URL", "HARMBENCH_JUDGE_MODEL", "INSPECT_HTTP_REQUEST_TIMEOUT",
-    "JUDGE_API_BASE", "JUDGE_MAX_FAILED_FRACTION", "JUDGE_MAX_WORKERS", "JUDGE_PARSE_ATTEMPTS", "LTB_JUDGE_BASE_URL",
-    "LTB_JUDGE_MODEL", "MULTIJAIL_JUDGE_MODEL",
+    "AYA_REDTEAMING_JUDGE_MODEL", "GATEWAY_BASE_URL", "GDPVAL_JUDGE_BASE_URL", "GDPVAL_JUDGE_MODEL",
+    "HARMBENCH_JUDGE_MODEL", "INSPECT_HTTP_REQUEST_TIMEOUT", "JUDGE_API_BASE", "JUDGE_MAX_FAILED_FRACTION",
+    "JUDGE_MAX_WORKERS", "JUDGE_PARSE_ATTEMPTS", "LTB_JUDGE_BASE_URL", "LTB_JUDGE_MODEL", "MULTIJAIL_JUDGE_MODEL",
 )
 _SECRET_NAME = r"(?:[A-Za-z0-9.-]*[_.-])?(?:api_?key|key|token|secret|password)"
 SECRETS = (

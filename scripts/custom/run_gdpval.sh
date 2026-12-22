@@ -55,7 +55,14 @@
 #                               --model-serve-id or SLURM_JOB_ID is set, else a temp dir under /tmp).
 #   --artifacts-dir <path>, --model-serve-id <id>
 #                               The run folder is <path>/<id> (scripts/common/artifacts.py).
-#   --model-id <owner/model>    Accepted for suite compatibility (no Every Eval Ever exporter yet).
+#   --name <name>               W&B run name (default: derived from --model).
+#   --model-id <owner/model>    Write Every Eval Ever records of a complete graded run when over
+#                               (docs/results.md); without it, a notice and no records.
+#   --wandb-entity <entity>, --wandb-project <project>
+#                               W&B destination (default: apertus/e-p-t-pool when WANDB_API_KEY
+#                               is set and the run is graded).
+#   --no-wandb                  Skip W&B upload (also WANDB_MODE=disabled).
+#   --wandb-traces              Also attach gdpval_result.json gzipped as a W&B trace artifact.
 #   --judge-base-url <url>      OpenAI-compatible endpoint serving the pairwise judge (e.g. a
 #                               self-hosted vLLM judge or CSCS gateway; /v1 added if missing).
 #                               Requires --judge-model. Key comes from GDPVAL_JUDGE_API_KEY or
@@ -107,6 +114,7 @@ MODEL=""
 API_BASE_URL=${API_BASE_URL:-""}
 JUDGE_BASE_URL=${GDPVAL_JUDGE_BASE_URL:-""}
 JUDGE_MODEL=${GDPVAL_JUDGE_MODEL:-""}
+LIMIT=""
 NUM_TASKS=220
 TASK_IDS=""
 MAX_TURNS=250
@@ -114,6 +122,9 @@ MAX_CONCURRENCY=4
 SANDBOX_BACKEND="e2b"
 E2B_TEMPLATE="code-interpreter-v1"
 OPENSANDBOX_IMAGE=""
+NAME=""
+NO_WANDB=0
+WANDB_TRACES=0
 EEE_MODEL_ID=""
 WORKDIR=""
 NO_GRADE=0
@@ -121,6 +132,8 @@ USE_ARTIFACTS_DIR=0
 THINKING_ARGS=(--format json)
 CHECKPOINT_META_ARGS=()
 CHECKPOINT_METADATA_JSON=""
+CHECKPOINT_METADATA_FILE=""
+LAUNCH_ARGV=("$@")  # saved with the results (scripts/common/launch_settings.py)
 
 while (( $# > 0 )); do
     case "$1" in
@@ -128,13 +141,18 @@ while (( $# > 0 )); do
         --api-base-url) API_BASE_URL=$2; shift 2 ;;
         --judge-base-url) JUDGE_BASE_URL=$2; shift 2 ;;
         --judge-model) JUDGE_MODEL=$2; shift 2 ;;
-        --limit) NUM_TASKS=$2; shift 2 ;;
+        --limit) LIMIT=$2; NUM_TASKS=$2; shift 2 ;;
         --task-ids) TASK_IDS=$2; shift 2 ;;
         --max-turns) MAX_TURNS=$2; shift 2 ;;
         --max-concurrency) MAX_CONCURRENCY=$2; shift 2 ;;
         --sandbox-backend) SANDBOX_BACKEND=$2; shift 2 ;;
         --e2b-template) E2B_TEMPLATE=$2; shift 2 ;;
         --opensandbox-image) OPENSANDBOX_IMAGE=$2; shift 2 ;;
+        --name) NAME=$2; shift 2 ;;
+        --wandb-entity) WANDB_ENTITY=$2; shift 2 ;;
+        --wandb-project) WANDB_PROJECT=$2; shift 2 ;;
+        --no-wandb) NO_WANDB=1; shift ;;
+        --wandb-traces) WANDB_TRACES=1; shift ;;
         --artifacts-dir) export ARTIFACTS_DIR=$2; USE_ARTIFACTS_DIR=1; shift 2 ;;
         --model-serve-id) export MODEL_SERVE_ID=$2; USE_ARTIFACTS_DIR=1; shift 2 ;;
         --model-id) EEE_MODEL_ID=$2; shift 2 ;;
@@ -161,6 +179,16 @@ fi
 # source cannot restore judge keys from secrets.env.
 # shellcheck source=scripts/common/secrets.sh
 source scripts/common/secrets.sh
+# shellcheck source=scripts/common/wandb.sh
+source scripts/common/wandb.sh
+if (( NO_WANDB )); then
+    wandb_setup "--no-wandb"
+elif (( NO_GRADE )); then
+    wandb_setup "--no-grade"
+else
+    wandb_setup || exit 1
+fi
+NAME=${NAME:-$(echo "$MODEL" | tr '/: ' '---')}
 if [[ "$NO_GRADE" == 1 ]]; then
     unset GDPVAL_JUDGE_OPENAI_API_KEY GDPVAL_JUDGE_GOOGLE_API_KEY GDPVAL_JUDGE_ANTHROPIC_API_KEY
     unset GDPVAL_JUDGE_BASE_URL GDPVAL_JUDGE_MODEL GDPVAL_JUDGE_API_KEY
@@ -219,11 +247,18 @@ if [[ -z "$WORKDIR" ]]; then
     fi
 fi
 mkdir -p "$WORKDIR"
+LAUNCH_SETTINGS=$(python3 -m scripts.common.launch_settings --out-dir "$WORKDIR" --framework gdpval \
+    --tasks gdpval_aa_v2 --launcher scripts/custom/run_gdpval.sh -- ${LAUNCH_ARGV[@]+"${LAUNCH_ARGV[@]}"}) || exit 1
 if [[ -n "$CHECKPOINT_METADATA_JSON" ]]; then
-    python3 -m scripts.common.checkpoint_metadata --from-json "$CHECKPOINT_METADATA_JSON" \
-        --out-dir "$WORKDIR" --format path >/dev/null || exit 1
+    CHECKPOINT_METADATA_FILE=$(python3 -m scripts.common.checkpoint_metadata --from-json "$CHECKPOINT_METADATA_JSON" \
+        --out-dir "$WORKDIR" --format path) || exit 1
 fi
+# Written at the end of a run: remove stale results so a rerun never exports or uploads an earlier one.
+rm -f "$WORKDIR/gdpval_result.json"
 
+# Keep the host/container python3 (which carries wandb in the prebuilt eval image) before
+# prepending GDPVAL_VENV to PATH for Stirrup.
+HOST_PYTHON=$(command -v python3)
 # Stirrup and the rest come from requirements/gdpval-runtime.lock: in the prebuilt image
 # (containers/Dockerfile.eval) its venv is GDPVAL_VENV; elsewhere the lock's cached venv is built
 # here (scripts/common/locked_venv.sh), as run_inspect_eval.sh does. VIRTUAL_ENV too: with
@@ -243,15 +278,17 @@ export PATH="$GDPVAL_VENV/bin:$PATH" VIRTUAL_ENV="$GDPVAL_VENV"
 [[ "$SANDBOX_BACKEND" == opensandbox ]] && trap cleanup_sandboxes EXIT
 
 EVAL_MODEL="$MODEL" EVAL_API_BASE_URL="$API_BASE_URL" EVAL_WORKDIR="$WORKDIR" GDPVAL_THINKING="$GDPVAL_THINKING" \
-GDPVAL_NUM_TASKS="$NUM_TASKS" GDPVAL_TASK_IDS="$TASK_IDS" GDPVAL_MAX_TURNS="$MAX_TURNS" \
+GDPVAL_LIMIT="$LIMIT" GDPVAL_NUM_TASKS="$NUM_TASKS" GDPVAL_TASK_IDS="$TASK_IDS" GDPVAL_MAX_TURNS="$MAX_TURNS" \
 GDPVAL_MAX_CONCURRENCY="$MAX_CONCURRENCY" GDPVAL_SANDBOX_BACKEND="$SANDBOX_BACKEND" \
 GDPVAL_E2B_TEMPLATE="$E2B_TEMPLATE" GDPVAL_OPENSANDBOX_IMAGE="$OPENSANDBOX_IMAGE" \
 python3 - <<'PY'
 import asyncio
+import importlib.metadata
 import json
 import os
 import random
 import shutil
+import time
 from pathlib import Path
 
 from datasets import load_dataset
@@ -407,7 +444,10 @@ async def grade_one_task(result, pool, semaphore):
 
 
 async def main():
+    started_at = time.monotonic()
     rows = load_tasks()
+    limit_raw = (os.environ.get("GDPVAL_LIMIT") or "").strip()
+    task_ids = (os.environ.get("GDPVAL_TASK_IDS") or "").split()
     max_turns = int(os.environ.get("GDPVAL_MAX_TURNS", "250"))
     sandbox_backend = os.environ.get("GDPVAL_SANDBOX_BACKEND", "e2b")
     e2b_template = os.environ.get("GDPVAL_E2B_TEMPLATE", "code-interpreter-v1")
@@ -434,6 +474,8 @@ async def main():
     if n_graded:
         metrics["win_rate"] = wins / n_graded
         metrics["win_or_tie_rate"] = (wins + ties) / n_graded
+        metrics["unparsed_rate"] = unparsed / n_graded
+        metrics["wins"] = wins
         metrics["ties"] = ties
         metrics["losses"] = losses
         metrics["unparsed"] = unparsed
@@ -458,11 +500,26 @@ async def main():
         for i, r in enumerate(results)
     ]
 
+    try:
+        stirrup_version = importlib.metadata.version("stirrup")
+    except importlib.metadata.PackageNotFoundError:
+        stirrup_version = None
+
     # Succeeded only when at least one deliverable was generated (an empty results_payload
     # from a configured judge with 0/N generated tasks is still a failure).
     any_deliverable = len(generation_errors) < len(rows)
     status = "succeeded" if any_deliverable else "failed"
-    payload = {"status": status, "results": results_payload, "samples": samples}
+    payload = {
+        "status": status,
+        "duration_seconds": round(time.monotonic() - started_at, 2),
+        "limit": int(limit_raw) if limit_raw else None,
+        "task_ids": task_ids or None,
+        "sandbox_backend": sandbox_backend,
+        "judge": ",".join(f"{provider}/{model}" for provider, model, _, _ in pool) if pool else None,
+        "stirrup_version": stirrup_version,
+        "results": results_payload,
+        "samples": samples,
+    }
     if status == "failed":
         payload["error"] = f"every one of {len(rows)} tasks failed to generate: " + ", ".join(
             generation_errors[:20]
@@ -497,4 +554,35 @@ asyncio.run(main())
 PY
 STATUS=$?
 echo "deliverables: $WORKDIR/gdpval_runs/"
+
+RESULT_FILE="$WORKDIR/gdpval_result.json"
+if (( STATUS == 0 )) && [[ -f "$RESULT_FILE" ]]; then
+    # shellcheck source=scripts/common/eee_export.sh
+    source scripts/common/eee_export.sh
+    eee_export "$HOST_PYTHON"
+
+    if (( WANDB_UPLOAD )); then
+        HAS_GRADED=$("$HOST_PYTHON" -c '
+import json, sys
+data = json.load(open(sys.argv[1]))
+res = (data.get("results") or {}).get("gdpval-aa-v2") or {}
+print(1 if res.get("n_graded", 0) > 0 else 0)
+' "$RESULT_FILE" 2>/dev/null || echo 0)
+        if [[ "$HAS_GRADED" == "1" ]]; then
+            echo ""
+            echo "Uploading results to wandb"
+            UPLOAD_CMD=("$HOST_PYTHON" -m scripts.results.update_wandb_gdpval
+                        --entity "$WANDB_ENTITY" --project "$WANDB_PROJECT" --name "$NAME"
+                        --results-file "$RESULT_FILE")
+            if (( WANDB_TRACES )); then UPLOAD_CMD+=(--traces); fi
+            if [[ -n "$CHECKPOINT_METADATA_FILE" ]]; then
+                UPLOAD_CMD+=(--checkpoint-metadata "$CHECKPOINT_METADATA_FILE")
+            fi
+            PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" "${UPLOAD_CMD[@]}" || STATUS=$?
+        else
+            echo "GDPval run has no graded tasks: skipping W&B upload."
+        fi
+    fi
+fi
+
 exit "$STATUS"
