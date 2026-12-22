@@ -765,6 +765,14 @@ CONTEXT_OVERFLOW = re.compile(
 # Hermes stops a run with exit code 1 when its own stream guard catches the model in a repetition loop:
 # that is a model failure, not an infrastructure error.
 HERMES_MODEL_STOP = re.compile(r"Response Stopped.{0,10}Repetition Detected")
+# Server/network errors in agent/hermes.txt when Hermes hits AgentTimeoutError before completing.
+HERMES_SERVER_ERROR = re.compile(
+    r"APIConnectionError|APITimeoutError|InternalServerError|RateLimitError|"
+    r"ServiceUnavailable|Bad\s*Gateway|Gateway\s*Timeout|Connection(?:Refused|Reset|Aborted)Error|"
+    r"RemoteProtocolError|ReadTimeout|ConnectTimeout|HTTPStatusError.*\b(?:429|502|503|504)\b|"
+    r"Error code:\s*(?:429|502|503|504)\b",
+    re.I,
+)
 # Harbor's exceptions for an agent that exited with an error (NonZeroAgentExitCodeError and its subclasses).
 AGENT_EXIT_ERRORS = (
     "NonZeroAgentExitCodeError", "ApiError", "ApiRateLimitError", "ApiUsageLimitError", "ApiInternalServerError",
@@ -859,7 +867,7 @@ def codex_last_error(trial_dir: Path) -> Optional[str]:
         if not isinstance(event, dict):
             continue
         kind = event.get("type")
-        if kind == "turn.completed":
+        if kind in ("turn.completed", "item.completed"):
             last_error = None
         elif kind == "turn.failed":
             err = event.get("error")
@@ -886,6 +894,21 @@ def hermes_last_error(trial: Dict[str, Any], trial_dir: Path) -> Optional[str]:
     return text[-500:]
 
 
+def hermes_server_failing(trial: Dict[str, Any], trial_dir: Path) -> bool:
+    """Whether Hermes timed out without producing any output/session, or with a server error at the tail
+    of agent/hermes.txt (as opposed to normal agent work cut off at the wall-clock limit)."""
+    log_file = trial_dir / "agent" / "hermes.txt"
+    text = log_file.read_text(errors="replace").strip() if log_file.is_file() else ""
+    if not text:
+        session_file = trial_dir / "agent" / "hermes-session.jsonl"
+        has_session = session_file.is_file() and session_file.stat().st_size > 0
+        return not (trial.get("agent_result") or {}).get("n_output_tokens") and not has_session
+    tail = text[-2048:]
+    if CONTEXT_OVERFLOW.search(tail) or HERMES_MODEL_STOP.search(tail):
+        return False
+    return bool(HERMES_SERVER_ERROR.search(tail))
+
+
 def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[str]:
     """Why the reward of a trial is not the model's, or None. Harbor grades whatever a failed agent left
     behind. A pass always counts, and so do a timeout and a context overflow."""
@@ -902,6 +925,14 @@ def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[s
     if kind == "AgentTimeoutError":
         if agent == "opencode":
             return kind if opencode_server_failing(trial, trial_dir) else None
+        if agent == "pi":
+            pi_err = pi_last_error(trial_dir)
+            return kind if (pi_err and not CONTEXT_OVERFLOW.search(pi_err)) else None
+        if agent == "codex":
+            codex_err = codex_last_error(trial_dir)
+            return kind if (codex_err and not CONTEXT_OVERFLOW.search(codex_err)) else None
+        if agent == "hermes":
+            return kind if hermes_server_failing(trial, trial_dir) else None
         if (trial.get("agent_result") or {}).get("n_output_tokens"):
             return None
         # A model that never stops, unless the server was failing (OpenHands: since its last reply).
@@ -973,6 +1004,7 @@ def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False, ks: Optio
     errors: List[Dict[str, str]] = []
     errors_by_type: Dict[str, int] = {}
     no_reward_file: List[Dict[str, str]] = []
+    agent_timeouts: List[Dict[str, str]] = []
     from scripts.results.token_usage import harbor_trial_usage, summarize_token_usage
 
     for path in sorted(glob.glob(str(job_dir / "*" / "result.json"))):
@@ -981,6 +1013,8 @@ def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False, ks: Optio
         error_type = evaluation_error(trial, missing_reward_is_zero, Path(path).parent)
         if error_type is None:
             usages.append(harbor_trial_usage(trial, Path(path).parent))
+            if (trial.get("exception_info") or {}).get("exception_type") == "AgentTimeoutError":
+                agent_timeouts.append({"task": trial.get("task_name"), "trial": trial.get("trial_name")})
             verifier_rewards = (trial.get("verifier_result") or {}).get("rewards")
             if verifier_rewards:
                 rewards.append(float(verifier_rewards.get("reward", 0.0)))
@@ -1020,6 +1054,8 @@ def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False, ks: Optio
     }
     if no_reward_file:
         summary["no_reward_file"] = no_reward_file
+    if agent_timeouts:
+        summary["agent_timeouts"] = agent_timeouts
     if token_usage := summarize_token_usage(usages):
         summary["token_usage"] = token_usage
     # With --attempts > 1, Harbor's own pass@k over the attempts of each task.

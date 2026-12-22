@@ -873,6 +873,80 @@ class SummaryTest(unittest.TestCase):
             (Path(d) / "agent" / "hermes.txt").write_text("Traceback: ConnectionRefusedError\n")
             self.assertEqual(run.evaluation_error(trunc_trial, False, Path(d)), "NonZeroAgentExitCodeError")
 
+    def test_pi_codex_and_hermes_timeout_counts_unless_server_was_failing(self):
+        with tempfile.TemporaryDirectory() as d:
+            # Pi: timeout with server error at last turn -> unscored; clean timeout or overflow -> scored.
+            pi_sess = Path(d, "pi/agent/pi/sessions/session.jsonl")
+            pi_sess.parent.mkdir(parents=True)
+
+            def pi_err(lines, reward=0.0):
+                pi_sess.write_text(lines)
+                trial = {
+                    "verifier_result": {"rewards": {"reward": reward}},
+                    "agent_info": {"name": "pi"},
+                    "agent_result": {"n_output_tokens": 50},
+                    "exception_info": {"exception_type": "AgentTimeoutError"},
+                }
+                return run.evaluation_error(trial, False, Path(d, "pi"))
+
+            err_turn = json.dumps({"type": "message", "message": {"role": "assistant", "stopReason": "error", "errorMessage": "502 Bad Gateway"}}) + "\n"
+            ok_turn = json.dumps({"type": "message", "message": {"role": "assistant", "stopReason": "toolUse"}}) + "\n"
+            ovf_turn = json.dumps({"type": "message", "message": {"role": "assistant", "stopReason": "error", "errorMessage": "maximum context length exceeded"}}) + "\n"
+            self.assertEqual(pi_err(ok_turn + err_turn), "AgentTimeoutError")
+            self.assertIsNone(pi_err(ok_turn))
+            self.assertIsNone(pi_err(err_turn + ok_turn))
+            self.assertIsNone(pi_err(ovf_turn))
+            self.assertIsNone(pi_err(err_turn, reward=1.0))
+
+            # Codex: timeout with trailing error -> unscored; error recovered by item.completed -> scored.
+            codex_log = Path(d, "codex/agent/codex.txt")
+            codex_log.parent.mkdir(parents=True)
+
+            def codex_err(events, reward=0.0):
+                codex_log.write_text("".join(json.dumps(e) + "\n" for e in events))
+                trial = {
+                    "verifier_result": {"rewards": {"reward": reward}},
+                    "agent_info": {"name": "codex"},
+                    "agent_result": {"n_output_tokens": 50},
+                    "exception_info": {"exception_type": "AgentTimeoutError"},
+                }
+                return run.evaluation_error(trial, False, Path(d, "codex"))
+
+            self.assertEqual(codex_err([{"type": "item.completed"}, {"type": "error", "message": "503 Service Unavailable"}]), "AgentTimeoutError")
+            self.assertIsNone(codex_err([{"type": "error", "message": "503"}, {"type": "item.completed"}]))
+            self.assertIsNone(codex_err([{"type": "item.completed"}]))
+            self.assertIsNone(codex_err([{"type": "turn.failed", "error": {"message": "context_length_exceeded"}}]))
+            self.assertIsNone(codex_err([{"type": "error", "message": "503"}], reward=1.0))
+
+            # Hermes: empty output with no session -> unscored; trailing server error -> unscored; normal work -> scored.
+            hermes_log = Path(d, "hermes/agent/hermes.txt")
+            hermes_sess = Path(d, "hermes/agent/hermes-session.jsonl")
+            hermes_log.parent.mkdir(parents=True)
+
+            def hermes_err(output, session_text=None, tokens=None, reward=0.0):
+                hermes_log.write_text(output)
+                if session_text is None:
+                    hermes_sess.unlink(missing_ok=True)
+                else:
+                    hermes_sess.write_text(session_text)
+                trial = {
+                    "verifier_result": {"rewards": {"reward": reward}},
+                    "agent_info": {"name": "hermes"},
+                    "agent_result": {"n_output_tokens": tokens},
+                    "exception_info": {"exception_type": "AgentTimeoutError"},
+                }
+                return run.evaluation_error(trial, False, Path(d, "hermes"))
+
+            self.assertEqual(hermes_err(""), "AgentTimeoutError")
+            self.assertEqual(hermes_err("working...\nAPIConnectionError: Connection refused\n"), "AgentTimeoutError")
+            self.assertEqual(hermes_err("working...\nError code: 504 - Gateway Timeout\n"), "AgentTimeoutError")
+            self.assertIsNone(hermes_err("diff --git a/foo.py b/foo.py\n+fix\n"))
+            self.assertIsNone(hermes_err("", session_text='{"id":"1"}\n'))
+            self.assertIsNone(hermes_err("", tokens=10))
+            self.assertIsNone(hermes_err("working...\n⚠️ **Response Stopped — Repetition Detected**\n"))
+            self.assertIsNone(hermes_err("working...\nmaximum context length is 131072\n"))
+            self.assertIsNone(hermes_err("", reward=1.0))
+
     def test_unscored_trials_are_set_aside_for_a_rerun(self):
         with tempfile.TemporaryDirectory() as tmp:
             job = Path(tmp, "job")
@@ -915,6 +989,38 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual((zero["mean_reward"], zero["n_scored"], len(zero["evaluation_errors"])), (0.5, 2, 1))
         self.assertEqual(zero["no_reward_file"], [{"task": "b", "trial": "b__1"}])
         self.assertTrue(run.BENCHMARKS["aider_polyglot"]["missing_reward_is_zero"])
+
+    def test_summarize_job_records_scored_agent_timeouts(self):
+        with tempfile.TemporaryDirectory() as job:
+            trials = {
+                "a__1": {
+                    "task_name": "a", "trial_name": "a__1",
+                    "agent_info": {"name": "codex"},
+                    "verifier_result": {"rewards": {"reward": 1.0}},
+                },
+                "b__1": {
+                    "task_name": "b", "trial_name": "b__1",
+                    "agent_info": {"name": "codex"},
+                    "verifier_result": {"rewards": {"reward": 0.0}},
+                    "exception_info": {"exception_type": "AgentTimeoutError", "exception_message": "timed out after 3000s"},
+                },
+                "c__1": {
+                    "task_name": "c", "trial_name": "c__1",
+                    "agent_info": {"name": "codex"},
+                    "verifier_result": {"rewards": {"reward": 0.0}},
+                    "exception_info": {"exception_type": "AgentTimeoutError", "exception_message": "timed out after 3000s"},
+                },
+            }
+            for name, trial in trials.items():
+                Path(job, name, "agent").mkdir(parents=True)
+                Path(job, name, "result.json").write_text(json.dumps(trial))
+            # b__1 worked normally until timeout (scored); c__1 ended with a server 503 (evaluation_error).
+            Path(job, "b__1", "agent", "codex.txt").write_text(json.dumps({"type": "item.completed"}) + "\n")
+            Path(job, "c__1", "agent", "codex.txt").write_text(json.dumps({"type": "error", "message": "503"}) + "\n")
+            summary = run.summarize_job(Path(job))
+        self.assertEqual(summary["n_scored"], 2)
+        self.assertEqual(len(summary["evaluation_errors"]), 1)
+        self.assertEqual(summary["agent_timeouts"], [{"task": "b", "trial": "b__1"}])
 
     def test_pass_at_k_from_job_stats(self):
         with tempfile.TemporaryDirectory() as job:
