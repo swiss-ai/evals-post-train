@@ -178,6 +178,17 @@ scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/aa_critpt
   --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B --api-base-url https://api.swissai.svc.cscs.ch/v1 \
   --limit 2 -- --epochs 1
 
+# GDP.pdf (scripts/inspect_ai/tasks/gdp_pdf.py; Surge AI document reasoning over 100 professional
+# PDFs, official rubric judge prompt and all_pass + criteria_pass_rate scoring from
+# github.com/surge-ai/gdp-pdf). Defaults to text_only=true (89 text-extractable PDFs via pypdf,
+# skipping scanned/image-only PDFs; pass --task-arg text_only=false for all 100) and pins the
+# verified 100-task CC-BY-4.0 release (sleepyheeler/GDP.pdf@22254fb..., overridable with
+# --task-arg dataset_repo=... or --task-arg data_dir=/local/path). Uses --model-role grader=...:
+JUDGE_BASE_URL=http://<judge-host>:8080/v1 \
+  scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/gdp_pdf.py \
+  --model swiss-ai/Apertus-v1.5-8B --api-base-url http://<server>:8080/v1 \
+  --model-role grader=openai-api/judge/google/gemma-4-31B-it --limit 2 --no-wandb -- --epochs 1
+
 # IFEval (inspect_evals/ifeval, 541 prompts, no judge): its scorer is the GitHub-only package
 # instruction_following_eval, pinned in requirements/inspect-ifeval.txt and installed without
 # dependencies after the lock (locked_venv.sh, Dockerfile.eval). The package looks for NLTK's data

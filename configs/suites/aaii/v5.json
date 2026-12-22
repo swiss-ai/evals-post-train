@@ -2,7 +2,7 @@
   "name": "aaii-v5",
   "wandb_project": "aaii-v5",
   "title": "Artificial Analysis Intelligence Index v5.0 (public benchmarks)",
-  "description": "Public benchmark coverage for Artificial Analysis Intelligence Index (AAII) v5.0 (7 of 10 evaluation slots, all from official primary sources): Terminal-Bench 4.0 (Harbor, terminus-2, 66 tasks, 3 attempts), Terminal-Bench-Science v0.1 (Harbor, terminus-2, 70 tasks, 3 attempts), AutomationBench (Zapier AutomationBench v1.5.0.1, all domains, api toolset), AA-Omniscience v1.1 (Inspect, 300-question public slice, 3 repeats; reports both omniscience_accuracy and non_hallucination_rate in one run), HLE-Diamond text-only (Inspect, pinned cais/hle-diamond, 728 text-only questions; requires HF_TOKEN), CritPt (Inspect, 70 challenges, 5 repeats; submits to AA's grading API when CRITPT_API_KEY is exported, else saves batch payloads locally), and GDPval-AA v2 (Stirrup on openai/gdpval, 220 tasks, OpenSandbox Kata backend) as the public stand-in for AA-Briefcase. Private AAII v5.0 components not publicly available: FrontierCode 2.0, AA-Briefcase (private tasks/rubrics), and GDP.pdf (private). LLM-judged rows (AA-Omniscience v1.1, HLE-Diamond, and GDPval-AA v2) share the suite's `judge` helper (`google/gemma-4-31B-it`, launched with `suites serve aaii/v5 --setup judge --serve-only` and passed as `--judge-url`); scores are therefore internally consistent across models under this judge rather than directly comparable to AA's proprietary cloud judges. Harbor and GDPval rows run on OpenSandbox (`OPENSANDBOX_API_KEY`).",
+  "description": "Public benchmark coverage for Artificial Analysis Intelligence Index (AAII) v5.0 (8 of 10 evaluation slots, all from official primary sources): Terminal-Bench 4.0 (Harbor, terminus-2, 66 tasks, 3 attempts), Terminal-Bench-Science v0.1 (Harbor, terminus-2, 70 tasks, 3 attempts), AutomationBench (Zapier AutomationBench v1.5.0.1, all domains, api toolset), AA-Omniscience v1.1 (Inspect, 300-question public slice, 3 repeats; reports both omniscience_accuracy and non_hallucination_rate in one run), HLE-Diamond text-only (Inspect, pinned cais/hle-diamond, 728 text-only questions; requires HF_TOKEN), CritPt (Inspect, 70 challenges, 5 repeats; submits to AA's grading API when CRITPT_API_KEY is exported, else saves batch payloads locally), GDP.pdf text-only (Inspect, Surge AI 100-task CC-BY-4.0 release filtered to 89 text-extractable PDFs, 5 repeats, official rubric prompt & all_pass scoring), and GDPval-AA v2 (Stirrup on openai/gdpval, 220 tasks, OpenSandbox Kata backend) as the public stand-in for AA-Briefcase. Private AAII v5.0 components not publicly available: FrontierCode 2.0 and AA-Briefcase (private tasks/rubrics). LLM-judged rows (AA-Omniscience v1.1, HLE-Diamond, GDP.pdf, and GDPval-AA v2) share the suite's `judge` helper (`google/gemma-4-31B-it`, launched with `suites serve aaii/v5 --setup judge --serve-only` and passed as `--judge-url`); scores are therefore internally consistent across models under this judge rather than directly comparable to AA's proprietary cloud judges. Harbor and GDPval rows run on OpenSandbox (`OPENSANDBOX_API_KEY`).",
   "groups": [
     "Agents",
     "Knowledge & Reasoning",
@@ -11,7 +11,7 @@
   "helpers": {
     "judge": {
       "served_name": "google/gemma-4-31B-it",
-      "description": "Shared OpenAI-compatible judge for AA-Omniscience v1.1, HLE-Diamond, and GDPval-AA v2 (--judge-url).",
+      "description": "Shared OpenAI-compatible judge for AA-Omniscience v1.1, HLE-Diamond, GDP.pdf, and GDPval-AA v2 (--judge-url).",
       "launch": {
         "model_path": "/capstor/store/cscs/swissai/infra01/hf_models/models/google/gemma-4-31B-it",
         "environment": "containers/env_vllm_0.30.0.toml",
@@ -162,6 +162,31 @@
         "key": null
       },
       "env": {
+        "INSPECT_HTTP_REQUEST_TIMEOUT": "21600"
+      }
+    },
+    {
+      "label": "GDP.pdf (text-only)",
+      "group": "Knowledge Work",
+      "task": "scripts/inspect_ai/tasks/gdp_pdf.py",
+      "framework": "inspect",
+      "repeats": {
+        "n": 5,
+        "via": "flag"
+      },
+      "metric": {
+        "label": "all_pass, mean@5",
+        "key": "all_pass"
+      },
+      "task_args": {
+        "text_only": "true"
+      },
+      "flags": [
+        "--model-role",
+        "grader=openai-api/judge/google/gemma-4-31B-it"
+      ],
+      "env": {
+        "JUDGE_BASE_URL": "{judge_url}",
         "INSPECT_HTTP_REQUEST_TIMEOUT": "21600"
       }
     },

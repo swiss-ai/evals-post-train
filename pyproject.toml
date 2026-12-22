@@ -28,6 +28,8 @@ ci = [
     "tokenizers==0.23.3",
     # scripts/inspect_ai/search_agent.py replaces a function of inspect_ai.model._openai, which imports the openai package
     "openai",
+    # scripts/inspect_ai/tasks/gdp_pdf.py extracts text from PDFs
+    "pypdf",
 ]
 
 [tool.setuptools.packages.find]

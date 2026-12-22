@@ -1048,6 +1048,7 @@ class SuiteTests(unittest.TestCase):
                 "scripts/inspect_ai/tasks/aa_omniscience.py",
                 "scripts/inspect_ai/tasks/hle_diamond.py",
                 "scripts/inspect_ai/tasks/aa_critpt.py",
+                "scripts/inspect_ai/tasks/gdp_pdf.py",
                 "gdpval_aa_v2",
             ],
         )
@@ -1062,7 +1063,7 @@ class SuiteTests(unittest.TestCase):
             limit=2,
             no_wandb=True,
         )
-        self.assertEqual(len(rows), 7)
+        self.assertEqual(len(rows), 8)
         by_label = {r["label"]: r["argv"] for r in rows}
         # Harbor row: terminal_bench_science
         tbs = by_label["Terminal-Bench-Science v0.1"]
@@ -1076,6 +1077,10 @@ class SuiteTests(unittest.TestCase):
         hle = by_label["HLE-Diamond (text-only)"]
         self.assertIn(f"JUDGE_BASE_URL={JUDGE_SERVER}", hle)
         self.assertIn("include_multi_modal=false", hle)
+        gdp_pdf = by_label["GDP.pdf (text-only)"]
+        self.assertIn(f"JUDGE_BASE_URL={JUDGE_SERVER}", gdp_pdf)
+        self.assertIn("text_only=true", gdp_pdf)
+        self.assertEqual(gdp_pdf[gdp_pdf.index("--epochs") + 1], "5")
         # GDPval row uses run_gdpval.sbatch with no task flag, substitutes {judge_url} in flags, no wandb flags
         gdp = by_label["GDPval-AA v2 (AA-Briefcase stand-in)"]
         self.assertIn("scripts/custom/run_gdpval.sbatch", gdp)
