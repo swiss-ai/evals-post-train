@@ -21,9 +21,9 @@ Harbor's OpenSandboxEnvironment does the sandbox lifecycle, exec and file transf
 - Sandboxes are created with secure_access (per-sandbox access credentials, which the SDK sends
   with each call): Breithorn's server refuses sandboxes without it.
 - On the Kata endpoint, Docker Hub is not pulled from directly: it answers 429 to many pulls. Images
-  listed in configs/image_copies.json (SWE-bench Verified) come from our copies in the cluster's
-  registry, pinned by digest (image_copies in configs/endpoints.json); other Docker Hub images come
-  through its pull-through cache (docker_hub_mirror).
+  listed in configs/image_copies.json (SWE-bench Verified, Terminal-Bench 2, Multi-SWE-bench) come
+  from our copies in the cluster's registry, pinned by digest (image_copies in configs/endpoints.json);
+  other Docker Hub images come through its pull-through cache (docker_hub_mirror).
 - Sandboxes carry created-by=<user name> and the sandbox-run=<OPENSANDBOX_RUN_LABEL> metadata (set per run by run.py), and
   delete_run_sandboxes (scripts/common/opensandbox_sandbox.py) removes what a run left behind.
 
@@ -125,11 +125,22 @@ def mirrored_image(image: str, mirror: str) -> str:
 
 
 def copied_image(image: str, project: str) -> str | None:
-    """Our copy of a Docker Hub `:latest` image in the registry project `project`, by digest; None
-    if there is none."""
-    repository = image.removeprefix("docker.io/").removesuffix(":latest")
-    digest = json.loads(IMAGE_COPIES_FILE.read_text()).get(repository)
-    return f"{project}/{repository}@{digest}" if digest else None
+    """Our copy of a Docker Hub image in the registry project `project`, by digest; None if there
+    is none. Keys in IMAGE_COPIES_FILE omit `:latest`, keep explicit tags (`repo:tag`), and put
+    official images under `library/`."""
+    first, slash, rest = image.partition("/")
+    if slash and first in ("docker.io", "index.docker.io", "registry-1.docker.io"):
+        image = rest
+    elif slash and ("." in first or ":" in first or first == "localhost"):
+        return None
+    ref = image.removesuffix(":latest")
+    if "/" not in ref:
+        ref = f"library/{ref}"
+    digest = json.loads(IMAGE_COPIES_FILE.read_text()).get(ref)
+    if not digest:
+        return None
+    repository = ref.split(":", 1)[0]
+    return f"{project}/{repository}@{digest}"
 
 
 class SecureSandbox(Sandbox):

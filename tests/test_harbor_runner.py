@@ -1474,16 +1474,29 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
 
     def test_copied_images_come_from_our_registry_by_digest(self):
         copies = json.loads(osb_env.IMAGE_COPIES_FILE.read_text())
-        self.assertEqual(len(copies), 500)  # SWE-bench Verified
+        self.assertEqual(len(copies), 2222)  # 500 SWE-bench Verified + 89 TB2 + 1632 Multi-SWE + debian helper
         self.assertTrue(all(re.fullmatch("sha256:[0-9a-f]{64}", digest) for digest in copies.values()))
-        repository, digest = next(iter(copies.items()))
+        untagged_repo, untagged_digest = next((k, v) for k, v in copies.items() if ":" not in k)
+        tagged_ref, tagged_digest = next((k, v) for k, v in copies.items() if k.startswith("alexgshaw/"))
+        tagged_repo = tagged_ref.split(":", 1)[0]
+        debian_digest = copies["library/debian:bookworm-slim"]
         env = self.environment()
         with mock.patch.dict(os.environ, {osb_env.IMAGE_COPIES_ENV: "r/eval", osb_env.DOCKER_HUB_MIRROR_ENV: "m/hub"}):
-            for image in (f"{repository}:latest", f"docker.io/{repository}:latest", repository):
+            for image in (f"{untagged_repo}:latest", f"docker.io/{untagged_repo}:latest", untagged_repo):
                 env._image_ref = image
-                self.assertEqual(env._resolve_image_spec({}), f"r/eval/{repository}@{digest}")
-            env._image_ref = f"{repository}:other"
-            self.assertEqual(env._resolve_image_spec({}), f"m/hub/{repository}:other")
+                self.assertEqual(env._resolve_image_spec({}), f"r/eval/{untagged_repo}@{untagged_digest}")
+            env._image_ref = f"{untagged_repo}:other"
+            self.assertEqual(env._resolve_image_spec({}), f"m/hub/{untagged_repo}:other")
+            for image in (tagged_ref, f"docker.io/{tagged_ref}"):
+                env._image_ref = image
+                self.assertEqual(env._resolve_image_spec({}), f"r/eval/{tagged_repo}@{tagged_digest}")
+            env._image_ref = f"{tagged_repo}:other"
+            self.assertEqual(env._resolve_image_spec({}), f"m/hub/{tagged_repo}:other")
+            for image in ("debian:bookworm-slim", "docker.io/debian:bookworm-slim", "library/debian:bookworm-slim"):
+                env._image_ref = image
+                self.assertEqual(env._resolve_image_spec({}), f"r/eval/library/debian@{debian_digest}")
+            env._image_ref = "ghcr.io/org/image:1"
+            self.assertEqual(env._resolve_image_spec({}), "ghcr.io/org/image:1")
 
     def built_policy(self, **policy):
         from harbor.models.task.config import NetworkPolicy
