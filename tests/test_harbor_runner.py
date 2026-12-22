@@ -359,7 +359,7 @@ class HarborCommandTest(unittest.TestCase):
             self.assertNotIn("max_input_tokens", agent.options.config)
 
     def test_openhands_benchmarks_are_the_same_datasets_under_their_own_names(self):
-        for name in ("swe_bench", "terminal_bench_2", "multi_swe_bench", "deep_swe"):
+        for name in ("swe_bench", "terminal_bench_2", "terminal_bench_4", "multi_swe_bench", "deep_swe"):
             for suffix in ("openhands", "opencode", "pi", "codex", "hermes"):
                 self.assertEqual(run.BENCHMARKS[f"{name}_{suffix}"], run.BENCHMARKS[name])
 

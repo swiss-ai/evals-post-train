@@ -12,7 +12,7 @@
 #   terminal_bench_4       Terminal-Bench 4.0.0, 66 tasks
 #   terminal_bench_science Terminal-Bench-Science v0.1, 70 tasks
 #   deep_swe           DeepSWE v1.1, 113 tasks
-#   <bench>_{openhands,opencode,pi,codex,hermes}  swe_bench, terminal_bench_2, multi_swe_bench and deep_swe under their own names for in-sandbox agents
+#   <bench>_{openhands,opencode,pi,codex,hermes}  swe_bench, terminal_bench_2, terminal_bench_4, multi_swe_bench and deep_swe under their own names for in-sandbox agents
 #   slop_code_bench    SlopCodeBench, 36 problems
 #   senior_swe_bench   Senior SWE-bench v2026.06, 50 public tasks (--sandbox docker or opensandbox, not
 #                       k8s: wildcard-hostname network allowlists, which a NetworkPolicy cannot

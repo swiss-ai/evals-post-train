@@ -151,11 +151,12 @@ class SuiteTests(unittest.TestCase):
 
     def test_openhands_rows_pin_agent_sampling_and_reasoning(self):
         rows = harbor_rows()
-        tb_oh = rows["terminal_bench_2_openhands"]
-        self.assertEqual(tb_oh["repeats"]["n"], 3)
-        self.assertEqual(tb_oh["metric"]["label"], "pass@1, pass@3")
-        self.assertEqual(tb_oh["flags"][tb_oh["flags"].index("--attempts") + 1], "3")
-        self.assertEqual(tb_oh["flags"][tb_oh["flags"].index("--pass-at-k") + 1], "2,3")
+        for tb_task in ("terminal_bench_2_openhands", "terminal_bench_4_openhands"):
+            tb_oh = rows[tb_task]
+            self.assertEqual(tb_oh["repeats"]["n"], 3, tb_task)
+            self.assertEqual(tb_oh["metric"]["label"], "pass@1, pass@3", tb_task)
+            self.assertEqual(tb_oh["flags"][tb_oh["flags"].index("--attempts") + 1], "3", tb_task)
+            self.assertEqual(tb_oh["flags"][tb_oh["flags"].index("--pass-at-k") + 1], "2,3", tb_task)
         # SWE-bench Verified runs OpenHands (capped at 100 steps), OpenCode and Pi (their own step limits):
         # 3 attempts (pass@1, pass@3), sampling temperature 1.0 and top_p 0.95 on OpenHands and OpenCode
         swe = rows["swe_bench_openhands"]
@@ -164,7 +165,7 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(swe["flags"][swe["flags"].index("--attempts") + 1], "3")
         self.assertEqual(swe["flags"][swe["flags"].index("--pass-at-k") + 1], "2,3")
         self.assertIn("max_iterations=100", swe["flags"])
-        for task in ("swe_bench_openhands", "multi_swe_bench_openhands", "deep_swe_openhands", "terminal_bench_2_openhands"):
+        for task in ("swe_bench_openhands", "multi_swe_bench_openhands", "deep_swe_openhands", "terminal_bench_2_openhands", "terminal_bench_4_openhands"):
             flags = rows[task]["flags"]
             self.assertEqual(flags[flags.index("--agent") + 1], "openhands-sdk", task)
             self.assertIn("--model-tunnel", flags, task)
@@ -179,6 +180,7 @@ class SuiteTests(unittest.TestCase):
         self.assertFalse({"--temperature", "--top-p", "--top-k"} & set(swe["flags"]))
         self.assertNotIn("swe_bench", rows)
         self.assertNotIn("terminal_bench_2", rows)
+        self.assertNotIn("terminal_bench_4", rows)
         # the setup's own window and effort reach the agent through the same flags (run.py drops the window for OpenHands, OpenCode and Pi)
         suite = suites.load(AGENTIC_SUITE)
         for task in (
@@ -186,6 +188,7 @@ class SuiteTests(unittest.TestCase):
             "multi_swe_bench_openhands", "multi_swe_bench_opencode", "multi_swe_bench_pi", "multi_swe_bench_codex", "multi_swe_bench_hermes",
             "deep_swe_openhands", "deep_swe_opencode", "deep_swe_pi", "deep_swe_codex", "deep_swe_hermes",
             "terminal_bench_2_openhands", "terminal_bench_2_opencode", "terminal_bench_2_pi", "terminal_bench_2_codex", "terminal_bench_2_hermes",
+            "terminal_bench_4_openhands", "terminal_bench_4_opencode", "terminal_bench_4_pi", "terminal_bench_4_codex", "terminal_bench_4_hermes",
         ):
             composed = suites.flags_for(suite, "chonk-lc-16k-v0.2-sft-high", task)
             self.assertIn("--reasoning-effort", composed, task)
@@ -196,7 +199,8 @@ class SuiteTests(unittest.TestCase):
         for base, oc_task, attempts, pass_at_k in (("swe_bench_openhands", "swe_bench_opencode", "3", "2,3"),
                                                    ("multi_swe_bench_openhands", "multi_swe_bench_opencode", "3", "2,3"),
                                                    ("deep_swe_openhands", "deep_swe_opencode", "3", "2,3"),
-                                                   ("terminal_bench_2_openhands", "terminal_bench_2_opencode", "3", "2,3")):
+                                                   ("terminal_bench_2_openhands", "terminal_bench_2_opencode", "3", "2,3"),
+                                                   ("terminal_bench_4_openhands", "terminal_bench_4_opencode", "3", "2,3")):
             oh_row, oc_row = rows[base], rows[oc_task]
             self.assertEqual((oc_row["repeats"], oc_row["metric"]), (oh_row["repeats"], oh_row["metric"]), oc_task)
             flags = oc_row["flags"]
@@ -222,7 +226,8 @@ class SuiteTests(unittest.TestCase):
         for base, pi_task, attempts, pass_at_k in (("swe_bench_openhands", "swe_bench_pi", "3", "2,3"),
                                                    ("multi_swe_bench_openhands", "multi_swe_bench_pi", "3", "2,3"),
                                                    ("deep_swe_openhands", "deep_swe_pi", "3", "2,3"),
-                                                   ("terminal_bench_2_openhands", "terminal_bench_2_pi", "3", "2,3")):
+                                                   ("terminal_bench_2_openhands", "terminal_bench_2_pi", "3", "2,3"),
+                                                   ("terminal_bench_4_openhands", "terminal_bench_4_pi", "3", "2,3")):
             pi_row = rows[pi_task]
             self.assertEqual((pi_row["repeats"], pi_row["metric"]), (rows[base]["repeats"], rows[base]["metric"]), pi_task)
             pi_flags = pi_row["flags"]
@@ -241,7 +246,8 @@ class SuiteTests(unittest.TestCase):
             for base, prefix, attempts, pass_at_k in (("swe_bench_openhands", "swe_bench", "3", "2,3"),
                                                       ("multi_swe_bench_openhands", "multi_swe_bench", "3", "2,3"),
                                                       ("deep_swe_openhands", "deep_swe", "3", "2,3"),
-                                                      ("terminal_bench_2_openhands", "terminal_bench_2", "3", "2,3")):
+                                                      ("terminal_bench_2_openhands", "terminal_bench_2", "3", "2,3"),
+                                                      ("terminal_bench_4_openhands", "terminal_bench_4", "3", "2,3")):
                 task = f"{prefix}_{agent_name}"
                 row = rows[task]
                 self.assertEqual((row["repeats"], row["metric"]), (rows[base]["repeats"], rows[base]["metric"]), task)

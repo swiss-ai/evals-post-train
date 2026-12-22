@@ -158,7 +158,7 @@ BENCHMARKS: Dict[str, Dict[str, Any]] = {
 }
 # The datasets an agent that runs inside the sandbox (OpenHands, OpenCode, Pi, Codex, Hermes) is compared on, under a second name: its
 # summary entry, W&B metrics and work directory then sit next to terminus-2's instead of replacing them.
-for _name in ("swe_bench", "terminal_bench_2", "multi_swe_bench", "deep_swe"):
+for _name in ("swe_bench", "terminal_bench_2", "terminal_bench_4", "multi_swe_bench", "deep_swe"):
     for _agent in ("openhands", "opencode", "pi", "codex", "hermes"):
         BENCHMARKS[f"{_name}_{_agent}"] = dict(BENCHMARKS[_name])
 
