@@ -1090,10 +1090,10 @@ def main():
                 display_names.append(display)
 
     if args.thinking:
-        # Drop a model with no thinking metrics (thinking never enabled) instead of a dash column.
+        # Drop a model with no thinking/token metrics instead of rendering an all-dash column.
         keep = [d for d in display_names if has_scores(scores.get(d, {}))]
         for dropped in [d for d in display_names if d not in keep]:
-            print(f"Warning: '{dropped}' has no thinking metrics; dropping its column")
+            print(f"Warning: '{dropped}' has no thinking/token metrics; dropping its column")
         display_names = keep
         requested_display_names = [d for d in requested_display_names if d in keep]
 

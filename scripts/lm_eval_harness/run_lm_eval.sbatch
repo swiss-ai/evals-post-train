@@ -53,7 +53,7 @@ usage() {
     echo " THINK_END_TOKEN: Force the reasoning close token, e.g. '</think>'. A known close token arms the strip AND the metrics."
     echo " THINK_START_TOKEN: Force the reasoning open token, e.g. '<think>'. Needed for thinking_format_has_open."
     echo " TRACK_THINKING_METRICS: 'true'/'false' to force the thinking metrics on/off (default: on iff a close token is known)."
-    echo " LOG_LENGTH_METRICS: 'true' to aggregate response_length_*/thinking_length_* (thinking_format_* is always aggregated)."
+    echo " LOG_LENGTH_METRICS: 'true' to aggregate response_length_{words,chars}/thinking_length_{words,chars} (thinking_format_* and token counts are always aggregated)."
     echo " REASONING_EFFORT: chat-template argument reasoning_effort (e.g. low/medium/high, read by gpt-oss's template)."
     echo " THINK_TEMPERATURE, THINK_TOP_P, THINK_TOP_K, THINK_MIN_P, THINK_REPETITION_PENALTY: sampling of thinking runs (defaults in configs/sampling_defaults.json: 0.6 / 0.95, the others unset; 'none' leaves one out)."
     echo " CHAT_FORMAT: 'apertus2' for the Apertus 2 native format (harness model apertus2-completions; needs TOKENIZER and MAX_LENGTH). Default: template."
@@ -358,8 +358,8 @@ if [[ -n "${NUM_FEWSHOT}" ]]; then
 	COMMON_EVAL_ARGS+=(--num_fewshot $NUM_FEWSHOT)
 fi
 
-# Aggregates response_length_*/thinking_length_* into results.json and W&B (thinking_format_*
-# is aggregated whenever tracking is on, flag or not).
+# Aggregates response_length_{words,chars}/thinking_length_{words,chars} into results.json and W&B
+# (thinking_format_* and token counts are aggregated regardless).
 if [[ "$LOG_LENGTH_METRICS" == "True" ]]; then
 	COMMON_EVAL_ARGS+=(--log_length_metrics)
 fi

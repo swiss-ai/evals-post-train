@@ -94,7 +94,7 @@ Whether the template takes the reasoning back is read from the tokenizer, with t
 | `--think-start-token <str>` | Force the reasoning open token, e.g. `'<think>'`. Needed for `thinking_format_has_open`. |
 | `--autodetect-think-tokens` | Read the reasoning open/close tokens from the model's chat template. Only templates that declare them as `inner_token = '…'` / `outer_token = '…'` (Apertus-style) are recognised; for other models pass the tokens explicitly. |
 | `--track-thinking-metrics <true\|false>` / `--no-track-thinking-metrics` | Force the thinking metrics on or off (default: on iff a close token is known). |
-| `--log-length-metrics` | Aggregate `response_length_*` / `thinking_length_*` into results and W&B. `thinking_format_*` is aggregated regardless. |
+| `--log-length-metrics` | Aggregate `response_length_{words,chars}` / `thinking_length_{words,chars}` into results and W&B. `thinking_format_*` and token counts (`input_tokens`, `thinking_length_tokens`, `response_length_tokens`, `total_tokens`) are aggregated regardless. |
 | `--reasoning-effort <level>` | Chat-template argument `reasoning_effort` (e.g. `low`/`medium`/`high`) for models whose template reads it, such as gpt-oss. See [Reasoning effort](#reasoning-effort). |
 
 > [!TIP]
@@ -451,11 +451,11 @@ bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot --mod
   --enable-thinking --think-start-token '<think>' --think-end-token '</think>' \
   --log-length-metrics
 
-# Measure format well-formedness only, no length aggregation
+# Measure format well-formedness (and always-on token counts) only, no word/char length aggregation
 bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot --model my/reasoner --autodetect-think-tokens
 
-# Response length of a NON-reasoning model: no close token needed, since response_length_*
-# is recorded for every generative response whether the model thinks or not
+# Response word/char length of a NON-reasoning model: no close token needed, since response_length_*
+# is recorded for every generative response whether the model thinks or not (token counts are always on)
 bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot --model meta-llama/Llama-3.1-8B-Instruct --log-length-metrics
 ```
 
@@ -500,7 +500,7 @@ Behaviour specific to `--thinking`:
   better one. Only the format-correctness rates are scored and highlighted.
 - There is **no Overall Average**: averaging a `[0,1]` rate with a ~600-token count is meaningless.
   Each group still shows a macro-mean over its tasks.
-- Tasks with no thinking metrics, and models that never ran with thinking enabled, are dropped.
+- Tasks with no thinking/token metrics, and models that emitted none, are dropped.
 - `--length-unit {tokens,words,chars}` swaps the unit (default `tokens`);
   `--thinking-format-detail` adds the `has_open` / `has_close` groups.
 - Metric keys are resolved by **exact match** (`get_metric(..., fuzzy=False)`), since they are
@@ -624,7 +624,7 @@ Each module prints shell assignments and is run as `OUT=$(python3 -m ...) || die
 | `THINK_START_TOKEN` | (unset) | Force the reasoning open token, e.g. `<think>` |
 | `THINK_END_TOKEN` | (unset) | Force the reasoning close token, e.g. `</think>`. Arms the strip and the metrics. |
 | `TRACK_THINKING_METRICS` | (unset → derive) | `true`/`false` to force the thinking metrics on/off |
-| `LOG_LENGTH_METRICS` | `false` | Add `--log_length_metrics` (aggregates `response_length_*` / `thinking_length_*`) |
+| `LOG_LENGTH_METRICS` | `false` | Add `--log_length_metrics` (aggregates `response_length_{words,chars}` / `thinking_length_{words,chars}`; token counts are always aggregated) |
 
 The script auto-detects RULER long-context tasks, adds 600 tokens of headroom, and passes the resulting limit as `max_length`.
 
