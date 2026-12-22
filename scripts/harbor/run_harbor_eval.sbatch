@@ -2,7 +2,6 @@
 #SBATCH --account=infra01
 #SBATCH --cpus-per-task=8
 #SBATCH --job-name=harbor-eval
-#SBATCH --mem=32000
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
 #SBATCH --output=logs/%x_%j.out
@@ -12,6 +11,7 @@
 #SBATCH --signal=B:USR1@180
 
 # run_harbor_eval.sbatch - SLURM wrapper for scripts/harbor/run_harbor_eval.sh on Clariden.
+# No --mem: on highprio Slurm cancels small CPU jobs when they set their own.
 #
 # Clariden's nodes are aarch64 and have no Docker, while the task images are linux/amd64: the task
 # containers run as pods on a Kubernetes cluster (--sandbox k8s, the default here), e.g. Breithorn's

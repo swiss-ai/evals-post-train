@@ -12,11 +12,13 @@ ENDPOINT = ["--api-base-url", "http://127.0.0.1:1/v1"]
 RUNNERS = {
     "scripts/custom/run_bfcl.sh": ["--version", "v4", "--model", "m", *ENDPOINT],
     "scripts/custom/run_tau2_bench.sh": ["--domain", "airline", "--model", "m", *ENDPOINT],
+    "scripts/custom/run_gdpval.sh": ["--sandbox-backend", "local", "--no-grade", "--model", "m", *ENDPOINT],
     "scripts/inspect_ai/run_inspect_eval.sh": ["--task", "gsm8k", "--model", "m", *ENDPOINT],
     "scripts/harbor/run_harbor_eval.sh": ["--model", "m", *ENDPOINT],
     "scripts/evalscope/run_evalscope_eval.sh": ["--benchmark", "live_code_bench", "--model", "m", *ENDPOINT],
     "scripts/lm_eval_harness/launch_evaluations.sh": ["single", "--task", "gsm8k", "--model", "m", "--api-model-name", "m", *ENDPOINT],
 }
+NO_WANDB_RUNNERS = {"scripts/custom/run_tau2_bench.sh", "scripts/custom/run_gdpval.sh"}
 
 
 class PreflightTest(unittest.TestCase):
@@ -42,13 +44,23 @@ class PreflightTest(unittest.TestCase):
     def test_each_runner_stops_after_its_checks_without_installing_or_submitting(self):
         for runner in RUNNERS:
             with self.subTest(runner=runner):
-                result = self._run(runner, *([] if "tau2" in runner else ["--no-wandb"]))
+                result = self._run(runner, *([] if runner in NO_WANDB_RUNNERS else ["--no-wandb"]))
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn(f"preflight ok: {Path(runner).name}", result.stdout)
 
+    def test_gdpval_opensandbox_preflight_requires_api_key(self):
+        runner = "scripts/custom/run_gdpval.sh"
+        bad = self._run(runner, "--sandbox-backend", "opensandbox")
+        self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+        self.assertIn("OPENSANDBOX_API_KEY", bad.stderr)
+        self.assertNotIn("preflight ok", bad.stdout)
+        good = self._run(runner, "--sandbox-backend", "opensandbox", OPENSANDBOX_API_KEY="k")
+        self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+        self.assertIn("preflight ok: run_gdpval.sh", good.stdout)
+
     def test_a_requested_wandb_upload_without_a_key_fails_the_preflight(self):
         for runner in RUNNERS:
-            if "tau2" in runner:
+            if runner in NO_WANDB_RUNNERS:
                 continue  # no W&B upload
             with self.subTest(runner=runner):
                 result = self._run(runner, "--wandb-project", "p")
@@ -58,7 +70,7 @@ class PreflightTest(unittest.TestCase):
 
     def test_a_requested_wandb_upload_with_a_key_passes(self):
         for runner in RUNNERS:
-            if "tau2" in runner:
+            if runner in NO_WANDB_RUNNERS:
                 continue
             with self.subTest(runner=runner):
                 result = self._run(runner, "--wandb-project", "p", WANDB_API_KEY="k")
@@ -69,7 +81,7 @@ class PreflightTest(unittest.TestCase):
         secrets.write_text("WANDB_API_KEY=from-the-file\n")
         self.addCleanup(secrets.unlink)
         for runner in RUNNERS:
-            if "tau2" in runner:
+            if runner in NO_WANDB_RUNNERS:
                 continue
             with self.subTest(runner=runner):
                 result = self._run(runner, "--wandb-project", "p")

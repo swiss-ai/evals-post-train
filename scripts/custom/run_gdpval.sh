@@ -196,6 +196,19 @@ if [[ "$SANDBOX_BACKEND" == "e2b" && -z "${E2B_API_KEY:-}" ]]; then
     die "--sandbox-backend e2b needs E2B_API_KEY (or pass --sandbox-backend local for the free," \
         "non-isolated subprocess backend)."
 fi
+if [[ -n "$API_BASE_URL" ]]; then
+    API_BASE_URL="${API_BASE_URL%/}"
+    [[ "$API_BASE_URL" == */v1 ]] || API_BASE_URL="${API_BASE_URL}/v1"
+    TARGET_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
+    export CSCS_SERVING_API="$TARGET_API_KEY"
+else
+    API_BASE_URL="https://api.openai.com/v1"
+fi
+
+# shellcheck source=scripts/common/preflight.sh
+source scripts/common/preflight.sh
+preflight_done
+
 if [[ -z "$WORKDIR" ]]; then
     if [[ "$USE_ARTIFACTS_DIR" == 1 || -n "${SLURM_JOB_ID:-}" ]]; then
         ARTIFACTS_OUT=$(python3 -m scripts.common.artifacts "$MODEL") || exit 1
@@ -209,15 +222,6 @@ mkdir -p "$WORKDIR"
 if [[ -n "$CHECKPOINT_METADATA_JSON" ]]; then
     python3 -m scripts.common.checkpoint_metadata --from-json "$CHECKPOINT_METADATA_JSON" \
         --out-dir "$WORKDIR" --format path >/dev/null || exit 1
-fi
-
-if [[ -n "$API_BASE_URL" ]]; then
-    API_BASE_URL="${API_BASE_URL%/}"
-    [[ "$API_BASE_URL" == */v1 ]] || API_BASE_URL="${API_BASE_URL}/v1"
-    TARGET_API_KEY="${TARGET_API_KEY:-$(serving_key "$API_BASE_URL")}"
-    export CSCS_SERVING_API="$TARGET_API_KEY"
-else
-    API_BASE_URL="https://api.openai.com/v1"
 fi
 
 # Stirrup and the rest come from requirements/gdpval-runtime.lock: in the prebuilt image

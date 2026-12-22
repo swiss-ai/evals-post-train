@@ -1045,6 +1045,7 @@ class SuiteTests(unittest.TestCase):
                 "terminal_bench_4",
                 "terminal_bench_science",
                 "all",
+                "scicode",
                 "scripts/inspect_ai/tasks/aa_omniscience.py",
                 "scripts/inspect_ai/tasks/hle_diamond.py",
                 "scripts/inspect_ai/tasks/aa_critpt.py",
@@ -1052,6 +1053,8 @@ class SuiteTests(unittest.TestCase):
                 "gdpval_aa_v2",
             ],
         )
+        self.assertIn("Deviations from official AAII v5.0", suite["description"])
+        self.assertIn("FrontierCode 2.0", suite["description"])
         # Missing --judge-url must be refused.
         with self.assertRaisesRegex(ValueError, "--judge-url"):
             suites.commands(suite, {"chonk-lc-131k-v0.4-iter_0018548-high": "chonk"})
@@ -1063,13 +1066,20 @@ class SuiteTests(unittest.TestCase):
             limit=2,
             no_wandb=True,
         )
-        self.assertEqual(len(rows), 8)
+        self.assertEqual(len(rows), 9)
         by_label = {r["label"]: r["argv"] for r in rows}
         # Harbor row: terminal_bench_science
         tbs = by_label["Terminal-Bench-Science v0.1"]
         self.assertIn("scripts/harbor/run_harbor_eval.sbatch", tbs)
         self.assertEqual(tbs[tbs.index("--benchmark") + 1], "terminal_bench_science")
         self.assertEqual(tbs[tbs.index("--reasoning-effort") + 1], "high")
+        # SciCode stand-in for FrontierCode 2.0: OpenSandbox, 1 epoch, no scientific background
+        sc = by_label["SciCode (FrontierCode 2.0 stand-in)"]
+        self.assertIn("scripts/inspect_ai/run_inspect_eval.sbatch", sc)
+        self.assertEqual(sc[sc.index("--task") + 1], "scicode")
+        self.assertEqual(sc[sc.index("--sandbox") + 1], "opensandbox")
+        self.assertIn("provide_scientific_background=false", sc)
+        self.assertNotIn("--epochs", sc)
         # Inspect judged rows get JUDGE_BASE_URL from --judge-url
         omni = by_label["AA-Omniscience v1.1"]
         self.assertIn(f"JUDGE_BASE_URL={JUDGE_SERVER}", omni)

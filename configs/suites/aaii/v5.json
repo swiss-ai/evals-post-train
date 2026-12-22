@@ -1,10 +1,11 @@
 {
   "name": "aaii-v5",
   "wandb_project": "aaii-v5",
-  "title": "Artificial Analysis Intelligence Index v5.0 (public benchmarks)",
-  "description": "Public benchmark coverage for Artificial Analysis Intelligence Index (AAII) v5.0 (8 of 10 evaluation slots, all from official primary sources): Terminal-Bench 4.0 (Harbor, terminus-2, 66 tasks, 3 attempts), Terminal-Bench-Science v0.1 (Harbor, terminus-2, 70 tasks, 3 attempts), AutomationBench (Zapier AutomationBench v1.5.0.1, all domains, api toolset), AA-Omniscience v1.1 (Inspect, 300-question public slice, 3 repeats; reports both omniscience_accuracy and non_hallucination_rate in one run), HLE-Diamond text-only (Inspect, pinned cais/hle-diamond, 728 text-only questions; requires HF_TOKEN), CritPt (Inspect, 70 challenges, 5 repeats; submits to AA's grading API when CRITPT_API_KEY is exported, else saves batch payloads locally), GDP.pdf text-only (Inspect, Surge AI 100-task CC-BY-4.0 release filtered to 89 text-extractable PDFs, 5 repeats, official rubric prompt & all_pass scoring), and GDPval-AA v2 (Stirrup on openai/gdpval, 220 tasks, OpenSandbox Kata backend) as the public stand-in for AA-Briefcase. Private AAII v5.0 components not publicly available: FrontierCode 2.0 and AA-Briefcase (private tasks/rubrics). LLM-judged rows (AA-Omniscience v1.1, HLE-Diamond, GDP.pdf, and GDPval-AA v2) share the suite's `judge` helper (`google/gemma-4-31B-it`, launched with `suites serve aaii/v5 --setup judge --serve-only` and passed as `--judge-url`); scores are therefore internally consistent across models under this judge rather than directly comparable to AA's proprietary cloud judges. Harbor and GDPval rows run on OpenSandbox (`OPENSANDBOX_API_KEY`).",
+  "title": "Artificial Analysis Intelligence Index v5.0 (public benchmarks & stand-ins)",
+  "description": "Public benchmark suite approximating Artificial Analysis Intelligence Index (AAII) v5.0 across all 10 evaluation slots (9 runs; AA-Omniscience reports both accuracy and non-hallucination rate in one run): Terminal-Bench 4.0 (Harbor, terminus-2, 66 tasks, 3 attempts), Terminal-Bench-Science v0.1 (Harbor, terminus-2, 70 tasks, 3 attempts), AutomationBench (Zapier AutomationBench v1.5.0.1, all domains, api toolset), SciCode (Inspect, 65 test problems / 288 subproblems, provide_scientific_background=false, OpenSandbox, 1 epoch), AA-Omniscience v1.1 (Inspect, 300-question public slice, 3 repeats), HLE-Diamond text-only (Inspect, pinned cais/hle-diamond, 728 text-only questions; requires HF_TOKEN), CritPt (Inspect, 70 public challenges, 5 repeats; submits to AA's grading API when CRITPT_API_KEY is exported, else saves batch payloads locally), GDP.pdf text-only (Inspect, 89 text-extractable PDFs from the 100-task CC-BY-4.0 release, 5 repeats, official rubric prompt & all_pass scoring), and GDPval-AA v2 (Stirrup on openai/gdpval, 220 tasks, OpenSandbox Kata backend). Deviations from official AAII v5.0: (1) private FrontierCode 2.0 (15%) is replaced by public SciCode (1 epoch, because Inspect's default mean dict-reducer turns --epochs > 1 into pass^k on SciCode's value == 1 metrics); (2) private AA-Briefcase (15%) is replaced by public GDPval-AA v2 (pairwise win-rate vs human reference deliverables rather than AA's cross-model Elo; Brave web search is skipped if BRAVE_API_KEY is unset); (3) private CritPt v2 hard subset (40 questions) uses the 70-question public CritPt set; (4) AA-Omniscience v1.1 uses the 300-question public slice instead of the 3,000-question private set; (5) HLE-Diamond defaults to 728 text-only questions instead of all 1,000 multimodal questions; (6) GDP.pdf runs text-only extraction via pypdf on 89 text-extractable PDFs instead of all 100 PDFs in a multimodal agentic container; (7) LLM-judged rows (AA-Omniscience v1.1, HLE-Diamond, GDP.pdf, GDPval-AA v2) share the self-hosted `judge` helper (`google/gemma-4-31B-it`, launched with `suites serve aaii/v5 --setup judge --serve-only` and passed as `--judge-url`) instead of AA's proprietary cloud judges, so scores are internally consistent across models under this judge rather than directly comparable to AA's published leaderboard. Harbor, SciCode, and GDPval rows run on OpenSandbox (`OPENSANDBOX_API_KEY`).",
   "groups": [
     "Agents",
+    "Coding",
     "Knowledge & Reasoning",
     "Knowledge Work"
   ],
@@ -100,6 +101,30 @@
         "--toolset",
         "api"
       ]
+    },
+    {
+      "label": "SciCode (FrontierCode 2.0 stand-in)",
+      "group": "Coding",
+      "task": "scicode",
+      "framework": "inspect",
+      "repeats": {
+        "n": 1,
+        "via": "task"
+      },
+      "metric": {
+        "label": "percentage_main_problems_solved",
+        "key": "percentage_main_problems_solved"
+      },
+      "task_args": {
+        "provide_scientific_background": "false"
+      },
+      "flags": [
+        "--sandbox",
+        "opensandbox"
+      ],
+      "env": {
+        "INSPECT_HTTP_REQUEST_TIMEOUT": "21600"
+      }
     },
     {
       "label": "AA-Omniscience v1.1",

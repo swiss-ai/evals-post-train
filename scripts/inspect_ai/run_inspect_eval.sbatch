@@ -2,7 +2,6 @@
 #SBATCH --account=infra01
 #SBATCH --cpus-per-task=8
 #SBATCH --job-name=inspect-eval
-#SBATCH --mem=32000
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
 #SBATCH --output=logs/%x_%j.out
@@ -11,6 +10,7 @@
 #SBATCH --time=11:59:00
 
 # run_inspect_eval.sbatch - SLURM wrapper for scripts/inspect_ai/run_inspect_eval.sh.
+# No --mem: on highprio Slurm cancels small CPU jobs when they set their own.
 #
 # The benchmarks run_inspect_eval.sh targets evaluate an already-running served endpoint
 # (CSCS serving, `vllm serve`, ...) or a hosted API model -- no model is loaded in this job, so
