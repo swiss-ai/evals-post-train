@@ -169,6 +169,13 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(endpoint(API_CHAT_ENDPOINT="true", API_ENDPOINT_FLAG="auto"), "auto")
         self.assertIn("API_CHAT_ENDPOINT must be", refused(API_CHAT_ENDPOINT="yes"))
 
+    def test_adaptive_concurrency_is_off_unless_asked_for(self):
+        self.assertNotIn("API_ADAPTIVE_CONCURRENCY", resolve().exports)
+        out = resolve(API_ADAPTIVE_CONCURRENCY_FLAG="true", API_MAX_OUTAGE_MINUTES_FLAG="90")
+        self.assertEqual(out.exports["API_ADAPTIVE_CONCURRENCY"], "true")
+        self.assertEqual(out.exports["API_MAX_OUTAGE_MINUTES"], "90")
+        self.assertIn("--api-max-outage-minutes must be a positive integer", refused(API_MAX_OUTAGE_MINUTES_FLAG="1h"))
+
     def test_a_flag_wins_over_the_ambient_variable(self):
         out = launch_args.resolve({**BASE, "API_REQUESTS_PER_MINUTE_FLAG": "30", "API_REQUESTS_PER_MINUTE": "5",
                                    "API_REQUEST_TIMEOUT_FLAG": "7200", "API_REQUEST_TIMEOUT": "3600",
