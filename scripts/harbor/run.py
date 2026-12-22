@@ -767,9 +767,10 @@ CONTEXT_OVERFLOW = re.compile(
 HERMES_MODEL_STOP = re.compile(r"Response Stopped.{0,10}Repetition Detected")
 # Server/HTTP errors from the OpenAI/httpx client in agent/hermes.txt when Hermes hits AgentTimeoutError.
 HERMES_SERVER_ERROR = re.compile(
-    r"APIConnectionError|APITimeoutError|InternalServerError|RateLimitError|"
-    r"ServiceUnavailable|Bad\s*Gateway|Gateway\s*Timeout|RemoteProtocolError|"
-    r"HTTPStatusError.*\b(?:429|502|503|504)\b|Error code:\s*(?:429|502|503|504)\b",
+    r"APIConnectionError|APITimeoutError|Internal\s*Server\s*Error|RateLimitError|"
+    r"Service\s*Unavailable|Bad\s*Gateway|Gateway\s*Timeout|RemoteProtocolError|"
+    r"httpx\.ConnectError|HTTPStatusError.*\b(?:429|500|502|503|504)\b|"
+    r"Error code:\s*(?:429|500|502|503|504)\b",
     re.I,
 )
 # Harbor's exceptions for an agent that exited with an error (NonZeroAgentExitCodeError and its subclasses).
@@ -827,31 +828,60 @@ def opencode_server_failing(trial: Dict[str, Any], trial_dir: Path) -> bool:
 
 
 def pi_last_error(trial_dir: Path) -> Optional[str]:
-    """The errorMessage of Pi's last assistant turn if it ended with stopReason=='error', else None.
-    Pi exits with code 0 even when a model request fails (HTTP 4xx/5xx, connection error), so
-    Harbor records no exception and the session JSONL is the only place that shows it."""
+    """The errorMessage of Pi's last assistant turn if it ended with stopReason=='error', or an unresolved
+    auto-retry / error event in agent/pi.txt, else None. Pi exits with code 0 even when a model request
+    fails (HTTP 4xx/5xx, connection error), so Harbor records no exception and the session/output JSONL
+    is the only place that shows it."""
     session_dir = trial_dir / "agent" / "pi" / "sessions"
     sessions = sorted(session_dir.glob("*.jsonl"), key=lambda p: (p.stat().st_mtime_ns, p.name)) if session_dir.is_dir() else []
-    if not sessions:
+    if sessions:
+        last_assistant: Optional[Dict[str, Any]] = None
+        for line in sessions[-1].read_text(errors="replace").splitlines():
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict) and event.get("type") == "message":
+                msg = event.get("message")
+                if isinstance(msg, dict) and msg.get("role") == "assistant":
+                    last_assistant = msg
+        if last_assistant and last_assistant.get("stopReason") == "error":
+            return str(last_assistant.get("errorMessage") or "error")
+    output_file = trial_dir / "agent" / "pi.txt"
+    if not output_file.is_file():
         return None
-    last_assistant: Optional[Dict[str, Any]] = None
-    for line in sessions[-1].read_text(errors="replace").splitlines():
+    pending_error: Optional[str] = None
+    for line in output_file.read_text(errors="replace").splitlines():
+        if not line.startswith("{"):
+            continue
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if isinstance(event, dict) and event.get("type") == "message":
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("type")
+        if kind == "auto_retry_start":
+            pending_error = str(event.get("errorMessage") or "auto_retry")
+        elif kind == "auto_retry_end":
+            if event.get("success") is True:
+                pending_error = None
+            else:
+                pending_error = str(event.get("finalError") or event.get("errorMessage") or pending_error or "auto_retry_failed")
+        elif kind == "message_end":
             msg = event.get("message")
             if isinstance(msg, dict) and msg.get("role") == "assistant":
-                last_assistant = msg
-    if last_assistant and last_assistant.get("stopReason") == "error":
-        return str(last_assistant.get("errorMessage") or "error")
-    return None
+                if msg.get("stopReason") == "error":
+                    pending_error = str(msg.get("errorMessage") or "error")
+                else:
+                    pending_error = None
+    return pending_error
 
 
 def codex_last_error(trial_dir: Path) -> Optional[str]:
-    """The error message of Codex's last terminal JSONL event in agent/codex.txt if it failed, else None.
-    Harbor pipes `codex exec --json ... | tee` without pipefail, so a failing model call can exit 0."""
+    """The error message of Codex's last error/turn.failed JSONL event in agent/codex.txt not followed by
+    normal turn or item progress, else None. Harbor pipes `codex exec --json ... | tee` without pipefail,
+    so a failing model call can exit 0."""
     log_file = trial_dir / "agent" / "codex.txt"
     if not log_file.is_file():
         return None
@@ -866,8 +896,12 @@ def codex_last_error(trial_dir: Path) -> Optional[str]:
         if not isinstance(event, dict):
             continue
         kind = event.get("type")
-        if kind in ("turn.completed", "item.completed"):
+        if kind == "turn.completed":
             last_error = None
+        elif kind in ("item.started", "item.completed"):
+            item = event.get("item")
+            if not (isinstance(item, dict) and item.get("type") == "error"):
+                last_error = None
         elif kind == "turn.failed":
             err = event.get("error")
             last_error = str(err.get("message") if isinstance(err, dict) else err or "turn.failed")
@@ -893,7 +927,7 @@ def hermes_last_error(trial: Dict[str, Any], trial_dir: Path) -> Optional[str]:
     return text[-500:]
 
 
-def hermes_server_failing(trial: Dict[str, Any], trial_dir: Path) -> bool:
+def hermes_server_failing(trial_dir: Path) -> bool:
     """Whether agent/hermes.txt ends with a server/HTTP error when Hermes hit AgentTimeoutError.
     An empty hermes.txt on timeout is NOT treated as an infra error: Harbor pipes `hermes | tee`,
     so Python's block-buffered stdout can still be 0 bytes when SIGKILL arrives even after edits."""
@@ -930,7 +964,7 @@ def infrastructure_failure(trial: Dict[str, Any], trial_dir: Path) -> Optional[s
             codex_err = codex_last_error(trial_dir)
             return kind if (codex_err and not CONTEXT_OVERFLOW.search(codex_err)) else None
         if agent == "hermes":
-            return kind if hermes_server_failing(trial, trial_dir) else None
+            return kind if hermes_server_failing(trial_dir) else None
         if (trial.get("agent_result") or {}).get("n_output_tokens"):
             return None
         # A model that never stops, unless the server was failing (OpenHands: since its last reply).
@@ -993,7 +1027,8 @@ def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False, ks: Optio
 
     missing_reward_is_zero (the benchmark's own setting): a verifier that ran but wrote no reward
     file scores 0 instead of being an evaluation error; those trials are listed under
-    no_reward_file.
+    no_reward_file. Scored trials that hit AgentTimeoutError are listed under agent_timeouts
+    (omitted when empty).
 
     ks (--pass-at-k) picks the k of pass_at_k; without it, Harbor's own."""
     rewards: List[float] = []
