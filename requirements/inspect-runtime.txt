@@ -42,3 +42,5 @@ immutabledict
 langdetect
 nltk
 typer
+# scripts/inspect_ai/tasks/gdp_pdf.py extracts text from the GDP.pdf PDF documents.
+pypdf
