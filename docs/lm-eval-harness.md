@@ -406,12 +406,13 @@ wrote it (`resps` holds only the answer, the reasoning is stripped before scorin
 close token is in the response, whether or not the format check passed (a template that prefills the open
 token, like Qwen's, reads as not well-formed but keeps its text).
 
-Two caveats:
+Two notes:
 
-- **The two length families use different denominators.** `response_length_*` averages over *all*
-  responses; `thinking_length_*` averages over *well-formed* responses only (those with
-  `thinking_format_correct == 1`). So an aggregate `thinking_length` is **not** bounded by the
-  aggregate `response_length`: it can exceed it when the well-formed responses are the long ones.
+- **All length units are unconditional and episode-level.** `thinking_length_{words,chars,tokens}`
+  measures closed thoughts (even if malformed), counts the full `response_length_*` when truncated
+  mid-thought (`finish_reason == "length"`), and records `0` when the model stops cleanly without
+  thinking. On `multi_turn_generate` tasks, all length and token counts are summed across turns per
+  conversation episode before averaging across documents.
 - **Prefer `_chars` when comparing across backends.** `_tokens` provenance differs per backend
   (vLLM counts the stop-string and EOS tokens; a re-encoded thinking span can land 1–2 tokens over).
 
