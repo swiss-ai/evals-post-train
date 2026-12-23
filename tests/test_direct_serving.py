@@ -234,7 +234,7 @@ echo "rc=$?"
 
     def test_the_job_needs_an_eval_or_a_serial_eval(self) -> None:
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-            job.main(["--suite", "aaii/v5", "--setup", "chonk-lc-131k-v0.4-iter_0018548-high"])
+            job.main(["--model", "/store/m", "--environment", _env_file(self)])
 
     def test_serving_publishes_the_url_and_fails_once_the_server_dies(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -253,7 +253,7 @@ sleep() {{ :; }}
 
     def test_parallel_must_be_at_least_one(self) -> None:
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-            job.main(["--suite", "aaii/v5", "--setup", "chonk-lc-131k-v0.4-iter_0018548-high", "--eval", "x", "--parallel", "0"])
+            job.main(["--model", "/store/m", "--environment", _env_file(self), "--eval", "x", "--parallel", "0"])
 
     def test_endpoint_key_is_a_placeholder_that_never_replaces_a_key_that_is_set(self) -> None:
         script = _render(self, ["echo hi"])

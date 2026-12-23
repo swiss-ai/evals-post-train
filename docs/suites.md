@@ -1,6 +1,6 @@
 # Suites
 
-> **Note:** The comparison suites (`apertus2/*`, `helpfulness`, `multimodal/*`) have moved downstream to [swiss-ai/evals-svc](https://github.com/swiss-ai/evals-svc) (`app/resources/suites/`). Only `configs/suites/aaii/v5.json` remains in this repository until `automation_bench` and `gdpval` suite rows are wired into `evals-svc`. The `scripts/common/suites/` CLI still accepts `aaii/v5` or any local suite `.json` path.
+> **Note:** All comparison suites (`apertus2/*`, `aaii/v5`, `helpfulness`, `multimodal/*`) have moved downstream to [swiss-ai/evals-svc](https://github.com/swiss-ai/evals-svc) (`app/resources/suites/`). The `scripts/common/suites/` CLI still accepts any local suite `.json` file passed by path.
 
 A suite writes down a comparison once: its benchmarks, how each is repeated and scored, and the setups a model can run under. It lives in `configs/suites/<name>.json` (or any local `.json` file passed by path); `scripts/common/suites/` reads it and knows no model.
 

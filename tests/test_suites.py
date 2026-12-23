@@ -300,8 +300,7 @@ class SuiteTests(unittest.TestCase):
 
     def test_every_shipped_suite_is_valid(self):
         names = suites.suite_names()
-        self.assertIn("aaii/v5", names)
-        all_jsons = sorted(suites.SUITES_DIR.rglob("*.json"))
+        all_jsons = sorted(suites.SUITES_DIR.rglob("*.json")) if suites.SUITES_DIR.is_dir() else []
         self.assertEqual(len(all_jsons), len(names))
         for path in all_jsons:
             raw = json.loads(path.read_text())
@@ -778,80 +777,57 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(job_argv(self.suite_path, "s", "m", ["echo hi"], submit=True)[-1], "--submit")
         self.assertNotIn("--submit", job_argv(self.suite_path, "s", "m", ["echo hi"]))
 
-    def test_aaii_v5_suite_covers_public_benchmarks_and_substitutes_judge_url_in_flags_and_env(self):
-        self.assertIn("aaii/v5", suites.suite_names())
-        suite = suites.load("aaii/v5")
-        tasks = [b["task"] for b in suite["benchmarks"]]
-        self.assertEqual(
-            tasks,
-            [
-                "terminal_bench_4",
-                "terminal_bench_science",
-                "all",
-                "scicode",
-                "scripts/inspect_ai/tasks/aa_omniscience.py",
-                "scripts/inspect_ai/tasks/hle_diamond.py",
-                "scripts/inspect_ai/tasks/aa_critpt.py",
-                "scripts/inspect_ai/tasks/gdp_pdf.py",
-                "gdpval_aa_v2",
-            ],
+    def test_gdpval_row_substitutes_judge_url_in_flags_and_passes_wandb_project(self):
+        suite = suites.validate(
+            {
+                "name": "gdpval-fixture",
+                "wandb_project": "gdpval-proj",
+                "title": "GDPval fixture",
+                "description": "Tests gdpval runner flags and {judge_url} substitution.",
+                "benchmarks": [
+                    {
+                        "label": "GDPval-AA v2",
+                        "task": "gdpval_aa_v2",
+                        "framework": "gdpval",
+                        "repeats": {"n": 1, "via": "task"},
+                        "metric": {"label": "win_rate", "key": "gdpval_aa_v2/win_rate"},
+                        "flags": [
+                            "--sandbox-backend", "opensandbox",
+                            "--judge-base-url", "{judge_url}",
+                            "--judge-model", "google/gemma-4-31B-it",
+                        ],
+                    }
+                ],
+                "setups": {
+                    CHONK: {
+                        "model_id": "swiss-ai/chonk-high",
+                        "sampling": "thinking",
+                        "reasoning_effort": "high",
+                        "flags": {"gdpval": []},
+                    }
+                },
+            }
         )
-        self.assertIn("Deviations from official AAII v5.0", suite["description"])
-        self.assertIn("FrontierCode 2.0", suite["description"])
         with self.assertRaisesRegex(ValueError, "--judge-url"):
-            suites.commands(suite, {"chonk-lc-131k-v0.4-iter_0018548-high": "chonk"})
+            suites.commands(suite, {CHONK: "chonk"})
         rows = suites.commands(
-            suite,
-            {"chonk-lc-131k-v0.4-iter_0018548-high": "chonk"},
-            api_base_url="http://model:8000/v1",
-            judge_url=JUDGE_SERVER,
-            limit=2,
-            no_wandb=True,
+            suite, {CHONK: "chonk"}, api_base_url="http://model:8000/v1", judge_url=JUDGE_SERVER, limit=2, no_wandb=True
         )
-        self.assertEqual(len(rows), 9)
-        by_label = {r["label"]: r["argv"] for r in rows}
-        tbs = by_label["Terminal-Bench-Science v0.1"]
-        self.assertIn("scripts/harbor/run_harbor_eval.sbatch", tbs)
-        self.assertEqual(tbs[tbs.index("--benchmark") + 1], "terminal_bench_science")
-        self.assertEqual(tbs[tbs.index("--reasoning-effort") + 1], "high")
-        sc = by_label["SciCode (FrontierCode 2.0 stand-in)"]
-        self.assertIn("scripts/inspect_ai/run_inspect_eval.sbatch", sc)
-        self.assertEqual(sc[sc.index("--task") + 1], "scicode")
-        self.assertEqual(sc[sc.index("--sandbox") + 1], "opensandbox")
-        self.assertIn("provide_scientific_background=false", sc)
-        self.assertNotIn("--epochs", sc)
-        omni = by_label["AA-Omniscience v1.1"]
-        self.assertIn(f"JUDGE_BASE_URL={JUDGE_SERVER}", omni)
-        self.assertEqual(omni[omni.index("--epochs") + 1], "3")
-        hle = by_label["HLE-Diamond (text-only)"]
-        self.assertIn(f"JUDGE_BASE_URL={JUDGE_SERVER}", hle)
-        self.assertIn("include_multi_modal=false", hle)
-        gdp_pdf = by_label["GDP.pdf (text-only)"]
-        self.assertIn(f"JUDGE_BASE_URL={JUDGE_SERVER}", gdp_pdf)
-        self.assertIn("text_only=true", gdp_pdf)
-        self.assertEqual(gdp_pdf[gdp_pdf.index("--epochs") + 1], "5")
-        gdp = by_label["GDPval-AA v2 (AA-Briefcase stand-in)"]
+        gdp = rows[0]["argv"]
         self.assertIn("scripts/custom/run_gdpval.sbatch", gdp)
-        self.assertNotIn("gdpval_aa_v2", [x for x in gdp if not x.endswith("/gdpval/gdpval_aa_v2")])
         self.assertEqual(gdp[gdp.index("--judge-base-url") + 1], JUDGE_SERVER)
         self.assertEqual(gdp[gdp.index("--judge-model") + 1], "google/gemma-4-31B-it")
         self.assertEqual(gdp[gdp.index("--reasoning-effort") + 1], "high")
         self.assertIn("--no-wandb", gdp)
         self.assertNotIn("--wandb-project", gdp)
         rows_wandb = suites.commands(
-            suite,
-            {"chonk-lc-131k-v0.4-iter_0018548-high": "chonk"},
-            api_base_url="http://model:8000/v1",
-            judge_url=JUDGE_SERVER,
-            no_wandb=False,
+            suite, {CHONK: "chonk"}, api_base_url="http://model:8000/v1", judge_url=JUDGE_SERVER, no_wandb=False
         )
-        gdp_wandb = {r["label"]: r["argv"] for r in rows_wandb}["GDPval-AA v2 (AA-Briefcase stand-in)"]
-        self.assertEqual(gdp_wandb[gdp_wandb.index("--wandb-project") + 1], "aaii-v5")
+        gdp_wandb = rows_wandb[0]["argv"]
+        self.assertEqual(gdp_wandb[gdp_wandb.index("--wandb-project") + 1], "gdpval-proj")
         from scripts.common.suites.cli import _evaluate_line
-        gdp_only = {**suite, "benchmarks": [suite["benchmarks"][-1]]}
-        args = type("A", (), {"suite": "aaii/v5", "setup": ["chonk-lc-131k-v0.4-iter_0018548-high"],
-                              "partition": None, "qos": None, "artifacts_dir": None})()
-        eval_line = _evaluate_line(gdp_only, args, ["--server chonk-lc-131k-v0.4-iter_0018548-high=123"])
+        args = type("A", (), {"suite": self.suite_path, "setup": [CHONK], "partition": None, "qos": None, "artifacts_dir": None})()
+        eval_line = _evaluate_line(suite, args, [f"--server {CHONK}=123"])
         self.assertIn('--judge-url "$JUDGE_URL"', eval_line)
 
 
