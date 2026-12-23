@@ -349,7 +349,7 @@ Thinking runs also change **generation**: sampling is forced (`do_sample=true`,
 generation budget becomes 32768 tokens, replacing the task YAML's `max_gen_toks`: those were sized
 for a direct answer (mmlu_pro 2048, ifeval 1280) and the trace counts against them. 32768 is the
 largest task budget (AIME), so no task is lowered. Runs with `--reasoning-effort` get the same
-budget. On the `openai` backend with `--max-length` (the suite always passes it) the budget is the
+budget. On the `openai` backend with `--max-length`, the budget is the
 window instead: every request is clamped to the window minus its prompt (`clamp_gen_toks`; the
 `apertus2` format clamps itself), so a model served with 262144 is not cut at 32768. Without
 `--max-length` it keeps 32768. Override via the `THINK_*` / `MAX_NEW_TOKENS` env vars (see

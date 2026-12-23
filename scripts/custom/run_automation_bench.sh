@@ -53,7 +53,7 @@
 #                               prebuilt image only the ref (or commit) baked in is accepted.
 #   --repo <url>               Repository the ref is looked up in (default: upstream; not in the image).
 #   --name <name>              Run name in W&B (default: derived from --model).
-#   --model-id <owner/model>   Accepted for suite compatibility (Every Eval Ever export is not yet
+#   --model-id <owner/model>   Accepted for launcher compatibility (Every Eval Ever export is not yet
 #                               implemented for AutomationBench).
 #   --wandb-entity <entity>    W&B entity and project to upload results to (also WANDB_ENTITY,
 #   --wandb-project <project>   WANDB_PROJECT; default apertus/e-p-t-pool), when WANDB_API_KEY is set.

@@ -27,8 +27,7 @@ class ArtifactsTests(unittest.TestCase):
         self.assertEqual(artifacts.artifacts_dir(), "/scratch/u/evals-post-train/artifacts")
         os.environ["ARTIFACTS_DIR"] = "/mine"
         self.assertEqual(artifacts.artifacts_dir(), "/mine")
-        self.assertEqual(artifacts.artifacts_dir(below="a/suite"), "/mine/a/suite")
-        self.assertEqual(artifacts.artifacts_dir("/chosen", below="a/suite"), "/chosen")
+        self.assertEqual(artifacts.artifacts_dir("/chosen"), "/chosen")
 
     def test_a_dir_in_the_home_directory_is_warned_about(self):
         for path, warned in (("/home/u/art", True), ("/home/user2/art", False)):

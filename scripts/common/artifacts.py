@@ -27,16 +27,16 @@ SLURM_OUTPUT = "logs/%j/%x.out"
 SLURM_ERROR = "logs/%j/%x.err"
 
 
-def artifacts_dir(chosen=None, below=""):
-    """The artifacts dir, absolute: `chosen` (--artifacts-dir), else ARTIFACTS_DIR, else the default; `below` names an
-    optional subfolder under the latter two. Warns when it is in the home directory."""
+def artifacts_dir(chosen=None):
+    """The artifacts dir, absolute: `chosen` (--artifacts-dir), else ARTIFACTS_DIR, else the default.
+    Warns when it is in the home directory."""
     if os.environ.get("LOGS_ROOT"):
         raise ValueError("LOGS_ROOT is gone: set ARTIFACTS_DIR (or --artifacts-dir) instead, and unset LOGS_ROOT")
     path = chosen
     if not path:
         scratch = os.environ.get("SCRATCH")
         default = Path(scratch, "evals-post-train", "artifacts") if scratch else REPO_ROOT / "artifacts"
-        path = os.path.join(os.environ.get("ARTIFACTS_DIR") or str(default), below)
+        path = os.environ.get("ARTIFACTS_DIR") or str(default)
     path = os.path.abspath(path)
     home = os.path.expanduser("~")
     if os.path.isabs(home) and (os.path.realpath(path) + os.sep).startswith(os.path.realpath(home) + os.sep):
