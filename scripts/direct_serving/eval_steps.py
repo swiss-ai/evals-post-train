@@ -301,7 +301,7 @@ def add_job_arguments(parser) -> None:
     parser.add_argument("--submit", action="store_true", help="sbatch the script from the job's run folder instead of printing it.")
     parser.add_argument(
         "--artifacts-dir",
-        help="Where the run folder <artifacts dir>/<model serve id>/ goes (default: the suite's artifacts_dir, else ARTIFACTS_DIR, "
+        help="Where the run folder <artifacts dir>/<model serve id>/ goes (default: ARTIFACTS_DIR, "
         "else $SCRATCH/evals-post-train/artifacts, else <repo>/artifacts; scripts/common/artifacts.py). Mounted in the eval image.",
     )
     parser.add_argument("--model-serve-id", help="The run folder's name (default: MODEL_SERVE_ID, else the served model name; for eval_job.py the job name).")

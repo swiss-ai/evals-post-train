@@ -7,8 +7,8 @@ Nothing is written or logged unless at least one metadata flag is passed.
 ## Flags
 
 Every evaluation launcher (`launch_evaluations.sh`, `run_inspect_eval.sh`, `run_harbor_eval.sh`,
-`run_evalscope_eval.sh`, `run_bfcl.sh`, `run_tau2_bench.sh`, `run_lmms_eval.sh`, `run_gdpval.sh`),
-the suite runner (`python -m scripts.common.suites run|serve|evaluate`), and every `update_wandb_*.py`
+`run_evalscope_eval.sh`, `run_bfcl.sh`, `run_tau2_bench.sh`, `run_lmms_eval.sh`, `run_gdpval.sh`,
+`run_automation_bench.sh`) and every `update_wandb_*.py`
 uploader takes the same two flags:
 
 | Flag | Meaning |

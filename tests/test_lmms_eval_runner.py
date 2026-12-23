@@ -10,8 +10,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.common import suites
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RUNNER = REPO_ROOT / "scripts" / "lmms_eval" / "run_lmms_eval.sh"
 
@@ -157,40 +155,6 @@ class RunnerTests(unittest.TestCase):
                 self.assertNotEqual(done.returncode, 0)
                 self.assertIn(message, done.stderr)
         self.assertFalse((self.tmp / "argv.json").exists())
-
-
-class SuiteTests(unittest.TestCase):
-    def test_one_launch_per_benchmark_with_the_decoding_profile(self):
-        suite = suites.validate({
-            "name": "multimodal",
-            "title": "Multimodal",
-            "description": "Fixture multimodal suite.",
-            "benchmarks": [
-                {"label": "MMStar", "task": "mmstar", "framework": "lmms_eval",
-                 "repeats": {"n": 1, "via": "task"}, "metric": {"label": "average", "key": "average,none"}},
-                {"label": "MMMU (val)", "task": "mmmu_val", "framework": "lmms_eval",
-                 "repeats": {"n": 1, "via": "task"}, "metric": {"label": "mmmu_acc", "key": "mmmu_acc,none"}},
-                {"label": "ChartQA", "task": "chartqa", "framework": "lmms_eval",
-                 "repeats": {"n": 1, "via": "task"}, "metric": {"label": "relaxed_overall", "key": "relaxed_overall,none"}},
-            ],
-            "setups": {
-                "apertus-1.5-8b": {
-                    "model_id": "swiss-ai/Apertus-v1.5-8B",
-                    "sampling": "greedy",
-                    "flags": {"lmms_eval": ["--max-new-tokens", "16384", "--seed", "1234"]},
-                },
-            },
-        })
-        rows = suites.commands(suite, {"apertus-1.5-8b": "served"}, api_base_url="http://x/v1",
-                               artifacts_dir="/art")
-        self.assertEqual(len(rows), 3)
-        for row in rows:
-            argv = row["argv"]
-            self.assertIn("scripts/lmms_eval/run_lmms_eval.sbatch", argv)
-            for flag, value in (("--api-base-url", "http://x/v1"), ("--sampling-profile", "greedy"),
-                                ("--max-new-tokens", "16384"), ("--seed", "1234")):
-                self.assertEqual(argv[argv.index(flag) + 1], value)
-            self.assertEqual(argv[argv.index("--wandb-project") + 1], "multimodal")
 
 
 if __name__ == "__main__":

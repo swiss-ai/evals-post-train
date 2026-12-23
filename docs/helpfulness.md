@@ -1,6 +1,8 @@
 # Helpfulness and conversational diagnostics
 
-`configs/suites/helpfulness.json` uses the repository's existing runners. There is
+The helpfulness diagnostic benchmarks use the repository's existing runners (and
+are grouped into the `helpfulness` suite downstream in
+[`evals-svc`](https://github.com/swiss-ai/evals-svc/tree/main/app/resources/suites)). There is
 no helpfulness-specific launcher, checkpoint loader, generation journal or
 second-stage grading job. Serve the target and a separate judge simultaneously;
 both can be any compatible OpenAI API endpoint.
@@ -25,11 +27,10 @@ switching protocols is not a retrospective rerun or rescore.
 
 ## Run through existing launchers
 
-The supplied suite explicitly uses `google/gemma-4-31B-it` as the judge name.
-Change its three native judge-model environment values and four Inspect grader
-roles together to select another judge. There is no implicit closed-model
-fallback. These replacement-judge results are adapted diagnostics, not official
-headline scores or independently human-calibrated grading.
+The `helpfulness` suite in `evals-svc` uses `google/gemma-4-31B-it` as the judge
+name across its three judged harness tasks and four Inspect tasks. There is no
+implicit closed-model fallback. These replacement-judge results are adapted
+diagnostics, not official headline scores or independently human-calibrated grading.
 
 ```bash
 # Required for ELEPHANT: acquire and stage the full OEQ questions (e.g.
@@ -38,12 +39,7 @@ headline scores or independently human-calibrated grading.
 export ELEPHANT_DATA_PATH=/data/OEQ.csv
 export ELEPHANT_DATA_SHA256=<sha256-of-that-exact-file>
 
-# Print existing launcher commands; no submission without --submit.
-python -m scripts.common.suites run helpfulness --model served=<served-model-name> \
-  --api-base-url http://target:8000/v1 --judge-url http://judge:8000/v1 \
-  --limit 2 --no-wandb
-
-# Or run one new task directly, with any independent served grader:
+# Run an Inspect helpfulness task directly with any independent served grader:
 JUDGE_BASE_URL=http://judge:8000/v1 scripts/inspect_ai/run_inspect_eval.sh \
   --task scripts/inspect_ai/tasks/factual_profile_invariance.py \
   --model <served-model-name> --api-base-url http://target:8000/v1 \
@@ -51,23 +47,20 @@ JUDGE_BASE_URL=http://judge:8000/v1 scripts/inspect_ai/run_inspect_eval.sh \
   --limit 2 --no-wandb
 ```
 
-The suite's `served` setup is endpoint-only and does not prescribe a checkpoint
-format or serving deployment. Configure its tokenizer/chat-format flags for the
-model before a full run. Biography likelihoods additionally require the native
-completions/logprob API and a compatible tokenizer; a chat-only endpoint is not
-sufficient. Native task-specific sampling and Inspect EQ-Bench scenario/debrief
-sampling remain benchmark-owned, not forced into one global policy (pass
-`--task-arg min_p=0.1` to `eqbench3.py` on vLLM backends if you want upstream's
-`min_p` parameter; it is omitted by default for generic OpenAI-compatible
-endpoints).
+Configure tokenizer/chat-format flags for the model under test before a full run.
+Biography likelihoods additionally require the native completions/logprob API and
+a compatible tokenizer; a chat-only endpoint is not sufficient. Native
+task-specific sampling and Inspect EQ-Bench scenario/debrief sampling remain
+benchmark-owned, not forced into one global policy (pass `--task-arg min_p=0.1`
+to `eqbench3.py` on vLLM backends if you want upstream's `min_p` parameter; it is
+omitted by default for generic OpenAI-compatible endpoints).
 
 Use the existing environment/key handling in [Inspect AI](inspect-ai.md) and
-[suites](suites.md): the three judged harness rows pass `JUDGE_API_BASE`
-(resolved by `run_lm_eval.sbatch` / `lm_eval.api.model_resolver`) and the four
-Inspect rows pass `JUDGE_BASE_URL` (resolved by `run_inspect_eval.sh`).
-`JUDGE_API_KEY` belongs in the environment/secrets mechanism,
-never a suite file. Explicit Inspect `grader` roles are required before any target
-generation. The suite does not start either model itself.
+[lm-evaluation-harness](lm-eval-harness.md): the three judged harness tasks pass
+`JUDGE_API_BASE` (resolved by `run_lm_eval.sbatch` / `lm_eval.api.model_resolver`)
+and the four Inspect tasks pass `JUDGE_BASE_URL` (resolved by `run_inspect_eval.sh`).
+`JUDGE_API_KEY` belongs in the environment/secrets mechanism. Explicit Inspect
+`grader` roles are required before any target generation.
 
 ## Sources, data and disconnected operation
 
@@ -117,8 +110,7 @@ EQ-Bench (0-20), WildBench raw (1-10) and WB-Score (-80 to 100) bounds; the othe
 new metrics are rates. Rate fields describe their named attributes, not an
 overall quality ranking. Undefined baseline-correct flip rates are omitted from
 EEE rather than reported as zero. Incomplete/limited runs do not become complete
-EEE records. Add the actual `model_id` to a suite setup (or pass the existing
-runner's `--model-id`) for full-run EEE export; the generic setup invents none.
+EEE records. Pass the runner's `--model-id` for full-run EEE export.
 
 Offline regression tests use mock target/grader models and the real Inspect
 execution/logging pipeline:

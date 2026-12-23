@@ -123,7 +123,7 @@ Harbor and EvalScope `--gold` runs and lm-eval `--debug` runs save none.
 Given `--model-id <owner/model>` (the model's Hugging Face id), every launcher turns the complete results of its own
 launch into EEE records when the run is over, with what the launch was given; without it, the launcher prints a
 notice and writes none. lm-eval does it in the job that finishes the run (the aggregation job, or the evaluation job
-itself with `--failure-policy fail-fast`). [Suite](suites.md) rows get their setup's `model_id`. A failed export is a
+itself with `--failure-policy fail-fast`). A failed export is a
 warning and leaves the run's status. Only a result of this launch is exported: when its run failed, an earlier
 launch's complete result of the task is not taken for its own. A result belongs to the last launch of its task
 before it was written, so two launches of one task into one folder at the same time cannot be told apart. An lm-eval

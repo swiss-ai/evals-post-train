@@ -24,5 +24,3 @@ In a Slurm job (CPU-only, against an already-serving endpoint):
 sbatch scripts/custom/run_automation_bench.sbatch --domains all --model <served model> \
   --api-base-url "$EVAL_API_BASE_URL" --limit 2 --no-wandb
 ```
-
-It is also registered as the `automation_bench` framework in [suites](suites.md).

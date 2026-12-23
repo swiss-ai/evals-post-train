@@ -28,8 +28,8 @@ SLURM_ERROR = "logs/%j/%x.err"
 
 
 def artifacts_dir(chosen=None, below=""):
-    """The artifacts dir, absolute: `chosen` (a flag, a suite's), else ARTIFACTS_DIR, else the default; `below` names a
-    folder under the latter two (a suite without a dir of its own). Warns when it is in the home directory."""
+    """The artifacts dir, absolute: `chosen` (--artifacts-dir), else ARTIFACTS_DIR, else the default; `below` names an
+    optional subfolder under the latter two. Warns when it is in the home directory."""
     if os.environ.get("LOGS_ROOT"):
         raise ValueError("LOGS_ROOT is gone: set ARTIFACTS_DIR (or --artifacts-dir) instead, and unset LOGS_ROOT")
     path = chosen

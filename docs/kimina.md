@@ -1,6 +1,6 @@
 # Kimina Lean Server (miniF2F)
 
-The miniF2F lm-eval tasks (`minif2f_lean4_test`, `minif2f_lean4_valid`, the Lean rows of [`apertus2/chonk/posttrain/sft`](suites.md)) send each proof the model writes to a [Kimina Lean Server](https://github.com/swiss-ai/kimina-lean-server), which compiles it. No launch starts that server: it runs as a job of its own, and the eval only needs its address and key. One server can serve several evals.
+The miniF2F lm-eval tasks (`minif2f_lean4_test`, `minif2f_lean4_valid`) send each proof the model writes to a [Kimina Lean Server](https://github.com/swiss-ai/kimina-lean-server), which compiles it. No launch starts that server: it runs as a job of its own, and the eval only needs its address and key. One server can serve several evals.
 
 ## Start it
 
@@ -16,8 +16,8 @@ Then, in the shell that launches the eval:
 
 ```bash
 export KIMINA_URL=$(cat logs/kimina-<job id>.url)  # and the same KIMINA_API_KEY
-python -m scripts.common.suites serve apertus2/chonk/posttrain/sft --setup chonk-lc-16k-v0.2-sft-high \
-    --task minif2f_lean4_test --task minif2f_lean4_valid --submit
+bash scripts/lm_eval_harness/launch_evaluations.sh single --task minif2f_lean4_test \
+  --model <served model> --api-base-url <url> --api-model-name <served model>
 ```
 
 Export both variables: `scripts/secrets.env` does not pass them on. Without `KIMINA_URL`, or with a server that has stopped, the eval generates everything and only then fails, so the server's job must outlast the eval. It serves until its time limit (`--time`, 11:59:00 by default) or `scancel`.
