@@ -152,6 +152,8 @@ class HarborWandbTests(unittest.TestCase):
                     "EVAL_SKIP_PREFLIGHT": "1",
                     "EEE_AUTO_EXPORT": "0",
                 }
+                env.pop("WANDB_MODE", None)
+                env.pop("EVAL_PREBUILT_ENV", None)
                 res = subprocess.run(
                     [
                         "bash",

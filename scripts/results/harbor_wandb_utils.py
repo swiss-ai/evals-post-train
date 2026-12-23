@@ -72,10 +72,10 @@ def create_model_evaluation_from_harbor_run(
         ]
         # Trials the summary scored 0 because their verifier wrote no reward (run.py's
         # missing_reward_is_zero, e.g. Aider Polyglot's failed builds) are failed samples here too.
-        zero = {t["trial"] for t in result.get("no_reward_file", [])}
+        zero = {t["trial"] for t in result.get("no_reward_file", []) if t.get("trial")}
         # Trials run.py put in evaluation_errors are unscored even when Harbor's verifier wrote a
         # 0.0 reward (e.g. an agent infrastructure/API failure); carry their recorded error string.
-        error_by_trial = {t["trial"]: t.get("error") for t in result.get("evaluation_errors", [])}
+        error_by_trial = {t["trial"]: t.get("error") for t in result.get("evaluation_errors", []) if t.get("trial")}
         trials = []
         for path in sorted((work_dir / "jobs" / name).glob("*/result.json")):
             with open(path) as f:
