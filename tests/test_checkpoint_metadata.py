@@ -736,12 +736,37 @@ class SuitesCheckpointMetadataTest(unittest.TestCase):
 
     def test_suites_cli_run_with_file_and_meta_and_serve_only_rejection(self):
         with tempfile.TemporaryDirectory() as tmp:
+            suite_file = Path(tmp) / "smoke.json"
+            suite_file.write_text(json.dumps({
+                "name": "multimodal-smoke",
+                "title": "Multimodal smoke",
+                "description": "Fixture suite for checkpoint metadata CLI test.",
+                "benchmarks": [
+                    {"label": "MMStar", "task": "mmstar", "framework": "lmms_eval",
+                     "repeats": {"n": 1, "via": "task"}, "metric": {"label": "average", "key": "average,none"},
+                     "flags": ["--limit", "8"]},
+                ],
+                "setups": {
+                    "apertus-1.5-8b": {
+                        "model_id": "swiss-ai/Apertus-v1.5-8B",
+                        "sampling": "greedy",
+                        "flags": {"lmms_eval": ["--max-new-tokens", "16384", "--seed", "1234"]},
+                        "launch": {
+                            "model_path": "/store/models/swiss-ai/Apertus-v1.5-8B",
+                            "environment": "containers/env_vllm_apertus1p5.toml",
+                            "nodes": 1,
+                            "time": "02:00:00",
+                            "framework_args": ["--data-parallel-size", "4"],
+                        },
+                    },
+                },
+            }))
             meta_file = Path(tmp) / "meta.json"
             meta_file.write_text(json.dumps({"samples_seen": 750000, "stage": "pretrain"}))
             buf = io.StringIO()
             with redirect_stdout(buf):
                 code = suites.main([
-                    "run", "multimodal/smoke",
+                    "run", str(suite_file),
                     "--model", "apertus-1.5-8b=apertus-1.5-8b",
                     "--api-base-url", "http://127.0.0.1:8000/v1",
                     "--artifacts-dir", tmp,
@@ -756,7 +781,7 @@ class SuitesCheckpointMetadataTest(unittest.TestCase):
             # --serve-only must reject checkpoint metadata row options.
             for flag_args in (["--meta", "epoch=2"], ["--checkpoint-metadata", str(meta_file)]):
                 code = suites.main([
-                    "serve", "multimodal/smoke",
+                    "serve", str(suite_file),
                     "--setup", "apertus-1.5-8b",
                     "--serve-only",
                     *flag_args,

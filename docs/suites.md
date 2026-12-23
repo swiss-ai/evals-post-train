@@ -1,6 +1,8 @@
 # Suites
 
-A suite writes down a comparison once: its benchmarks, how each is repeated and scored, and the setups a model can run under. It lives in `configs/suites/<name>.json` (Apertus 2 suites in `configs/suites/apertus2/`, named `apertus2/<name>`); `scripts/common/suites/` reads it and knows no model.
+> **Note:** The comparison suites (`apertus2/*`, `helpfulness`, `multimodal/*`) have moved downstream to [swiss-ai/evals-svc](https://github.com/swiss-ai/evals-svc) (`app/resources/suites/`). Only `configs/suites/aaii/v5.json` remains in this repository until `automation_bench` and `gdpval` suite rows are wired into `evals-svc`. The `scripts/common/suites/` CLI still accepts `aaii/v5` or any local suite `.json` path.
+
+A suite writes down a comparison once: its benchmarks, how each is repeated and scored, and the setups a model can run under. It lives in `configs/suites/<name>.json` (or any local `.json` file passed by path); `scripts/common/suites/` reads it and knows no model.
 
 ```bash
 python -m scripts.common.suites show apertus2/chonk/posttrain/sft   # title and setups

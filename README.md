@@ -15,7 +15,8 @@ Results: [docs/results.md](docs/results.md) (W&B, tables, Every Eval Ever / Hugg
 
 ### How a run can be set up
 
-**Helpfulness diagnostics:** the [native suite](configs/suites/helpfulness.json)
+**Helpfulness diagnostics:** the helpfulness suite (now maintained in
+[evals-svc](https://github.com/swiss-ai/evals-svc/tree/main/app/resources/suites))
 uses existing harness benchmarks and four [Inspect tasks](docs/helpfulness.md).
 
 | Framework | Model | Runner runs on | Task containers |

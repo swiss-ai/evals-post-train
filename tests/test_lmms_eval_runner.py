@@ -160,14 +160,28 @@ class RunnerTests(unittest.TestCase):
 
 
 class SuiteTests(unittest.TestCase):
-    def test_the_smoke_suite_is_the_full_one_with_a_limit(self):
-        smoke, full = suites.load("multimodal/smoke"), suites.load("multimodal/full")
-        self.assertEqual([b["task"] for b in full["benchmarks"]], ["mmstar", "mmmu_val", "chartqa"])
-        self.assertEqual([{**b, "flags": ["--limit", "8"]} for b in full["benchmarks"]], smoke["benchmarks"])
-        self.assertEqual(smoke["setups"], full["setups"])
-
     def test_one_launch_per_benchmark_with_the_decoding_profile(self):
-        rows = suites.commands(suites.load("multimodal/full"), {"apertus-1.5-8b": "served"}, api_base_url="http://x/v1",
+        suite = suites.validate({
+            "name": "multimodal",
+            "title": "Multimodal",
+            "description": "Fixture multimodal suite.",
+            "benchmarks": [
+                {"label": "MMStar", "task": "mmstar", "framework": "lmms_eval",
+                 "repeats": {"n": 1, "via": "task"}, "metric": {"label": "average", "key": "average,none"}},
+                {"label": "MMMU (val)", "task": "mmmu_val", "framework": "lmms_eval",
+                 "repeats": {"n": 1, "via": "task"}, "metric": {"label": "mmmu_acc", "key": "mmmu_acc,none"}},
+                {"label": "ChartQA", "task": "chartqa", "framework": "lmms_eval",
+                 "repeats": {"n": 1, "via": "task"}, "metric": {"label": "relaxed_overall", "key": "relaxed_overall,none"}},
+            ],
+            "setups": {
+                "apertus-1.5-8b": {
+                    "model_id": "swiss-ai/Apertus-v1.5-8B",
+                    "sampling": "greedy",
+                    "flags": {"lmms_eval": ["--max-new-tokens", "16384", "--seed", "1234"]},
+                },
+            },
+        })
+        rows = suites.commands(suite, {"apertus-1.5-8b": "served"}, api_base_url="http://x/v1",
                                artifacts_dir="/art")
         self.assertEqual(len(rows), 3)
         for row in rows:

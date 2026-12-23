@@ -1,4 +1,4 @@
-"""Offline end-to-end Inspect tasks, native suite wiring and result-export contracts."""
+"""Offline end-to-end Inspect tasks and result-export contracts."""
 
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,41 +16,7 @@ try:
 except ImportError:
     inspect_eval = None
 
-from scripts.common import suites
-
 ROOT = Path(__file__).resolve().parents[1]
-
-
-class HelpfulnessSuiteTests(unittest.TestCase):
-    def test_existing_benchmarks_use_only_native_launchers_and_new_tasks_use_inspect(self):
-        suite = suites.load("helpfulness")
-        rows = suite["benchmarks"]
-        native = {row["task"] for row in rows if row["framework"] == "lm_eval"}
-        self.assertEqual(native, {
-            "alpaca_eval", "arena_hard_v2", "mt_bench", "sycophancy_on_nlp_survey",
-            "sycophancy_on_philpapers2020", "sycophancy_on_political_typology_quiz",
-        })
-        self.assertEqual({Path(row["task"]).stem for row in rows if row["framework"] == "inspect"},
-                         {"eqbench3", "wildbench_v2", "elephant", "factual_profile_invariance"})
-        commands = suites.commands(suite, {"served": "fixture"}, api_base_url="http://target/v1",
-                                   judge_url="http://grader/v1", limit=2, no_wandb=True)
-        self.assertEqual(len(commands), 10)
-        for row in commands:
-            argv = row["argv"]
-            self.assertIn("--no-wandb", argv)
-            self.assertIn("--api-base-url", argv)
-            self.assertNotIn("scripts/helpfulness/", " ".join(argv))
-            if row["framework"] == "inspect":
-                self.assertIn("scripts/inspect_ai/run_inspect_eval.sbatch", argv)
-                self.assertIn("--model-role", argv)
-                self.assertIn("JUDGE_BASE_URL=http://grader/v1", argv)
-            else:
-                self.assertIn("scripts/lm_eval_harness/launch_evaluations.sh", argv)
-                if any(task in argv for task in ("alpaca_eval", "arena_hard_v2", "mt_bench")):
-                    self.assertIn("JUDGE_API_BASE=http://grader/v1", argv)
-                    self.assertNotIn("JUDGE_BASE_URL=http://grader/v1", argv)
-        with self.assertRaisesRegex(ValueError, "judge"):
-            suites.commands(suite, {"served": "fixture"}, api_base_url="http://target/v1")
 
 
 @unittest.skipIf(inspect_eval is None, "inspect_ai is not installed")
