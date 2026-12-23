@@ -72,13 +72,23 @@ def create_model_evaluation_from_harbor_run(
         ]
         # Trials the summary scored 0 because their verifier wrote no reward (run.py's
         # missing_reward_is_zero, e.g. Aider Polyglot's failed builds) are failed samples here too.
-        zero = {t["trial"] for t in result.get("no_reward_file", [])}
+        zero = {t["trial"] for t in result.get("no_reward_file", []) if t.get("trial")}
+        # Trials run.py put in evaluation_errors are unscored even when Harbor's verifier wrote a
+        # 0.0 reward (e.g. an agent infrastructure/API failure); carry their recorded error string.
+        error_by_trial = {t["trial"]: t.get("error") for t in result.get("evaluation_errors", []) if t.get("trial")}
         trials = []
         for path in sorted((work_dir / "jobs" / name).glob("*/result.json")):
             with open(path) as f:
                 trial = json.load(f)
             summary_trial = _summarize_trial(trial)
-            if summary_trial["trial"] in zero:
+            trial_name = summary_trial["trial"]
+            if trial_name in error_by_trial:
+                summary_trial["rewards"] = {}
+                summary_trial.pop("pass@1", None)
+                summary_trial["metrics"] = []
+                if not summary_trial["error"]:
+                    summary_trial["error"] = error_by_trial[trial_name]
+            elif trial_name in zero:
                 summary_trial["rewards"] = {"reward": 0.0}
                 summary_trial["pass@1"] = 0.0
                 summary_trial["metrics"].append("pass@1")
@@ -88,8 +98,8 @@ def create_model_evaluation_from_harbor_run(
                 started_at = start if started_at is None else min(started_at, start)
             if end:
                 finished_at = end if finished_at is None else max(finished_at, end)
-        # Unscored trials (no verifier reward) are what to look at first; the stratified
-        # selection drops them whenever some trials were scored.
+        # Unscored trials (evaluation_errors / no verifier reward) are what to look at first; the
+        # stratified selection drops them whenever some trials were scored.
         scored = [t for t in trials if t["rewards"]]
         selected = _select_stratified_samples(scored, n_positive, n_negative)
         unscored = [dict(t, is_correct=None) for t in trials if not t["rewards"]]

@@ -60,7 +60,7 @@ A trial is **unscored** (listed under `evaluation_errors`, left out of the score
 
 `summary.json` is rewritten after each benchmark. If the run is stopped (SIGTERM, e.g. a Slurm time limit), the current benchmark is summarized from the trials that finished, marked `interrupted`.
 
-Results go to W&B whenever `WANDB_API_KEY` is set (in the environment or `scripts/secrets.env`), by default to `apertus/e-p-t-pool`; `--wandb-entity`/`--wandb-project` change that, and `--no-wandb` (or `WANDB_MODE=disabled`) skips the upload. They are uploaded as one run named `--name` (`--gold` runs are not uploaded), through the same `ModelEvaluation` structure and `upload_multi_model_results` as lm-eval-harness and Inspect runs. Each benchmark gets its `reward` (or its named verifier metrics), `n_trials`, `n_scored` and `n_errors`, plus a few passed, failed and unscored trials as samples. It uploads also when some trials were not scored, so check `n_errors`. To upload an existing run (e.g. one that was stopped): `python -m scripts.results.update_wandb_harbor --entity <e> --project <p> --name <name> --out-dir logs/harbor/<name>` from the Harbor venv.
+Results go to W&B whenever `WANDB_API_KEY` is set (in the environment or `scripts/secrets.env`), by default to `apertus/e-p-t-pool`; `--wandb-entity`/`--wandb-project` change that, and `--no-wandb` (or `WANDB_MODE=disabled`) skips the upload. They are uploaded as one run named `--name` (`--gold` runs are not uploaded), through the same `ModelEvaluation` structure and `upload_multi_model_results` as lm-eval-harness and Inspect runs. Each benchmark gets its `reward` (or its named verifier metrics), `n_trials`, `n_scored` and `n_errors`, plus a few passed, failed and unscored trials as samples. Incomplete runs (stopped or `n_errors > 0`, where the runner exits non-zero) are not uploaded automatically; rerun into the same `--out-dir` first, or upload an existing run manually with `python -m scripts.results.update_wandb_harbor --entity <e> --project <p> --name <name> --out-dir logs/harbor/<name>` from the Harbor venv.
 
 ```bash
 # Pipeline check without a model: reference solutions, one task per benchmark, pods on Breithorn
@@ -78,7 +78,7 @@ sbatch -p debug -t 1:25:00 scripts/harbor/run_harbor_eval.sbatch --benchmark swe
   --model RCP-AIaaS/Qwen/Qwen3.6-35B-A3B --api-base-url https://api.swissai.svc.cscs.ch/v1 --limit 1 --no-wandb
 ```
 
-With `--attempts <k>` > 1, `summary.json` also has Harbor's `pass_at_k` per benchmark. Harbor computes it itself and counts every unscored trial as a failure, although `mean_reward` leaves them out. `--pass-at-k 2,3` reports those k instead of Harbor's own (2, 4, 5, ...), computed the same way (as used in `evals-svc`'s `agentic_expert` suite). Artificial Analysis's Terminal-Bench protocol:
+With `--attempts <k>` > 1, `summary.json` also has `pass_at_k` per benchmark, computed over scored trials only (excluding `evaluation_errors`, matching `mean_reward`, and dropping tasks with fewer than `k` scored attempts). Without `--pass-at-k`, the runner uses the `k` values Harbor picked (2, 4, 5, ...); `--pass-at-k 2,3` reports those `k` instead (as used in `evals-svc`'s `agentic_expert` suite). Artificial Analysis's Terminal-Bench protocol:
 
 ```bash
 scripts/harbor/run_harbor_eval.sh --benchmark terminal_bench_2_1 --attempts 3 \

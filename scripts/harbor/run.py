@@ -737,25 +737,18 @@ def wait_for_harbor(proc: subprocess.Popen, stopped: Callable[[], bool]) -> int:
                 proc.kill()
 
 
-def pass_at_k_of(job_dir: Path, ks: List[int]) -> Dict[str, float]:
-    """pass@k as Harbor computes it, for any k (Harbor reports only 2, 4, 5, 8, ...): per task, the chance
-    that k of its attempts drawn without replacement include a solved one, averaged over the tasks. A trial
-    without a reward counts as unsolved. A k above some task's number of trials is left out, and so is
-    everything for a verifier whose "reward" is not 0 or 1."""
-    solved: Dict[str, List[int]] = {}
-    for path in glob.glob(str(job_dir / "*" / "result.json")):
-        with open(path) as f:
-            trial = json.load(f)
-        reward = ((trial.get("verifier_result") or {}).get("rewards") or {"reward": 0}).get("reward")
-        if reward not in (0, 1):
-            return {}
-        solved.setdefault(trial.get("task_name"), []).append(int(reward))
-    fewest = min(map(len, solved.values()), default=0)
-    return {
-        str(k): sum(1 - math.comb(len(t) - sum(t), k) / math.comb(len(t), k) for t in solved.values()) / len(solved)
-        for k in ks
-        if k <= fewest
-    }
+def pass_at_k_of(solved: Dict[str, List[int]], ks: List[int]) -> Dict[str, float]:
+    """pass@k over scored trials, for any k: per task, the chance that k of its scored attempts drawn
+    without replacement include a solved one, averaged over the tasks that have at least k scored
+    attempts. Unscored trials (evaluation_errors) are excluded, matching mean_reward."""
+    result: Dict[str, float] = {}
+    for k in ks:
+        eligible = [t for t in solved.values() if len(t) >= k]
+        if eligible:
+            result[str(k)] = (
+                sum(1 - math.comb(len(t) - sum(t), k) / math.comb(len(t), k) for t in eligible) / len(eligible)
+            )
+    return result
 
 
 CONTEXT_OVERFLOW = re.compile(
@@ -1030,9 +1023,14 @@ def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False, ks: Optio
     no_reward_file. Scored trials that hit AgentTimeoutError are listed under agent_timeouts
     (omitted when empty).
 
-    ks (--pass-at-k) picks the k of pass_at_k; without it, Harbor's own."""
+    ks (--pass-at-k) picks the k of pass_at_k; without it, Harbor's own k choices from
+    jobs/<benchmark>/result.json are used. Either way, pass_at_k is computed over scored trials
+    only (excluding evaluation_errors, matching mean_reward), dropping tasks with fewer than k
+    scored attempts."""
     rewards: List[float] = []
     metrics: Dict[str, List[float]] = {}
+    solved: Dict[str, List[int]] = {}
+    binary_rewards = True
     usages: List[Dict[str, float]] = []
     errors: List[Dict[str, str]] = []
     errors_by_type: Dict[str, int] = {}
@@ -1054,10 +1052,16 @@ def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False, ks: Optio
                 for key, value in verifier_rewards.items():
                     if isinstance(value, (int, float)):
                         metrics.setdefault(key, []).append(float(value))
+                reward = verifier_rewards.get("reward")
+                if isinstance(reward, (int, float)) and not isinstance(reward, bool) and reward in (0, 1):
+                    solved.setdefault(trial.get("task_name"), []).append(int(reward))
+                else:
+                    binary_rewards = False
             else:  # missing_reward_is_zero
                 rewards.append(0.0)
                 metrics.setdefault("reward", []).append(0.0)
                 no_reward_file.append({"task": trial.get("task_name"), "trial": trial.get("trial_name")})
+                solved.setdefault(trial.get("task_name"), []).append(0)
             continue
         exc = trial.get("exception_info") or {}
         agent_name = (trial.get("agent_info") or {}).get("name")
@@ -1091,14 +1095,17 @@ def summarize_job(job_dir: Path, missing_reward_is_zero: bool = False, ks: Optio
         summary["agent_timeouts"] = agent_timeouts
     if token_usage := summarize_token_usage(usages):
         summary["token_usage"] = token_usage
-    # With --attempts > 1, Harbor's own pass@k over the attempts of each task.
-    job_result = job_dir / "result.json"
-    if job_result.exists():
-        with open(job_result) as f:
-            evals = ((json.load(f).get("stats") or {}).get("evals") or {}).values()
-        pass_at_k = {k: v for ev in evals for k, v in (ev.get("pass_at_k") or {}).items()}
-        if ks:
-            pass_at_k = pass_at_k_of(job_dir, ks)
+    # With --attempts > 1, pass@k over scored trials (excluding evaluation_errors, matching mean_reward).
+    # Without --pass-at-k, take Harbor's chosen k keys from jobs/<benchmark>/result.json.
+    target_ks = list(ks) if ks else []
+    if not target_ks:
+        job_result = job_dir / "result.json"
+        if job_result.exists():
+            with open(job_result) as f:
+                evals = ((json.load(f).get("stats") or {}).get("evals") or {}).values()
+            target_ks = sorted({int(k) for ev in evals for k in (ev.get("pass_at_k") or {}) if str(k).isdigit()})
+    if target_ks and binary_rewards and solved:
+        pass_at_k = pass_at_k_of(solved, target_ks)
         if pass_at_k:
             summary["pass_at_k"] = pass_at_k
     return summary

@@ -1,7 +1,6 @@
 """Tests for schema-free checkpoint metadata parsing, persistence, W&B logging, and launchers."""
 
 import argparse
-import io
 import json
 import os
 import shutil
@@ -9,7 +8,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
