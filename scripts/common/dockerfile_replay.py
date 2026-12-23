@@ -349,8 +349,10 @@ class DockerfileReplay:
                     await self._run(target, ["sh", "-c", fetch], 600, step)
                     continue
                 environment_dir = self.environment.environment_dir
-                # Python 3.12's Path.glob(".") / Path.glob("./") raises IndexError: only glob when the source has wildcards.
-                matches = (sorted(environment_dir.glob(source)) if glob.has_magic(source) else []) or [environment_dir / source]
+                # Docker COPY sources are always relative to the build context (even with a leading /), and
+                # Python 3.12's Path.glob(".") / Path.glob("./") raises IndexError: only glob when source has wildcards.
+                rel_source = source.lstrip("/") or "."
+                matches = (sorted(environment_dir.glob(rel_source)) if glob.has_magic(rel_source) else []) or [environment_dir / rel_source]
                 for match in matches:
                     if not match.exists():
                         raise RuntimeError(f"{self.dockerfile}: {step['instruction']} source {source} not found")

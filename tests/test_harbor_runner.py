@@ -1483,7 +1483,7 @@ class DockerfileReplayTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             environment = self.write_task(
                 Path(d),
-                "FROM ubuntu:24.04\nCOPY . /tests/\n",
+                "FROM ubuntu:24.04\nCOPY . /tests/\nCOPY ./ /other/\nCOPY /test_outputs.py /single/\n",
                 **{"test_outputs.py": "assert True\n"},
             )
             (environment / "sub").mkdir()
@@ -1491,11 +1491,16 @@ class DockerfileReplayTest(unittest.TestCase):
             env = FakeEnvironment(environment)
             plan = replay.DockerfileReplay(env, force_build=False)
             asyncio.run(plan.replay({}))
-        ((remote, data),) = env.uploads.items()
-        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
-            names = sorted(archive.getnames())
-        self.assertIn("tests/test_outputs.py", names)
-        self.assertIn("tests/sub/helper.py", names)
+        uploaded = []
+        for data in env.uploads.values():
+            with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+                uploaded.append(sorted(archive.getnames()))
+        self.assertEqual(len(uploaded), 3)
+        self.assertIn("tests/test_outputs.py", uploaded[0])
+        self.assertIn("tests/sub/helper.py", uploaded[0])
+        self.assertIn("other/test_outputs.py", uploaded[1])
+        self.assertIn("other/sub/helper.py", uploaded[1])
+        self.assertEqual(uploaded[2], ["single/test_outputs.py"])
 
     def test_replay_failure_names_the_step(self):
         with tempfile.TemporaryDirectory() as d:
