@@ -26,6 +26,7 @@ It runs before the trial's network policy applies, as a Docker build has network
 from __future__ import annotations
 
 import contextlib
+import glob
 import io
 import json
 import os
@@ -348,7 +349,8 @@ class DockerfileReplay:
                     await self._run(target, ["sh", "-c", fetch], 600, step)
                     continue
                 environment_dir = self.environment.environment_dir
-                matches = sorted(environment_dir.glob(source)) or [environment_dir / source]
+                # Python 3.12's Path.glob(".") / Path.glob("./") raises IndexError: only glob when the source has wildcards.
+                matches = (sorted(environment_dir.glob(source)) if glob.has_magic(source) else []) or [environment_dir / source]
                 for match in matches:
                     if not match.exists():
                         raise RuntimeError(f"{self.dockerfile}: {step['instruction']} source {source} not found")
