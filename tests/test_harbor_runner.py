@@ -1046,31 +1046,67 @@ class SummaryTest(unittest.TestCase):
             }))
             self.assertNotIn("agent_timeouts", run.summarize_job(Path(clean_job)))
 
-    def test_pass_at_k_from_job_stats(self):
+    def test_pass_at_k_uses_harbor_ks_over_scored_trials(self):
+        # Without --pass-at-k, take the k keys Harbor reported in job/result.json, but recompute
+        # over scored trials so evaluation_errors (no reward or infra failure) are excluded like mean_reward.
         with tempfile.TemporaryDirectory() as job:
-            Path(job, "t0").mkdir()
-            Path(job, "t0", "result.json").write_text(json.dumps({"verifier_result": {"rewards": {"reward": 1.0}}}))
+            trials = [
+                ("a", {"verifier_result": {"rewards": {"reward": 1.0}}}),
+                ("a", {"verifier_result": {"rewards": {"reward": 1.0}}}),
+                ("a", {"verifier_result": {"rewards": {"reward": 1.0}}}),
+                ("b", {"exception_info": {"exception_type": "RuntimeError"}}),
+                ("b", {"verifier_result": {"rewards": {"reward": 0.0}},
+                       "exception_info": {"exception_type": "ApiError", "exception_message": "503"}}),
+                ("b", {"exception_info": {"exception_type": "RuntimeError"}}),
+            ]
+            for i, (task, data) in enumerate(trials):
+                Path(job, f"t{i}").mkdir()
+                Path(job, f"t{i}", "result.json").write_text(json.dumps({"task_name": task, **data}))
+            # Harbor's own job/result.json counted task b's errors as 0 (0.5).
             Path(job, "result.json").write_text(
-                json.dumps({"stats": {"evals": {"terminus-2__tb": {"pass_at_k": {"2": 0.5, "3": 0.75}}}}})
+                json.dumps({"stats": {"evals": {"terminus-2__tb": {"pass_at_k": {"2": 0.5, "3": 0.5}}}}})
             )
             summary = run.summarize_job(Path(job))
-        self.assertEqual(summary["pass_at_k"], {"2": 0.5, "3": 0.75})
+        self.assertEqual(summary["mean_reward"], 1.0)
+        self.assertEqual(summary["pass_at_k"], {"2": 1.0, "3": 1.0})
 
     def test_multi_swe_bench_and_deep_swe_have_agent_names_like_swe_bench(self):
         for name in ("multi_swe_bench", "deep_swe"):
             for agent in ("openhands", "opencode", "pi"):
                 self.assertEqual(run.BENCHMARKS[f"{name}_{agent}"], run.BENCHMARKS[name], (name, agent))
 
-    def test_pass_at_k_picks_the_k(self):
-        # Task a: 1 of its 4 attempts solved; task b: none, one of them without a reward.
+    def test_pass_at_k_picks_the_k_and_excludes_evaluation_errors(self):
+        # Task a: 1 of 4 scored attempts solved (pass@2=0.5, pass@3=0.75, pass@4=1.0).
+        # Task b: 3 scored failures + 1 unscored trial (RewardFileNotFoundError).
         with tempfile.TemporaryDirectory() as job:
-            for number, (task, reward) in enumerate([("a", 1), ("a", 0), ("a", 0), ("a", 0), ("b", 0), ("b", 0), ("b", 0), ("b", None)]):
+            trials = [
+                ("a", {"verifier_result": {"rewards": {"reward": 1}}}),
+                ("a", {"verifier_result": {"rewards": {"reward": 0}}}),
+                ("a", {"verifier_result": {"rewards": {"reward": 0}}}),
+                ("a", {"verifier_result": {"rewards": {"reward": 0}}}),
+                ("b", {"verifier_result": {"rewards": {"reward": 0}}}),
+                ("b", {"verifier_result": {"rewards": {"reward": 0}}}),
+                ("b", {"verifier_result": {"rewards": {"reward": 0}}}),
+                ("b", {"exception_info": {"exception_type": "RewardFileNotFoundError"}}),
+            ]
+            for number, (task, data) in enumerate(trials):
                 Path(job, f"t{number}").mkdir()
-                verifier = None if reward is None else {"rewards": {"reward": reward}}
-                Path(job, f"t{number}", "result.json").write_text(json.dumps({"task_name": task, "verifier_result": verifier}))
-            Path(job, "result.json").write_text(json.dumps({"stats": {"evals": {"e": {"pass_at_k": {"2": 0.9, "4": 0.9}}}}}))
-            summary = run.summarize_job(Path(job), ks=[2, 3, 5])
-        self.assertEqual(summary["pass_at_k"], {"2": 0.25, "3": 0.375})  # no 5: the tasks have 4 trials
+                Path(job, f"t{number}", "result.json").write_text(json.dumps({"task_name": task, **data}))
+            # Works even without job/result.json (e.g. an interrupted run with --pass-at-k).
+            default = run.summarize_job(Path(job), ks=[2, 3, 4, 5])
+            zero = run.summarize_job(Path(job), missing_reward_is_zero=True, ks=[2, 3, 4, 5])
+        # Default: b has only 3 scored attempts, so b is included in pass@2/3 and dropped from pass@4; no task has 5.
+        self.assertEqual(default["pass_at_k"], {"2": 0.25, "3": 0.375, "4": 1.0})
+        # missing_reward_is_zero: b's RewardFileNotFoundError scores 0, so b has 4 scored attempts -> pass@4=0.5.
+        self.assertEqual(zero["pass_at_k"], {"2": 0.25, "3": 0.375, "4": 0.5})
+        # Non-binary rewards produce no pass_at_k.
+        with tempfile.TemporaryDirectory() as cont_job:
+            for i in range(2):
+                Path(cont_job, f"t{i}").mkdir()
+                Path(cont_job, f"t{i}", "result.json").write_text(
+                    json.dumps({"task_name": "a", "verifier_result": {"rewards": {"reward": 0.5}}})
+                )
+            self.assertNotIn("pass_at_k", run.summarize_job(Path(cont_job), ks=[2]))
         self.assertEqual(run.parse_args(["--benchmark", "swe_bench", "--gold", "--out-dir", "o", "--sandbox", "docker",
                                          "--attempts", "4", "--pass-at-k", "2,3"]).pass_at_k, [2, 3])
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
