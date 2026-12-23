@@ -1,9 +1,13 @@
 import json
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from scripts.results.harbor_wandb_utils import create_model_evaluation_from_harbor_run
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _trial(task, reward=None, error=None, start="2026-10-27T09:00:00Z", end="2026-10-27T09:10:00Z"):
@@ -87,6 +91,89 @@ class HarborWandbTests(unittest.TestCase):
         self.assertTrue(by_task["py"]["is_correct"])
         self.assertIs(by_task["cpp"]["is_correct"], False)
         self.assertEqual(by_task["cpp"]["rewards"], {"reward": 0.0})
+
+    def test_infrastructure_failure_trials_are_unscored_samples(self):
+        """Trials in evaluation_errors are unscored even when Harbor's verifier wrote reward=0.0."""
+        with tempfile.TemporaryDirectory() as temporary:
+            work_dir = Path(temporary)
+            summary = {"benchmarks": {"swe_bench": {
+                "metrics": {"reward": 1.0}, "n_trials": 3, "n_scored": 1,
+                "evaluation_errors": [
+                    {"task": "b", "trial": "b__abc", "error": "ApiError: 503 Service Unavailable"},
+                    {"task": "c", "trial": "c__abc", "error": "ApiError: silent exit 0"},
+                ],
+            }}}
+            (work_dir / "summary.json").write_text(json.dumps(summary))
+            trials = [
+                _trial("a", 1.0),
+                _trial("b", 0.0, error="ApiError"),  # verifier graded 0.0 after API error
+                _trial("c", 0.0),                    # silent exit-0 API error (no exception_info)
+            ]
+            for i, trial in enumerate(trials):
+                path = work_dir / "jobs" / "swe_bench" / f"t{i}" / "result.json"
+                path.parent.mkdir(parents=True)
+                path.write_text(json.dumps(trial))
+
+            evaluation, _ = create_model_evaluation_from_harbor_run("m", work_dir)
+
+        by_task = {s.sample_data["task"]: s.sample_data for s in evaluation.tasks[0].samples}
+        self.assertIs(by_task["a"]["is_correct"], True)
+        for task in ("b", "c"):
+            self.assertIsNone(by_task[task]["is_correct"])
+            self.assertEqual(by_task[task]["rewards"], {})
+            self.assertNotIn("pass@1", by_task[task])
+        self.assertEqual(by_task["c"]["error"], "ApiError: silent exit 0")
+
+    def test_run_harbor_eval_skips_wandb_upload_on_incomplete_run(self):
+        """run_harbor_eval.sh uploads to W&B only when scripts.harbor.run exits 0."""
+        for run_exit, expect_upload in ((1, False), (0, True)):
+            with self.subTest(run_exit=run_exit), tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                out_dir = tmp_path / "out"
+                fake_venv = tmp_path / "venv"
+                (fake_venv / "bin").mkdir(parents=True)
+                invocations = tmp_path / "invocations.log"
+                fake_py = fake_venv / "bin" / "python"
+                fake_py.write_text(
+                    "#!/bin/bash\n"
+                    f"printf '%s\\n' \"$*\" >> '{invocations}'\n"
+                    "if [[ \"$*\" == *'scripts.harbor.run'* ]]; then\n"
+                    f"  mkdir -p '{out_dir}'\n"
+                    f"  printf '{{\"benchmarks\": {{}}}}' > '{out_dir}/summary.json'\n"
+                    f"  exit {run_exit}\n"
+                    "fi\n"
+                    "exit 0\n"
+                )
+                fake_py.chmod(0o755)
+                env = {
+                    **os.environ,
+                    "HARBOR_VENV": str(fake_venv),
+                    "WANDB_API_KEY": "test-key",
+                    "EVAL_SKIP_PREFLIGHT": "1",
+                    "EEE_AUTO_EXPORT": "0",
+                }
+                res = subprocess.run(
+                    [
+                        "bash",
+                        str(REPO_ROOT / "scripts/harbor/run_harbor_eval.sh"),
+                        "--benchmark", "swe_bench",
+                        "--model", "m",
+                        "--api-base-url", "http://127.0.0.1:8000/v1",
+                        "--sandbox", "docker",
+                        "--out-dir", str(out_dir),
+                    ],
+                    cwd=REPO_ROOT,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(res.returncode, run_exit, res.stderr)
+                logged = invocations.read_text()
+                if expect_upload:
+                    self.assertIn("scripts.results.update_wandb_harbor", logged)
+                else:
+                    self.assertNotIn("scripts.results.update_wandb_harbor", logged)
+                    self.assertIn("Skipping W&B upload", res.stderr)
 
 
 if __name__ == "__main__":
