@@ -15,35 +15,21 @@ and the container image (`containers/env_lmms_eval.toml`, a file on the store). 
 
 ## Run
 
-Serve the model, here Apertus 1.5 8B with the suite's launch block (4 data-parallel workers; at vLLM's default
-GPU memory fraction the image encoder runs out of memory, hence 0.6):
+Serve the model (e.g., via `scripts/direct_serving/job.sh --serve-only`, [how](../README.md#serving-only-evals-in-separate-jobs);
+for Apertus 1.5 8B on 4 data-parallel workers, set `--gpu-memory-utilization 0.6` so the image encoder does not OOM),
+wait for `<run folder>/logs/<job id>/endpoint_url`, then launch a benchmark (`HF_TOKEN` is required):
 
 ```bash
-python3.11 -m scripts.common.suites serve multimodal/full --setup apertus-1.5-8b --serve-only --submit
-```
-
-Wait for `<run folder>/logs/<job id>/endpoint_url` ([how](../README.md#serving-only-evals-in-separate-jobs)), then
-check the pipeline and run the benchmarks, one job each. `HF_TOKEN` is required.
-
-```bash
-TARGET_API_KEY=local python3.11 -m scripts.common.suites run multimodal/smoke \
-  --api-base-url "$URL" --model apertus-1.5-8b=apertus-1.5-8b --submit
-```
-
-```bash
-TARGET_API_KEY=local python3.11 -m scripts.common.suites run multimodal/full \
-  --api-base-url "$URL" --model apertus-1.5-8b=apertus-1.5-8b --submit
+TARGET_API_KEY=local sbatch scripts/lmms_eval/run_lmms_eval.sbatch \
+  --task mmstar --model <served name> --api-base-url "$URL" --limit 8 --no-wandb
 ```
 
 Any other endpoint works the same through `--api-base-url`, with the key chosen by URL
-([credentials](../README.md#credentials)). One benchmark by hand:
+([credentials](../README.md#credentials)). Multi-benchmark multimodal suites (`multimodal/full`, `multimodal/smoke`)
+live downstream in [`evals-svc`](https://github.com/swiss-ai/evals-svc/tree/main/app/resources/suites).
 
-```bash
-sbatch scripts/lmms_eval/run_lmms_eval.sbatch --task mmstar --model <served name> --api-base-url <url>
-```
-
-`suites serve` without `--serve-only`, and `suites evaluate`, do not run these rows yet: their eval jobs use the
-prebuilt image, which has no lmms-eval.
+Note: `scripts/direct_serving/job.sh` / `eval_job.py` use the prebuilt eval image, which does not include lmms-eval;
+launch `run_lmms_eval.sbatch` as its own Slurm job against a `--serve-only` server or deployed endpoint.
 
 ## Decoding
 
@@ -70,7 +56,7 @@ if a file is missing or any request got no answer. With `--model-id`, a run with
 ## Weights & Biases
 
 A run that succeeded is uploaded as the other frameworks upload theirs: to `apertus/e-p-t-pool` (`--wandb-entity`,
-`--wandb-project`; a suite's launches use the suite's project) whenever `WANDB_API_KEY` is set, unless
+`--wandb-project`) whenever `WANDB_API_KEY` is set, unless
 `--no-wandb` or `WANDB_MODE=disabled`. The W&B run is the model's (`--name`), and gets `<task>/<metric>` scores,
 checkpoint metadata and a table of up to five examples (question, target, answer), correct and incorrect ones
 where the task scores each example. The full samples stay in the run folder.

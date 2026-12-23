@@ -10,8 +10,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.common import suites
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RUNNER = REPO_ROOT / "scripts" / "lmms_eval" / "run_lmms_eval.sh"
 
@@ -157,26 +155,6 @@ class RunnerTests(unittest.TestCase):
                 self.assertNotEqual(done.returncode, 0)
                 self.assertIn(message, done.stderr)
         self.assertFalse((self.tmp / "argv.json").exists())
-
-
-class SuiteTests(unittest.TestCase):
-    def test_the_smoke_suite_is_the_full_one_with_a_limit(self):
-        smoke, full = suites.load("multimodal/smoke"), suites.load("multimodal/full")
-        self.assertEqual([b["task"] for b in full["benchmarks"]], ["mmstar", "mmmu_val", "chartqa"])
-        self.assertEqual([{**b, "flags": ["--limit", "8"]} for b in full["benchmarks"]], smoke["benchmarks"])
-        self.assertEqual(smoke["setups"], full["setups"])
-
-    def test_one_launch_per_benchmark_with_the_decoding_profile(self):
-        rows = suites.commands(suites.load("multimodal/full"), {"apertus-1.5-8b": "served"}, api_base_url="http://x/v1",
-                               artifacts_dir="/art")
-        self.assertEqual(len(rows), 3)
-        for row in rows:
-            argv = row["argv"]
-            self.assertIn("scripts/lmms_eval/run_lmms_eval.sbatch", argv)
-            for flag, value in (("--api-base-url", "http://x/v1"), ("--sampling-profile", "greedy"),
-                                ("--max-new-tokens", "16384"), ("--seed", "1234")):
-                self.assertEqual(argv[argv.index(flag) + 1], value)
-            self.assertEqual(argv[argv.index("--wandb-project") + 1], "multimodal")
 
 
 if __name__ == "__main__":

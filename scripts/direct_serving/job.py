@@ -54,7 +54,7 @@ from swiss_ai_model_launch.launchers import framework as ml_framework
 from swiss_ai_model_launch.launchers.launch_args import FRAMEWORK_PORT, LaunchArgs
 from swiss_ai_model_launch.launchers.topology import Topology
 
-from scripts.common import artifacts, suites
+from scripts.common import artifacts
 from scripts.direct_serving.eval_steps import (
     DEFAULT_MOUNTS,
     HEALTH_POLL_SECONDS,
@@ -291,20 +291,19 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Serve a model in a Slurm job, and run evals against it in the same job or only serve it.",
     )
-    parser.add_argument("--suite", help="A suite (e.g. apertus2/chonk/posttrain/sft): with --setup, how its model is served.")
-    parser.add_argument("--setup", help="The suite's setup (or helper) to serve. What the command line names wins over it.")
-    parser.add_argument("--model", help="Checkpoint directory or model path the server loads.")
-    parser.add_argument("--served-model-name", help="Name the server answers to (default: the setup's name, else the model's basename).")
-    parser.add_argument("--nodes", type=int, help="Nodes of one replica (default: the setup's, else 1).")
+    parser.add_argument("--model", required=True, help="Checkpoint directory or model path the server loads.")
+    parser.add_argument("--served-model-name", help="Name the server answers to (default: the model's basename).")
+    parser.add_argument("--nodes", type=int, default=1, help="Nodes of one replica (default 1).")
     parser.add_argument(
         "--replicas",
         type=int,
-        help="Servers of the model, each on --nodes nodes (default: the setup's, else 1). With more than one, "
+        default=1,
+        help="Servers of the model, each on --nodes nodes (default 1). With more than one, "
         "the evals reach them through router.py.",
     )
-    parser.add_argument("--environment", help="EDF of the serving image.")
+    parser.add_argument("--environment", required=True, help="EDF of the serving image.")
     parser.add_argument("--framework", default="vllm", help="Serving framework (default vllm).")
-    parser.add_argument("--framework-args", default="", help="Extra arguments for the serving command, after the setup's.")
+    parser.add_argument("--framework-args", default="", help="Extra arguments for the serving command.")
     parser.add_argument("--pre-launch-cmds", default="", help="A shell command every serving node runs before the server starts.")
     parser.add_argument(
         "--eval",
@@ -333,11 +332,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--parallel",
         type=int,
+        default=1,
         metavar="N",
-        help="Run up to N of the --eval commands at once against the server (default: the setup's launch.parallel, "
-        "else 1: one after another). They must not write to the same output directory.",
+        help="Run up to N of the --eval commands at once against the server (default 1: one after another). "
+        "They must not write to the same output directory.",
     )
-    parser.add_argument("--time", help="Time limit: the load plus every eval, or the serving (HH:MM:SS; default: the setup's, else 04:00:00).")
+    parser.add_argument("--time", default="04:00:00", help="Time limit: the load plus every eval, or the serving (HH:MM:SS; default 04:00:00).")
     parser.add_argument(
         "--ready-timeout",
         type=int,
@@ -348,50 +348,19 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _apply_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
-    """Fill what the command line left out from the suite's launch block, then the defaults."""
-    if bool(args.suite) != bool(args.setup):
-        parser.error("--suite and --setup go together")
-    args.suite_name, args.suite_artifacts_dir = "", None
-    if args.suite:
-        try:
-            suite = suites.load(args.suite)
-            launch = suites.launch_for(suite, args.setup)
-        except (ValueError, OSError) as error:
-            parser.error(str(error))
-        args.suite_name, args.suite_artifacts_dir = suite["name"], suite.get("artifacts_dir")
-        args.model = args.model or launch["model_path"]
-        args.environment = args.environment or launch["environment"]
-        args.nodes = args.nodes or launch["nodes"]
-        args.replicas = args.replicas or launch.get("replicas")
-        args.time = args.time or launch["time"]
-        args.parallel = args.parallel or launch.get("parallel")
-        args.served_model_name = args.served_model_name or suites.served_name(suite, args.setup)
-        args.framework_args = " ".join(filter(None, [launch["framework_args"], args.framework_args]))
-        exports = "; ".join(f"export {name}={shlex.quote(value)}" for name, value in launch.get("env", {}).items())
-        args.pre_launch_cmds = "; ".join(filter(None, [exports, launch["pre_launch_cmds"], args.pre_launch_cmds]))
-    if not (args.model and args.environment):
-        parser.error("--model and --environment are required without --suite and --setup")
-    args.nodes = args.nodes or 1
-    args.replicas = args.replicas or 1
-    args.time = args.time or "04:00:00"
-    args.parallel = args.parallel or 1
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
-    for flag, value in (("--parallel", args.parallel), ("--replicas", args.replicas)):
-        if value is not None and value < 1:
+    for flag, value in (("--nodes", args.nodes), ("--parallel", args.parallel), ("--replicas", args.replicas)):
+        if value < 1:
             parser.error(f"{flag} must be at least 1")
-    _apply_suite(args, parser)
     if args.serve_only == bool(args.evals or args.serial_evals):
         parser.error("give --serve-only, or at least one --eval or --serial-eval")
     args.pre_launch_cmds = "; ".join(filter(None, [RAY_TMPDIR_EXPORT, args.pre_launch_cmds]))
     user = getpass.getuser()
     served = args.served_model_name or os.path.basename(args.model.rstrip("/"))
     try:
-        root = artifacts.artifacts_dir(args.artifacts_dir or args.suite_artifacts_dir, below=args.suite_name)
+        root = artifacts.artifacts_dir(args.artifacts_dir)
         serve_id = artifacts.model_serve_id(served, args.model_serve_id)
     except ValueError as error:
         parser.error(str(error))

@@ -1,7 +1,6 @@
-"""Tests for schema-free checkpoint metadata parsing, persistence, W&B logging, launchers, and suites."""
+"""Tests for schema-free checkpoint metadata parsing, persistence, W&B logging, and launchers."""
 
 import argparse
-import io
 import json
 import os
 import shutil
@@ -9,12 +8,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
 from scripts.common import checkpoint_metadata as ckpt_meta
-from scripts.common import suites
 from scripts.results import (
     update_wandb_alignment,
     update_wandb_all_models,
@@ -690,78 +687,6 @@ class LaunchersCheckpointMetadataTest(unittest.TestCase):
                 upload_calls = [c for c in calls if uploader_mod in c]
                 self.assertEqual(len(upload_calls), 1, calls)
                 self.assertIn(f"--checkpoint-metadata {meta_file}", upload_calls[0])
-
-
-class SuitesCheckpointMetadataTest(unittest.TestCase):
-    def test_suites_commands_forwards_arbitrary_checkpoint_metadata_to_all_frameworks(self):
-        suite = {
-            "name": "meta-test",
-            "title": "Meta test",
-            "description": "Test forwarding checkpoint metadata",
-            "benchmarks": [
-                {"label": "LM", "task": "gsm8k", "framework": "lm_eval", "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": None}},
-                {"label": "Inspect", "task": "gpqa", "framework": "inspect", "repeats": {"n": 2, "via": "flag"}, "metric": {"label": "mean@2", "key": None}},
-                {"label": "Harbor", "task": "swe_bench", "framework": "harbor", "repeats": {"n": 1, "via": "task"}, "metric": {"label": "reward", "key": None}},
-                {"label": "EvalScope", "task": "live_code_bench", "framework": "evalscope", "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": None}},
-                {"label": "BFCL", "task": "bfcl_v4", "framework": "bfcl", "repeats": {"n": 1, "via": "task"}, "metric": {"label": "overall", "key": None}},
-                {"label": "Tau2", "task": "retail", "framework": "tau2", "repeats": {"n": 1, "via": "task"}, "metric": {"label": "pass^1", "key": None}},
-                {"label": "LMMS", "task": "mmstar", "framework": "lmms_eval", "repeats": {"n": 1, "via": "task"}, "metric": {"label": "acc", "key": None}},
-            ],
-            "setups": {
-                "m": {
-                    "sampling": "thinking",
-                    "flags": {fw: [] for fw in ("lm_eval", "inspect", "harbor", "evalscope", "bfcl", "tau2", "lmms_eval")},
-                }
-            },
-        }
-        metadata = {"optimizer_step": 1000, "epoch": 3, "learning_rate": 1e-5, "stage": "sft"}
-        with tempfile.TemporaryDirectory() as tmp:
-            rows = suites.commands(
-                suite,
-                {"m": "served-m"},
-                api_base_url="http://127.0.0.1:8000/v1",
-                artifacts_dir=tmp,
-                checkpoint_metadata=metadata,
-            )
-        self.assertEqual(len(rows), 7)
-        for row in rows:
-            argv = row["argv"]
-            self.assertIn("optimizer_step=1000", argv, row["framework"])
-            self.assertIn("epoch=3", argv)
-            self.assertIn("learning_rate=1e-05", argv)
-            self.assertIn("stage=sft", argv)
-            # For Inspect with repeats, metadata flags must come BEFORE "--".
-            if "--" in argv:
-                self.assertLess(argv.index("--meta"), argv.index("--"))
-
-    def test_suites_cli_run_with_file_and_meta_and_serve_only_rejection(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            meta_file = Path(tmp) / "meta.json"
-            meta_file.write_text(json.dumps({"samples_seen": 750000, "stage": "pretrain"}))
-            buf = io.StringIO()
-            with redirect_stdout(buf):
-                code = suites.main([
-                    "run", "multimodal/smoke",
-                    "--model", "apertus-1.5-8b=apertus-1.5-8b",
-                    "--api-base-url", "http://127.0.0.1:8000/v1",
-                    "--artifacts-dir", tmp,
-                    "--checkpoint-metadata", str(meta_file),
-                    "--meta", "epoch=2",
-                ])
-            self.assertEqual(code, 0)
-            self.assertIn("--meta samples_seen=750000", buf.getvalue())
-            self.assertIn("--meta epoch=2", buf.getvalue())
-            self.assertIn("--meta stage=pretrain", buf.getvalue())
-
-            # --serve-only must reject checkpoint metadata row options.
-            for flag_args in (["--meta", "epoch=2"], ["--checkpoint-metadata", str(meta_file)]):
-                code = suites.main([
-                    "serve", "multimodal/smoke",
-                    "--setup", "apertus-1.5-8b",
-                    "--serve-only",
-                    *flag_args,
-                ])
-                self.assertEqual(code, 1)
 
 
 if __name__ == "__main__":

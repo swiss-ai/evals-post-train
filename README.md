@@ -11,11 +11,12 @@ Evaluation infrastructure for LLMs on CSCS Alps (Clariden), with results in W&B.
 
 Multimodal benchmarks (MMStar, MMMU, ChartQA) run through lmms-eval against a served endpoint: [docs/lmms-eval.md](docs/lmms-eval.md).
 
-Results: [docs/results.md](docs/results.md) (W&B, tables, Every Eval Ever / Hugging Face exports). Every launcher takes the same sampling flags (`--temperature`, `--top-p`, `--top-k`, `--min-p`, `--repetition-penalty`) over one default policy: [docs/sampling.md](docs/sampling.md). The same goes for thinking and reasoning effort (`--enable-thinking`, `--no-enable-thinking`, `--reasoning-effort`): [docs/thinking.md](docs/thinking.md), and optional checkpoint metadata (`--meta key=value`, `--checkpoint-metadata <file>`): [docs/checkpoint-metadata.md](docs/checkpoint-metadata.md). A comparison's benchmarks, repeats and per-setup flags are written down in a suite file: [docs/suites.md](docs/suites.md). Its miniF2F (Lean) rows need a Lean server job of their own: [docs/kimina.md](docs/kimina.md).
+Results: [docs/results.md](docs/results.md) (W&B, tables, Every Eval Ever / Hugging Face exports). Every launcher takes the same sampling flags (`--temperature`, `--top-p`, `--top-k`, `--min-p`, `--repetition-penalty`) over one default policy: [docs/sampling.md](docs/sampling.md). The same goes for thinking and reasoning effort (`--enable-thinking`, `--no-enable-thinking`, `--reasoning-effort`): [docs/thinking.md](docs/thinking.md), and optional checkpoint metadata (`--meta key=value`, `--checkpoint-metadata <file>`): [docs/checkpoint-metadata.md](docs/checkpoint-metadata.md). Comparison suites and multi-benchmark orchestration live downstream in [evals-svc](https://github.com/swiss-ai/evals-svc/tree/main/app/resources/suites). miniF2F (Lean) runs need a Lean server job of their own: [docs/kimina.md](docs/kimina.md).
 
 ### How a run can be set up
 
-**Helpfulness diagnostics:** the [native suite](configs/suites/helpfulness.json)
+**Helpfulness diagnostics:** the helpfulness suite (now maintained in
+[evals-svc](https://github.com/swiss-ai/evals-svc/tree/main/app/resources/suites))
 uses existing harness benchmarks and four [Inspect tasks](docs/helpfulness.md).
 
 | Framework | Model | Runner runs on | Task containers |
@@ -99,13 +100,6 @@ scripts/evalscope/run_evalscope_eval.sh --benchmark swe_bench,swe_bench_pro --li
   --model <served model with tool calling> --api-base-url https://api.swissai.svc.cscs.ch/v1
 ```
 
-**Suites**: a whole comparison (every benchmark, for each model setup) from one suite file. Without `--submit` it only prints the launch commands ([docs/suites.md](docs/suites.md)).
-
-```bash
-python -m scripts.common.suites run apertus2/chonk/posttrain/sft --api-base-url https://api.swissai.svc.cscs.ch/v1 \
-  --helper-url <gpt-oss server, docs/custom-tau2.md> --judge-url <judge server, docs/suites.md> --model chonk-lc-16k-v0.2-sft-high=<served name> --limit 5 --no-wandb      # add --submit to launch
-```
-
 ### Launching the serving model
 
 A checkpoint that is not on the CSCS serving API: one command submits **one Slurm job** that serves it with vLLM and runs your eval commands against the server, which they find at `$EVAL_API_BASE_URL`. Run it on a Clariden login node, from this checkout. Qwen3-32B on one node, lm-eval GSM8K, 3 samples (lm-eval needs a Hugging Face name or path as `--tokenizer`, not the served name):
@@ -119,7 +113,7 @@ scripts/direct_serving/job.sh \
   --submit
 ```
 
-`--submit` prints the job id; without it the job script is printed. Logs: `<run folder>/logs/<job id>/`, printed at submission ([artifacts](docs/artifacts.md)). More examples (several evals in one job, a suite setup, Chonk on 20 nodes) and all options: [the direct route](#serving-the-model-in-the-eval-job-direct-route).
+`--submit` prints the job id; without it the job script is printed. Logs: `<run folder>/logs/<job id>/`, printed at submission ([artifacts](docs/artifacts.md)). More examples (several evals in one job, multiple replicas) and all options: [the direct route](#serving-the-model-in-the-eval-job-direct-route).
 
 ### Smoke-test options
 
@@ -131,7 +125,7 @@ The examples above are smoke tests, hence `--no-wandb`. Otherwise all four frame
 
 ## Serving only, evals in separate jobs
 
-Serve each model once, for as long as your evals need, then run the evals against it from other jobs: single benchmarks, or a whole suite from one job. Run everything on a Clariden login node, from this checkout.
+Serve each model once, for as long as your evals need, then run the evals against it from other jobs: single benchmarks, or multiple benchmarks from one eval job (`scripts/direct_serving/eval_job.py`). Run everything on a Clariden login node, from this checkout.
 
 **1. Launch the model**, one job per model, on as many nodes as you want (`--nodes` per server, `--replicas` servers behind one URL). The `normal` partition allows up to 12 h; 24 h needs a partition that does.
 
@@ -151,7 +145,7 @@ cat $LOGS/endpoint_url      # http://<node>:8080/v1 (port 8090 with replicas)
 URL=$(cat $LOGS/endpoint_url)
 ```
 
-**3. Launch the evals**, one command per benchmark, each submitting its own jobs (for many benchmarks use [one eval job](#a-whole-suite-against-several-models) instead). They need no GPU, but Clariden's partitions give every job a whole node. The server needs no key: `TARGET_API_KEY=local` (lm-eval: `OPENAI_API_KEY=local`) keeps your CSCS key from being sent to it.
+**3. Launch the evals**, one command per benchmark, each submitting its own jobs (for many benchmarks against one or more `--serve-only` servers, use [`scripts/direct_serving/eval_job.py`](docs/direct-serving.md#the-eval-job-one-node-for-several-servers) instead). They need no GPU, but Clariden's partitions give every job a whole node. The server needs no key: `TARGET_API_KEY=local` (lm-eval: `OPENAI_API_KEY=local`) keeps your CSCS key from being sent to it.
 
 ```bash
 OPENAI_API_KEY=local bash scripts/lm_eval_harness/launch_evaluations.sh single --task gsm8k_cot \
@@ -163,29 +157,17 @@ TARGET_API_KEY=local sbatch scripts/inspect_ai/run_inspect_eval.sbatch --task gs
 
 **4. Cancel the server** once the evals are done: `scancel $JOB`. It does not end by itself before its time limit.
 
-### A whole suite against several models
+### Evaluating several servers from one job
 
-Serve x models of a suite, then run its y benchmarks against all of them from **one** one-node eval job: x × y scores on the models' nodes plus one.
+Once you have one or more `--serve-only` jobs running, [`scripts/direct_serving/eval_job.py`](docs/direct-serving.md#the-eval-job-one-node-for-several-servers) runs their eval commands side by side from **one** one-node job:
 
 ```bash
-# python3.11: a Clariden login node's python3 is too old
-# 1. one serving job per model: checkpoint, nodes and server arguments come from the suite's setups
-#    (`suites show <suite>` lists them)
-python3.11 -m scripts.common.suites serve apertus2/chonk/posttrain/sft \
-  --setup chonk-lc-16k-v0.2-sft-high --setup chonk-lc-131k-v0.3-iter_0017903-high \
-  --serve-only --time 12:00:00 --submit      # 20 nodes each; prints the next command with the job ids
-
-# 2. one eval job for all of them (it starts once the servers have, and waits until they are ready).
-#    --cancel-servers is not in the printed command: add it, or the servers run until their time limit or scancel
-export HELPER_URL=<helper URL> JUDGE_URL=<judge URL>
-python3.11 -m scripts.common.suites evaluate apertus2/chonk/posttrain/sft \
-  --server chonk-lc-16k-v0.2-sft-high=<job id> --server chonk-lc-131k-v0.3-iter_0017903-high=<job id> \
-  --helper-url "$HELPER_URL" --judge-url "$JUDGE_URL" --cancel-servers --submit
+python3.11 -m scripts.direct_serving.eval_job \
+  --eval "$JOB" 'scripts/inspect_ai/run_inspect_eval.sh --task gsm8k --model qwen3-32b --api-base-url "$EVAL_API_BASE_URL" --limit 3 --no-wandb' \
+  --cancel-servers --submit
 ```
 
-The eval job runs the models side by side: against each, up to `--parallel` lm-eval and Inspect rows at once (default: the setups' `launch.parallel`), then BFCL, tau2 and Harbor rows one at a time. `--framework` and `--task` select rows, e.g. to rerun the ones that failed or did not fit into the job's time limit (`--time`, default 12 h); `--limit` and `--no-wandb` make a smoke run. A failed row does not stop the others. Each server gets the load one job would give it, but what the models share gets it once per model: the helper and judge models, and for suites with Harbor rows the sandboxes. The eval job takes its node only once **every** server job has started, so servers that start early wait for the last one. `--cancel-servers` cancels a model's server once all its rows have exited successfully. That is no check of the scores (Inspect exits successfully when a task errors, BFCL when requests failed), so without the flag the server stays for a rerun. In a suite with Harbor rows, `--one-harbor-model-at-a-time` runs them for one model at a time, so that the sandboxes see one model's concurrency, not the sum; those rows then take as many times longer. The tau2 rows need the gpt-oss-120b helper server ([how](docs/custom-tau2.md#the-user-and-judge-model-of-apertus2chonkposttrainsft)) and the judged rows the gemma judge server ([how](docs/suites.md#the-helper-and-judge-models)), one more `--serve-only` job each (`serve <suite> --setup judge --setup helper --serve-only --submit`). How long the whole suite takes, and how many models one eval node can drive, has not been measured.
-
-An eval job still queued or running when the server ends fails, so give the server enough time for the queue too. The server has no authentication: anyone who reaches its node on the cluster network can use it.
+For multi-benchmark comparison suites across models (including helper/judge servers), use [evals-svc](https://github.com/swiss-ai/evals-svc/tree/main/app/resources/suites).
 
 ---
 
@@ -202,7 +184,6 @@ sbatch                       scripts/direct_serving/job.py
 - **Server**: started by model-launch's job script with OpenTela, metrics and telemetry off, so nothing registers on the serving gateway and its 503s and rate limits never reach a run.
 - **Evals**: launcher commands of any of the four frameworks (`--eval`, repeatable), run in order once `/health` answers, in the [prebuilt eval image](docs/lm-eval-harness.md#prebuilt-evaluation-image-no-installs-at-run-time). They find the server's URL in `$EVAL_API_BASE_URL`. The model loads once for all of them.
 - **End**: status 1 if the server died or any command failed; a failed command does not stop the next one.
-- **Suite**: a setup's `launch` block (checkpoint, serving EDF, nodes, time, parallelism) and `serving` arguments are read by `--suite` and `--setup` ([docs/suites.md](docs/suites.md)).
 
 Run it from this checkout (on storage the compute nodes see) on a Clariden login node, with `scripts/direct_serving/job.sh` (it builds its own pinned venv: nothing to install by hand). `--submit` submits and prints the job id; without it the job script is printed. Logs are in `<run folder>/logs/<job id>/` ([artifacts](docs/artifacts.md)): `log.out` for the commands, `replica_0.out`/`.err` for the server.
 
@@ -218,16 +199,7 @@ scripts/direct_serving/job.sh \
   --submit
 ```
 
-**A suite setup**: Chonk (`apertus2/chonk/posttrain/sft`, setup `chonk-lc-16k-v0.2-sft-high`) on 20 one-node replicas; the setup supplies checkpoint, EDF, nodes, 24 h (`--time` overrides) and the Apertus 2 serving arguments. The server's image lacks the `apertus-common` vLLM plugin, so it is installed via `--pre-launch-cmds` (commit pinned in `requirements/apertus2.txt`, [details](docs/thinking.md#apertus-2-on-v1chatcompletions-temporary)).
-
-```bash
-scripts/direct_serving/job.sh --suite apertus2/chonk/posttrain/sft --setup chonk-lc-16k-v0.2-sft-high --time 01:00:00 \
-  --pre-launch-cmds "pip install -q --no-deps --force-reinstall --ignore-requires-python 'git+https://github.com/swiss-ai/apertus-common.git@<pin of requirements/apertus2.txt>'" \
-  --eval 'scripts/inspect_ai/run_inspect_eval.sh --task gsm8k --model chonk-lc-16k-v0.2-sft-high --api-base-url "$EVAL_API_BASE_URL" --limit 5 --no-wandb' \
-  --submit
-```
-
-Slurm options (`--partition`, `--qos`, `--account`, `--reservation`), the eval image and everything else: [docs/direct-serving.md](docs/direct-serving.md).
+Slurm options (`--partition`, `--qos`, `--account`, `--reservation`), multi-replica serving, the eval image and everything else: [docs/direct-serving.md](docs/direct-serving.md).
 
 ---
 
@@ -276,11 +248,11 @@ evals-post-train/
 │   ├── lmms_eval/         # run_lmms_eval.sh/.sbatch: multimodal benchmarks against an endpoint, check_run.py (did it really succeed)
 │   ├── custom/            # run_bfcl.sh, run_tau2_bench.sh, run_automation_bench.sh (+ .sbatch) and run_gdpval.sh: standalone upstream runners, docs/custom-*.md
 │   ├── megatron_convert/  # convert_megatron_checkpoint.sbatch: a Megatron checkpoint to an HF one
-│   ├── common/            # suites/ (suite files: `plan`, `flags`, `run`; schema, flags, runners and cli modules), sampling.py, thinking.py and checkpoint_metadata.py (shared sampling, thinking and checkpoint metadata), k8s_sandbox.py (task containers as pods: Harbor, EvalScope), opensandbox_sandbox.py (as Kata microVMs: EvalScope; Harbor's cleanup), dockerfile_replay.py (Dockerfiles replayed where images can't be built: Harbor, Inspect), wandb.sh (the W&B upload rule), lock_requirements.sh and locked_venv.sh (dependency locks)
+│   ├── common/            # sampling.py, thinking.py and checkpoint_metadata.py (shared sampling, thinking and checkpoint metadata), k8s_sandbox.py (task containers as pods: Harbor, EvalScope), opensandbox_sandbox.py (as Kata microVMs: EvalScope; Harbor's cleanup), dockerfile_replay.py (Dockerfiles replayed where images can't be built: Harbor, Inspect), wandb.sh (the W&B upload rule), lock_requirements.sh and locked_venv.sh (dependency locks)
 │   └── results/           # W&B upload, tables, exports
-├── configs/               # sampling_defaults.json, agent_allowlists.json, suites/ (comparison definitions), export mappings
+├── configs/               # sampling_defaults.json, agent_allowlists.json, export mappings
 ├── containers/            # Enroot/Pyxis configs (serving images, env_vllm_apertus2.toml for Apertus 2) and the prebuilt evaluation image (Dockerfile.eval)
 ├── requirements/          # Dependencies per framework environment: .txt (edited) and .lock (generated; see CONTRIBUTING.md for what installs which)
-├── docs/                  # One doc per framework, plus direct-serving.md, results.md, sampling.md, thinking.md, checkpoint-metadata.md, suites.md, kimina.md, artifacts.md and repeated_sampling.md
+├── docs/                  # One doc per framework, plus direct-serving.md, results.md, sampling.md, thinking.md, checkpoint-metadata.md, kimina.md, artifacts.md and repeated_sampling.md
 └── tests/
 ```

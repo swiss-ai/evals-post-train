@@ -233,7 +233,7 @@ echo "rc=$?"
 
     def test_the_job_needs_an_eval_or_a_serial_eval(self) -> None:
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-            job.main(["--suite", "apertus2/chonk/posttrain/sft", "--setup", "chonk-lc-16k-v0.2-sft-high"])
+            job.main(["--model", "/store/m", "--environment", _env_file(self)])
 
     def test_serving_publishes_the_url_and_fails_once_the_server_dies(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -252,7 +252,7 @@ sleep() {{ :; }}
 
     def test_parallel_must_be_at_least_one(self) -> None:
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-            job.main(["--suite", "apertus2/chonk/posttrain/sft", "--setup", "chonk-lc-16k-v0.2-sft-high", "--eval", "x", "--parallel", "0"])
+            job.main(["--model", "/store/m", "--environment", _env_file(self), "--eval", "x", "--parallel", "0"])
 
     def test_endpoint_key_is_a_placeholder_that_never_replaces_a_key_that_is_set(self) -> None:
         script = _render(self, ["echo hi"])
@@ -666,43 +666,33 @@ class MainTests(unittest.TestCase):
             self.assertEqual(job.main(argv), 0)
         return stdout.getvalue()
 
-    def _suite_argv(self, *extra: str) -> list[str]:
-        return [
-            "--suite", "apertus2/chonk/posttrain/sft", "--setup", "chonk-lc-16k-v0.2-sft-high", "--account", "infra01",
-            "--eval-image-commit", "abc123", "--eval", "echo hi", *extra,
-        ]  # fmt: skip
+    def _argv(self, *extra: str) -> list[str]:
+        return ["--model", "/store/m", "--environment", _env_file(self), "--account", "infra01", *extra]
 
-    def test_parallel_defaults_to_the_setups_launch_block_and_the_command_line_wins(self) -> None:
-        self.assertIn("run_all 4 1 ", self._render_main(self._suite_argv()))  # chonk-lc-16k-v0.2-sft-high: launch.parallel 4
-        self.assertIn("run_all 2 1 ", self._render_main(self._suite_argv("--parallel", "2")))
+    def _eval_argv(self, *extra: str) -> list[str]:
+        return self._argv("--eval-image-commit", "abc123", "--eval", "echo hi", *extra)
 
-    def test_suite_setup_fills_in_what_the_command_line_leaves_out(self) -> None:
-        script = self._render_main(self._suite_argv("--framework-args", "--max-num-seqs 16"))
-
-        self.assertIn("--model /capstor/store/cscs/swissai/infra01/hf-checkpoints/swiss-ai/chonk-lc-16k-v0.2-sft ", script)
-        self.assertIn("--served-model-name chonk-lc-16k-v0.2-sft-high ", script)
-        self.assertIn("#SBATCH --nodes=20\n", script)
-        self.assertIn("#SBATCH --time=24:00:00\n", script)
-        self.assertIn("--tool-call-parser apertus2 --max-num-seqs 16", script)  # the setup's, then the command line's
+    def test_parallel_defaults_to_one_and_can_be_overridden(self) -> None:
+        self.assertIn("run_all 1 1 ", self._render_main(self._eval_argv()))
+        self.assertIn("run_all 2 1 ", self._render_main(self._eval_argv("--parallel", "2")))
 
     def test_serve_only_runs_no_eval_and_takes_none(self) -> None:
-        script = self._render_main(["--suite", "apertus2/chonk/posttrain/sft", "--setup", "chonk-lc-16k-v0.2-sft-high",
-                                    "--account", "infra01", "--eval-image-commit", "abc123", "--serve-only"])
+        script = self._render_main(self._argv("--replicas", "2", "--eval-image-commit", "abc123", "--serve-only"))
 
         self.assertNotIn("run_all", script)
-        self.assertIn('url="http://${nodes[0]}:8090/v1"', script)  # the router's port: the setup has 20 replicas
+        self.assertIn('url="http://${nodes[0]}:8090/v1"', script)  # the router's port with >1 replicas
         self.assertLess(script.index("until ready"), script.index('> "logs/${SLURM_JOB_ID}/endpoint_url"'))
         self.assertEqual(subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True).returncode, 0)
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-            job.main(self._suite_argv("--serve-only"))
+            job.main(self._eval_argv("--serve-only"))
 
-    def test_the_suites_artifacts_dir_is_mounted_in_the_eval_image(self) -> None:
+    def test_artifacts_dir_is_mounted_in_the_eval_image(self) -> None:
         # Outside a mount the container writes to its own disk, and the results are gone when the job ends.
-        root = job.suites.load("apertus2/chonk/posttrain/sft")["artifacts_dir"]
-        script = self._render_main(self._suite_argv())
+        root = "/capstor/store/cscs/swissai/infra01/evals/my-run"
+        script = self._render_main(self._eval_argv("--artifacts-dir", root, "--served-model-name", "my-model"))
         self.assertIn(f'"{root}"', script)
         # An eval command that names no folder writes into the serving job's.
-        self.assertIn(f"export ARTIFACTS_DIR={root}\nexport MODEL_SERVE_ID=chonk-lc-16k-v0.2-sft-high\n", script)
+        self.assertIn(f"export ARTIFACTS_DIR={root}\nexport MODEL_SERVE_ID=my-model\n", script)
 
     def test_submitting_runs_the_job_from_the_run_folder_and_keeps_its_script_with_its_logs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -713,62 +703,43 @@ class MainTests(unittest.TestCase):
                 patch.object(eval_steps, "image_published", return_value=True),
                 patch.object(eval_steps.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "42\n")) as run,
             ):
-                argv = self._suite_argv("--artifacts-dir", f"{tmp}/art", "--served-model-name", "swiss-ai/m", "--submit")
+                argv = self._eval_argv("--artifacts-dir", f"{tmp}/art", "--served-model-name", "swiss-ai/m", "--submit")
                 self.assertEqual(job.main(argv), 0)
             self.assertEqual(stdout.getvalue(), "42\n")  # a caller reads the job id
             self.assertEqual(run.call_args.args[0][:4], ["sbatch", "--parsable", "--chdir", str(run_dir)])
             self.assertIn("#SBATCH --output=logs/%j/log.out", (run_dir / "logs" / "42" / "job.sh").read_text())
 
-    def test_the_command_line_wins_over_the_suite(self) -> None:
-        script = self._render_main(self._suite_argv("--nodes", "3", "--replicas", "1", "--time", "01:00:00", "--served-model-name", "m"))
+    def test_cli_serving_options_flow_into_the_script(self) -> None:
+        script = self._render_main(self._eval_argv("--nodes", "3", "--replicas", "1", "--time", "01:00:00",
+                                                   "--served-model-name", "m", "--framework-args", "--max-num-seqs 16"))
 
         self.assertIn("#SBATCH --nodes=3\n", script)
         self.assertIn("#SBATCH --time=01:00:00\n", script)
         self.assertIn("--served-model-name m ", script)
+        self.assertIn("--max-num-seqs 16", script)
 
     def test_pre_launch_cmds_reach_the_serving_nodes(self) -> None:
-        script = self._render_main(self._suite_argv("--pre-launch-cmds", "echo prepare-the-node"))
+        script = self._render_main(self._eval_argv("--pre-launch-cmds", "echo prepare-the-node"))
 
         self.assertIn("echo prepare-the-node", script)
 
-    def test_a_setups_install_is_run_on_the_serving_nodes_before_the_users_commands(self) -> None:
-        script = self._render_main(self._suite_argv("--pre-launch-cmds", "echo prepare-the-node"))
-
-        install = "pip install -q --no-deps --force-reinstall --ignore-requires-python 'apertus-common @ git+"
-        self.assertIn(install, script)
-        self.assertLess(script.index(install), script.index("echo prepare-the-node"))
-
     def test_every_serving_node_gets_a_ray_temp_dir_of_its_own_job(self) -> None:
         ray = ("--nodes", "2", "--replicas", "1", "--framework-args", "--data-parallel-backend ray")
-        script = self._render_main(self._suite_argv(*ray, "--pre-launch-cmds", "echo prepare-the-node"))
+        script = self._render_main(self._eval_argv(*ray, "--pre-launch-cmds", "echo prepare-the-node"))
 
         # head and follower script, ahead of the user's commands (which may override it)
         self.assertEqual(script.count("export RAY_TMPDIR=/tmp/ray-${SLURM_JOB_ID}; "), 2)
         self.assertLess(script.index("export RAY_TMPDIR="), script.index("echo prepare-the-node"))
 
-    def test_a_setups_env_is_exported_before_the_users_pre_launch_cmds(self) -> None:
-        argv = ["--suite", "apertus2/chonk/posttrain/sft", "--setup", "chonk-lc-16k-v0.2-sft-high", "--account", "infra01",
-                "--eval-image-commit", "abc123", "--eval", "echo hi", "--pre-launch-cmds", "echo prepare-the-node"]  # fmt: skip
-        script = self._render_main(argv)
-
-        # env first, then the setup's install, then the user's own commands
-        self.assertIn("export VLLM_ALLOW_LONG_MAX_MODEL_LEN=1; pip install -q --no-deps", script)
-        self.assertIn("; echo prepare-the-node", script)
-        self.assertIn("--max-model-len 262144", script)
-
-    def test_suite_and_setup_go_together_and_a_model_is_needed_without_them(self) -> None:
+    def test_model_and_environment_are_required(self) -> None:
         for argv in (
-            ["--suite", "apertus2/chonk/posttrain/sft", "--eval", "x"],
-            ["--setup", "chonk-lc-16k-v0.2-sft-high", "--eval", "x"],
-            ["--suite", "apertus2/chonk/posttrain/sft", "--setup", "apertus-1.5-8b-thinking", "--eval", "x"],  # no launch block
             ["--eval", "x"],
+            ["--model", "/store/m", "--eval", "x"],
+            ["--environment", _env_file(self), "--eval", "x"],
         ):
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit):
                     job.main(argv)
-
-    def _argv(self, *extra: str) -> list[str]:
-        return ["--model", "/store/m", "--environment", _env_file(self), "--account", "infra01", *extra]
 
     def test_prints_the_script_without_submitting(self) -> None:
         argv = self._argv("--eval-image-commit", "abc123", "--eval", "echo hi", "--mount", "/extra")

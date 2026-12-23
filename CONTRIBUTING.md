@@ -3,7 +3,7 @@
 ## Principles
 
 - **Stand-alone:** no coupling to a downstream consumer.
-- **Generic:** no model-specific fixes in shared code (launchers, probes, checks, scripts): no detection keyed on a model name, and no loosening of a shared check because one model trips it. A model that does not fit the generic mechanism gets an existing per-run flag in its suite setup (`flags`, `launch` in `configs/suites/`; e.g. Nemotron's `--no-bos`), or the generic workaround documented.
+- **Generic:** no model-specific fixes in shared code (launchers, probes, checks, scripts): no detection keyed on a model name, and no loosening of a shared check because one model trips it. A model that does not fit the generic mechanism gets an existing per-run flag (e.g. Nemotron's `--no-bos`, configured downstream in `evals-svc` suite setups), or the generic workaround documented.
 - **Simple:** one code path over extra modes; small PRs.
 - **Pinned:** pin what you add (datasets, harness commits, packages) so runs can be repeated.
 
@@ -31,7 +31,7 @@ Run `bash -n` on edited shell scripts; they must work on macOS bash 3.2 (`${ARR[
 
 EvalScope covers SWE-bench Verified and Pro and LiveCodeBench. Results are uploaded by the framework's existing W&B uploader.
 
-**lm-evaluation-harness:** add the task to a [suite](docs/suites.md) under `configs/suites/` (or your task list and `*_main_table.txt`). A task missing from [swiss-ai/lm-evaluation-harness](https://github.com/swiss-ai/lm-evaluation-harness) goes there first (declare `repeat_support:` in its YAML if it will run with `--repeats`), then bump the commit in `requirements/lm-eval-harness.txt` and add an entry to `configs/eval_export/task_mappings.json` when it needs custom dataset or metric metadata for EEE export. Details: [Adding a New Task](docs/lm-eval-harness.md#adding-a-new-task).
+**lm-evaluation-harness:** add the task to your task list (`*_main_table.txt`) or to a comparison suite downstream in [`evals-svc`](https://github.com/swiss-ai/evals-svc/tree/main/app/resources/suites). A task missing from [swiss-ai/lm-evaluation-harness](https://github.com/swiss-ai/lm-evaluation-harness) goes there first (declare `repeat_support:` in its YAML if it will run with `--repeats`), then bump the commit in `requirements/lm-eval-harness.txt` and add an entry to `configs/eval_export/task_mappings.json` when it needs custom dataset or metric metadata for EEE export. Details: [Adding a New Task](docs/lm-eval-harness.md#adding-a-new-task).
 
 **Inspect AI:** a task in [inspect_evals](https://github.com/UKGovernmentBEIS/inspect_evals) needs no code (`--task <name>`); add an example to [docs/inspect-ai.md](docs/inspect-ai.md). Otherwise write a `@task` file under `scripts/inspect_ai/tasks/`, run it by path (`--task path/to/task.py`), and test it. `scripts/inspect_ai/tasks/aa_lcr.py` and its `tests/test_aa_lcr.py` are an example with a judge.
 

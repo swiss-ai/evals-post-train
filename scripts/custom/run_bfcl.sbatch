@@ -13,7 +13,7 @@
 # run_bfcl.sbatch - SLURM wrapper for scripts/custom/run_bfcl.sh on Clariden.
 #
 # A CPU-only job: BFCL's multi-turn loop and checkers run here and call the model under test at
-# --api-base-url (a served model, e.g. the one the suite's launch block starts). No container:
+# --api-base-url (a served model, e.g. started with scripts/direct_serving/job.sh). No container:
 # run_bfcl.sh builds its locked venv into the cache (or uses BFCL_VENV in the prebuilt image).
 #
 # Usage:

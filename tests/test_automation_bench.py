@@ -9,7 +9,6 @@ from unittest import mock
 
 from scripts.common import checkpoint_metadata as ckpt_meta
 from scripts.common import sampling
-from scripts.common.suites import RUNNERS, commands, validate
 from scripts.custom.automation_bench_summary import main as summary_main, summarize_results
 from scripts.results import update_wandb_automation_bench
 from scripts.results.automation_bench_wandb_utils import create_model_evaluation_from_automation_bench_run
@@ -198,42 +197,6 @@ class AutomationBenchIntegrationTests(unittest.TestCase):
             sampling.resolve("automation_bench", config=config, reasoning_effort="high"),
             {"temperature": 0.6, "top_p": 0.95},
         )
-
-    def test_suite_runner_generates_sbatch_command(self):
-        self.assertIn("automation_bench", RUNNERS)
-        suite = validate(
-            {
-                "name": "ab-smoke",
-                "title": "AutomationBench smoke",
-                "description": "Smoke test suite",
-                "setups": {
-                    "m": {
-                        "sampling": "thinking",
-                        "reasoning_effort": "high",
-                        "flags": {"automation_bench": ["--toolset", "api"]},
-                    }
-                },
-                "benchmarks": [
-                    {
-                        "label": "AutomationBench",
-                        "framework": "automation_bench",
-                        "task": "all",
-                        "repeats": {"n": 1, "via": "task"},
-                        "metric": {"label": "pass_rate", "key": "automation_bench/pass_rate"},
-                    }
-                ],
-            }
-        )
-        rows = commands(suite, {"m": "served-m"}, api_base_url="http://localhost:8000/v1", limit=2, no_wandb=True)
-        self.assertEqual(len(rows), 1)
-        argv = rows[0]["argv"]
-        self.assertIn("scripts/custom/run_automation_bench.sbatch", argv)
-        self.assertIn("--domains", argv)
-        self.assertIn("all", argv)
-        self.assertIn("--reasoning-effort", argv)
-        self.assertIn("high", argv)
-        self.assertIn("--sampling-profile", argv)
-        self.assertIn("thinking", argv)
 
     def test_launcher_help_and_validation(self):
         help_run = subprocess.run(

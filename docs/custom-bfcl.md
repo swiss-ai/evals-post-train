@@ -40,6 +40,6 @@ A sample whose generation fails is scored wrong and stays in the denominator (bf
 
 Those runs were not made with this runner, so the counts are what to expect, not measured here.
 
-## In suites
+## Slurm & W&B
 
-`bfcl_v3` and `bfcl_v4` rows of a suite (`"framework": "bfcl"`) launch `scripts/custom/run_bfcl.sbatch`, a CPU job that calls the served model: see [suites](suites.md). `run_bfcl.sh` uploads `summary.json` to W&B (`--wandb-entity`, `--wandb-project`, `--no-wandb`): one task, `bfcl_v3` or `bfcl_v4`, with `overall` (v3), the groups, every category's accuracy and `n_samples`; `scripts/results/update_wandb_bfcl.py` does it from the venv, which has `wandb` for that.
+In a Slurm job, `sbatch scripts/custom/run_bfcl.sbatch --version v3|v4 ...` runs a CPU job that calls the served model. `run_bfcl.sh` uploads `summary.json` to W&B (`--wandb-entity`, `--wandb-project`, `--no-wandb`): one task, `bfcl_v3` or `bfcl_v4`, with `overall` (v3), the groups, every category's accuracy and `n_samples`; `scripts/results/update_wandb_bfcl.py` does it from the venv, which has `wandb` for that.

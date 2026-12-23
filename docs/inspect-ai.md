@@ -11,7 +11,8 @@ Results are uploaded to W&B whenever a W&B key is available (see [W&B upload](#w
 [Helpfulness diagnostics](helpfulness.md) adds EQ-Bench 3, WildBench v2, ELEPHANT
 social attributes and a custom factual-profile invariance task here. AlpacaEval,
 Arena-Hard v2, MT-Bench and biography likelihood tasks stay in the native harness;
-`configs/suites/helpfulness.json` routes all eight families through existing launchers.
+the `helpfulness` suite in [`evals-svc`](https://github.com/swiss-ai/evals-svc/tree/main/app/resources/suites)
+routes all eight families through existing launchers.
 
 Run it directly (e.g. on a login node) or as a SLURM job via `scripts/inspect_ai/run_inspect_eval.sbatch`, which forwards all arguments to `run_inspect_eval.sh` inside the same container as the other backends, but requests CPU-only resources, since these benchmarks evaluate an already-running served endpoint:
 
@@ -34,13 +35,13 @@ pip install -r requirements/inspect-runtime.lock
 scripts/inspect_ai/run_inspect_eval.sh --task gsm8k --model Qwen/Qwen3-8B --api-base-url http://nid001234:8000
 
 # PubMedQA (inspect_evals/pubmedqa, no judge needed): the 500 test questions, yes/no/maybe from
-# an abstract. The Chonk SFT suite runs it with 4 epochs:
+# an abstract (e.g. 4 epochs):
 scripts/inspect_ai/run_inspect_eval.sh --task pubmedqa \
     --model Qwen/Qwen3-8B --api-base-url http://nid001234:8000 -- --epochs 4
 
 # MedXpertQA, Text (scripts/inspect_ai/tasks/medxpertqa.py, no judge needed): the authors' two-turn
 # prompts, answer parsing and questions, at the commit in requirements/medxpertqa-upstream.commit.
-# Their runs use temperature 0 (--temperature 0); the Chonk SFT suite keeps its own sampling, 4 epochs:
+# Their runs use temperature 0 (--temperature 0); with model-default sampling and 4 epochs:
 scripts/inspect_ai/run_inspect_eval.sh --task scripts/inspect_ai/tasks/medxpertqa.py \
     --model Qwen/Qwen3-8B --api-base-url http://nid001234:8000 -- --epochs 4
 
@@ -355,7 +356,7 @@ scripts/inspect_ai/run_inspect_eval.sh --task scicode --sandbox opensandbox \
 
 The GDPval-AA v2 runner is a standalone script rather than an Inspect AI task: it does not go through `run_inspect_eval.sh` or `inspect_evals`. The `inspect_evals` port of GDPval above is an independent, narrower implementation, not the same code, and does not necessarily match Artificial Analysis's real protocol values. tau2-bench has its own runner, [custom tau2](custom-tau2.md). Terminal-Bench with Artificial Analysis's protocol runs through the [Harbor runner](harbor.md): `--benchmark terminal_bench_2_1 --attempts 3` (or `terminal_bench_4` / `terminal_bench_science` for AAII v5.0).
 
-The script runs from its own locked venv (`requirements/gdpval-runtime.lock`): the prebuilt image's (`containers/Dockerfile.eval`, `EVAL_PREBUILT_ENV=1`), which installs nothing, or elsewhere the lock's cached venv (`scripts/common/locked_venv.sh`, as `run_inspect_eval.sh` does). It takes `--model`/`--api-base-url` like `run_inspect_eval.sh` (falling back to `CSCS_SERVING_API` for the serving key), bakes in Artificial Analysis's protocol defaults, and writes results to `--out-dir` (or `<run folder>/results/gdpval/<job id>` when run via `scripts/custom/run_gdpval.sbatch` / `--artifacts-dir`, else a temp dir under `/tmp`). It is also registered as the `gdpval` framework in [suites](suites.md) (used in `configs/suites/aaii/v5.json`). See its `--help` for all options.
+The script runs from its own locked venv (`requirements/gdpval-runtime.lock`): the prebuilt image's (`containers/Dockerfile.eval`, `EVAL_PREBUILT_ENV=1`), which installs nothing, or elsewhere the lock's cached venv (`scripts/common/locked_venv.sh`, as `run_inspect_eval.sh` does). It takes `--model`/`--api-base-url` like `run_inspect_eval.sh` (falling back to `CSCS_SERVING_API` for the serving key), bakes in Artificial Analysis's protocol defaults, and writes results to `--out-dir` (or `<run folder>/results/gdpval/<job id>` when run via `scripts/custom/run_gdpval.sbatch` / `--artifacts-dir`, else a temp dir under `/tmp`). See its `--help` for all options.
 
 Pairwise grading supports either a self-hosted / OpenAI-compatible judge (`--judge-base-url <url> --judge-model <model>`, using `GDPVAL_JUDGE_API_KEY`/`JUDGE_API_KEY`, CSCS gateway keys when targeting CSCS, or `"local"` for local servers without leaking `CSCS_SERVING_API`; inline reasoning tags are stripped before parsing the verdict) or the 3-provider cloud panel (`GDPVAL_JUDGE_{OPENAI,GOOGLE,ANTHROPIC}_API_KEY`). Without either (or with `--no-grade`), deliverables are still generated and written.
 
