@@ -531,6 +531,102 @@ class HarborCommandTest(unittest.TestCase):
                 self.assertEqual(cfg["custom_providers"][0]["base_url"], "http://127.0.0.1:8000/v1")
                 self.assertEqual(cfg["custom_providers"][0]["api_mode"], "chat_completions")
 
+    def test_hermes_agent_throttles_and_retries_install(self):
+        import importlib
+        import logging
+        import sys
+        import types
+
+        def load_hermes_module():
+            if HAS_HARBOR:
+                from scripts.harbor import hermes_agent
+                return hermes_agent
+            fake_base = types.ModuleType("harbor.environments.base")
+            fake_base.BaseEnvironment = object
+            fake_hermes = types.ModuleType("harbor.agents.installed.hermes")
+
+            class _FakeHermes:
+                def __init__(self, version=None):
+                    self._version = version
+                    self.logger = logging.getLogger("test.hermes")
+
+                async def ensure_system_dependencies(self, environment, deps):
+                    return None
+
+                async def exec_as_agent(self, environment, command):
+                    return None
+
+            fake_hermes.Hermes = _FakeHermes
+            stubs = {
+                "harbor": types.ModuleType("harbor"),
+                "harbor.agents": types.ModuleType("harbor.agents"),
+                "harbor.agents.installed": types.ModuleType("harbor.agents.installed"),
+                "harbor.agents.installed.hermes": fake_hermes,
+                "harbor.environments": types.ModuleType("harbor.environments"),
+                "harbor.environments.base": fake_base,
+            }
+            with mock.patch.dict(sys.modules, stubs):
+                sys.modules.pop("scripts.harbor.hermes_agent", None)
+                mod = importlib.import_module("scripts.harbor.hermes_agent")
+                sys.modules.pop("scripts.harbor.hermes_agent", None)
+                return mod
+
+        mod = load_hermes_module()
+        self.assertEqual(mod.HermesAgent.DEFAULT_SETUP_TIMEOUT_SEC, 2400.0)
+
+        def make_agent():
+            if HAS_HARBOR:
+                return mod.HermesAgent(logs_dir=Path(tempfile.gettempdir()), model_name="openai/org/m", version="v1.0.4")
+            return mod.HermesAgent(version="v1.0.4")
+
+        # Concurrent installs are capped by HERMES_INSTALL_CONCURRENCY.
+        async def run_capped():
+            active = peak = 0
+
+            async def fake_exec(environment, command):
+                nonlocal active, peak
+                self.assertIn("GIT_TERMINAL_PROMPT=0", command)
+                self.assertIn("--retry 5", command)
+                active += 1
+                peak = max(peak, active)
+                await asyncio.sleep(0.02)
+                active -= 1
+
+            agents = [make_agent() for _ in range(10)]
+            for a in agents:
+                a.ensure_system_dependencies = mock.AsyncMock()
+                a.exec_as_agent = fake_exec
+            await asyncio.gather(*(a.install(mock.Mock()) for a in agents))
+            return peak
+
+        with mock.patch.dict(os.environ, {mod.INSTALL_CONCURRENCY_ENV: "3"}):
+            self.assertEqual(asyncio.run(run_capped()), 3)
+
+        # HERMES_INSTALL_CONCURRENCY=0 disables the cap.
+        with mock.patch.dict(os.environ, {mod.INSTALL_CONCURRENCY_ENV: "0"}):
+            self.assertEqual(asyncio.run(run_capped()), 10)
+
+        # Transient failures retry up to INSTALL_ATTEMPTS and succeed; persistent failures raise.
+        async def run_retry(fail_times):
+            calls = 0
+
+            async def flaky_exec(environment, command):
+                nonlocal calls
+                calls += 1
+                if calls <= fail_times:
+                    raise RuntimeError("429 from GitHub")
+
+            agent = make_agent()
+            agent.ensure_system_dependencies = mock.AsyncMock()
+            agent.exec_as_agent = flaky_exec
+            with mock.patch.object(mod, "INSTALL_RETRY_BACKOFF_SEC", 0.0):
+                await agent.install(mock.Mock())
+            return calls
+
+        self.assertEqual(asyncio.run(run_retry(2)), 3)
+        with self.assertRaisesRegex(RuntimeError, "429 from GitHub"):
+            asyncio.run(run_retry(3))
+
     def test_other_agents_and_gold_runs_take_no_sampling(self):
         args = run.parse_args(
             ["--benchmark", "terminal_bench_2", "--model", "m", "--api-base-url", "https://x/v1", "--out-dir", "w",
