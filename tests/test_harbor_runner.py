@@ -423,33 +423,49 @@ class HarborCommandTest(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {"OPENSANDBOX_API_KEY": "k"}):
             got = aks("--reasoning-effort", "high", "--agent-kwarg", 'model_info={"max_input_tokens": 32768}')
-            self.assertEqual(got, {"version": "0.177.4", "web_search": "disabled", "reasoning_effort": "high"})
+            self.assertEqual(
+                got,
+                {
+                    "version": "0.177.4",
+                    "web_search": "disabled",
+                    "config": '{"features":{"command_sessions_world_state":false}}',
+                    "reasoning_effort": "high",
+                },
+            )
             self.assertNotIn("api_base", got)
             self.assertNotIn("model_info", got)
             # user's web_search override is kept; none passes through directly
             got_live = aks("--reasoning-effort", "none", "--agent-kwarg", "web_search=live")
             self.assertEqual(got_live["reasoning_effort"], "none")
             self.assertEqual(got_live["web_search"], "live")
-            # --no-vision merges features.view_image=false into Codex's native config unless overridden;
-            # other agents accept it as a no-op
-            self.assertNotIn("config", got)
-            self.assertEqual(json.loads(aks("--no-vision")["config"]), {"features": {"view_image": False}})
+            # --no-vision merges features.view_image=false alongside command_sessions_world_state=false
+            # into Codex's native config unless overridden; other agents accept it as a no-op
+            self.assertEqual(
+                json.loads(aks("--no-vision")["config"]),
+                {"features": {"command_sessions_world_state": False, "view_image": False}},
+            )
             self.assertEqual(
                 json.loads(
                     aks("--no-vision", "--agent-kwarg", 'config={"model_verbosity":"low","features":{"foo":true}}')["config"]
                 ),
-                {"features": {"view_image": False, "foo": True}, "model_verbosity": "low"},
+                {
+                    "features": {"command_sessions_world_state": False, "view_image": False, "foo": True},
+                    "model_verbosity": "low",
+                },
             )
             self.assertEqual(
                 json.loads(aks("--no-vision", "--agent-kwarg", 'config={"features":{"view_image":true}}')["config"]),
-                {"features": {"view_image": True}},
+                {"features": {"command_sessions_world_state": False, "view_image": True}},
             )
             with tempfile.TemporaryDirectory() as tmp:
                 toml_cfg = Path(tmp) / "codex.toml"
                 toml_cfg.write_text('model_verbosity = "low"\n[features]\nfoo = true\n')
                 self.assertEqual(
                     json.loads(aks("--no-vision", "--agent-kwarg", f"config={toml_cfg}")["config"]),
-                    {"features": {"view_image": False, "foo": True}, "model_verbosity": "low"},
+                    {
+                        "features": {"command_sessions_world_state": False, "view_image": False, "foo": True},
+                        "model_verbosity": "low",
+                    },
                 )
             for bad_cfg in ("{bad", "123", "/nonexistent/codex.toml"):
                 with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
@@ -498,13 +514,7 @@ class HarborCommandTest(unittest.TestCase):
                 cfg = agent._build_effective_config(agent._resolved_base_url())
                 self.assertEqual(cfg["openai_base_url"], "http://127.0.0.1:8000/v1")
                 self.assertEqual(cfg["web_search"], "disabled")
-                self.assertNotIn("features", cfg)
-                with mock.patch("harbor.agents.installed.codex.Codex.exec_as_agent", mock.AsyncMock()) as parent_exec:
-                    asyncio.run(agent.exec_as_agent(mock.Mock(), command="codex exec --json --enable unified_exec -- 'hi'"))
-                self.assertIn(
-                    "--enable unified_exec --disable command_sessions_world_state ",
-                    parent_exec.await_args.kwargs["command"],
-                )
+                self.assertEqual(cfg["features"], {"command_sessions_world_state": False})
 
                 args_no_vision = run.parse_args(["--benchmark", "swe_bench_codex", "--model", "org/m", "--api-base-url", "http://10.0.0.5:8080/v1",
                                                  "--out-dir", "w", "--sandbox", "opensandbox", "--agent", "codex", "--model-tunnel", "--chisel-dir", "/c",
@@ -515,7 +525,7 @@ class HarborCommandTest(unittest.TestCase):
                 cfg_nv = agent_nv._build_effective_config(agent_nv._resolved_base_url())
                 self.assertEqual(cfg_nv["openai_base_url"], "http://127.0.0.1:8000/v1")
                 self.assertEqual(cfg_nv["web_search"], "disabled")
-                self.assertEqual(cfg_nv["features"], {"view_image": False})
+                self.assertEqual(cfg_nv["features"], {"command_sessions_world_state": False, "view_image": False})
 
     def test_hermes_kwargs_wires_custom_endpoint_and_chat_completions_format(self):
         base = ["--benchmark", "swe_bench_hermes", "--model", "org/m", "--api-base-url", "http://10.0.0.5:8080/v1",

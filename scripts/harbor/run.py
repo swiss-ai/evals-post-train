@@ -541,22 +541,25 @@ def codex_kwargs(
     kwargs: Dict[str, str], thinking_values: dict, chosen: bool, no_vision: bool = False
 ) -> List[str]:
     """Codex's --ak entries: the user's own, plus `web_search=disabled` (unless overridden),
-    `config={"features":{"view_image":false}}` when `--no-vision` is set (merged under any
-    user-supplied `config`, which wins), and --reasoning-effort. Codex takes its endpoint from
-    OPENAI_BASE_URL (which Harbor writes into $CODEX_HOME/config.toml). It has no sampling kwargs
-    or chat_template_kwargs in Harbor: explicit sampling flags and --enable-thinking are refused,
-    and an unconfigured run relies on the server's sampling defaults. The setup's `model_info` kwarg
-    (terminus-2's window) is dropped."""
+    `config` with `features.command_sessions_world_state=false` (so background PTY sessions do not
+    inject mid-conversation `developer` `<command_sessions>` messages rejected by Apertus 2) and
+    `features.view_image=false` when `--no-vision` is set (merged under any user-supplied `config`,
+    which wins), and --reasoning-effort. Codex takes its endpoint from OPENAI_BASE_URL (which Harbor
+    writes into $CODEX_HOME/config.toml). It has no sampling kwargs or chat_template_kwargs in Harbor:
+    explicit sampling flags and --enable-thinking are refused, and an unconfigured run relies on the
+    server's sampling defaults. The setup's `model_info` kwarg (terminus-2's window) is dropped."""
     if chosen:
         raise ValueError("the codex agent takes no sampling flags (it uses the server's sampling defaults)")
     if "enable_thinking" in thinking_values:
         raise ValueError("the codex agent takes --reasoning-effort, not --enable-thinking / --no-enable-thinking")
     kwargs.pop("model_info", None)
     kwargs.setdefault("web_search", "disabled")
+    features: Dict[str, Any] = {"command_sessions_world_state": False}
     if no_vision:
-        user_cfg = _load_codex_config(kwargs["config"]) if "config" in kwargs else {}
-        config = merge_config({"features": {"view_image": False}}, user_cfg)
-        kwargs["config"] = json.dumps(config, separators=(",", ":"))
+        features["view_image"] = False
+    user_cfg = _load_codex_config(kwargs["config"]) if "config" in kwargs else {}
+    config = merge_config({"features": features}, user_cfg)
+    kwargs["config"] = json.dumps(config, separators=(",", ":"))
     if "reasoning_effort" in thinking_values:
         kwargs["reasoning_effort"] = thinking_values["reasoning_effort"]
     return [f"{key}={value}" for key, value in kwargs.items()]
