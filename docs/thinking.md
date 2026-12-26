@@ -42,7 +42,7 @@ the reply. That is the vLLM plugin of `apertus-common` (PRs #5, #7, #9 and #11, 
 
    ```bash
    sml advanced ... \
-     --pre-launch-cmds "pip install -q --no-deps --force-reinstall --ignore-requires-python 'git+https://github.com/swiss-ai/apertus-common.git@c09824256f59ddd73fbad44a4a05395530c09eea'" \
+     --pre-launch-cmds "pip install -q --no-deps --force-reinstall --ignore-requires-python 'git+https://github.com/swiss-ai/apertus-common.git@bf855ee60289ced26038f16e529578a988444713'" \
      --framework-args "--model <checkpoint> ... --tokenizer-mode apertus2 --reasoning-parser apertus2 \
        --enable-auto-tool-choice --tool-call-parser apertus2"
    ```
