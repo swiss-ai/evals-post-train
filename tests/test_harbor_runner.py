@@ -553,7 +553,7 @@ class HarborCommandTest(unittest.TestCase):
                 async def ensure_system_dependencies(self, environment, deps):
                     return None
 
-                async def exec_as_agent(self, environment, command):
+                async def exec_as_agent(self, environment, command, timeout_sec=None):
                     return None
 
             fake_hermes.Hermes = _FakeHermes
@@ -572,7 +572,7 @@ class HarborCommandTest(unittest.TestCase):
                 return mod
 
         mod = load_hermes_module()
-        self.assertEqual(mod.HermesAgent.DEFAULT_SETUP_TIMEOUT_SEC, 2400.0)
+        self.assertEqual(mod.HermesAgent.DEFAULT_SETUP_TIMEOUT_SEC, 3600.0)
 
         def make_agent():
             if HAS_HARBOR:
@@ -583,10 +583,16 @@ class HarborCommandTest(unittest.TestCase):
         async def run_capped():
             active = peak = 0
 
-            async def fake_exec(environment, command):
+            async def fake_exec(environment, command, timeout_sec=None):
                 nonlocal active, peak
                 self.assertIn("GIT_TERMINAL_PROMPT=0", command)
                 self.assertIn("--retry 5", command)
+                # --retry-all-errors requires curl >= 7.71 (absent on Ubuntu 20.04 / Debian 10).
+                self.assertNotIn("--retry-all-errors", command)
+                # Download install.sh to a file rather than piping curl --retry into bash.
+                self.assertIn('-o "$installer"', command)
+                self.assertNotIn("| bash", command)
+                self.assertEqual(timeout_sec, mod.INSTALL_ATTEMPT_TIMEOUT_SEC)
                 active += 1
                 peak = max(peak, active)
                 await asyncio.sleep(0.02)
@@ -606,14 +612,14 @@ class HarborCommandTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {mod.INSTALL_CONCURRENCY_ENV: "0"}):
             self.assertEqual(asyncio.run(run_capped()), 10)
 
-        # Transient failures retry up to INSTALL_ATTEMPTS and succeed; persistent failures raise.
+        # Transient failures retry up to INSTALL_ATTEMPTS, cleaning partial checkouts on retry, and succeed;
+        # persistent failures raise.
         async def run_retry(fail_times):
-            calls = 0
+            commands = []
 
-            async def flaky_exec(environment, command):
-                nonlocal calls
-                calls += 1
-                if calls <= fail_times:
+            async def flaky_exec(environment, command, timeout_sec=None):
+                commands.append(command)
+                if len(commands) <= fail_times:
                     raise RuntimeError("429 from GitHub")
 
             agent = make_agent()
@@ -621,9 +627,13 @@ class HarborCommandTest(unittest.TestCase):
             agent.exec_as_agent = flaky_exec
             with mock.patch.object(mod, "INSTALL_RETRY_BACKOFF_SEC", 0.0):
                 await agent.install(mock.Mock())
-            return calls
+            return commands
 
-        self.assertEqual(asyncio.run(run_retry(2)), 3)
+        cmds = asyncio.run(run_retry(2))
+        self.assertEqual(len(cmds), 3)
+        self.assertNotIn('rm -rf "$HERMES_HOME/hermes-agent"', cmds[0])
+        self.assertIn('rm -rf "$HERMES_HOME/hermes-agent"', cmds[1])
+        self.assertIn('rm -rf "$HERMES_HOME/hermes-agent"', cmds[2])
         with self.assertRaisesRegex(RuntimeError, "429 from GitHub"):
             asyncio.run(run_retry(3))
 
