@@ -430,6 +430,17 @@ class HarborCommandTest(unittest.TestCase):
             got_live = aks("--reasoning-effort", "none", "--agent-kwarg", "web_search=live")
             self.assertEqual(got_live["reasoning_effort"], "none")
             self.assertEqual(got_live["web_search"], "live")
+            # --no-vision disables Codex's view_image tool unless overridden; other agents accept it as a no-op
+            self.assertNotIn("view_image", got)
+            self.assertEqual(aks("--no-vision")["view_image"], "false")
+            self.assertEqual(aks("--no-vision", "--agent-kwarg", "view_image=true")["view_image"], "true")
+            for other in ("openhands-sdk", "opencode", "pi", "hermes"):
+                other_args = run.parse_args(
+                    ["--benchmark", "swe_bench", "--model", "org/m", "--api-base-url", "http://10.0.0.5:8080/v1",
+                     "--out-dir", "w", "--sandbox", "opensandbox", "--agent", other, "--model-tunnel",
+                     "--chisel-dir", "/c", "--no-vision"]
+                )
+                self.assertNotIn("view_image=false", run.agent_kwargs(other_args))
             # explicit sampling flags and --enable-thinking are refused
             for bad in (["--temperature", "0.7"], ["--sampling-profile", "greedy"], ["--enable-thinking"]):
                 with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
@@ -466,6 +477,86 @@ class HarborCommandTest(unittest.TestCase):
                     "--enable unified_exec --disable command_sessions_world_state ",
                     parent_exec.await_args.kwargs["command"],
                 )
+                self.assertNotIn("--disable view_image", parent_exec.await_args.kwargs["command"])
+
+                args_no_vision = run.parse_args(["--benchmark", "swe_bench_codex", "--model", "org/m", "--api-base-url", "http://10.0.0.5:8080/v1",
+                                                 "--out-dir", "w", "--sandbox", "opensandbox", "--agent", "codex", "--model-tunnel", "--chisel-dir", "/c",
+                                                 "--reasoning-effort", "high", "--agent-kwarg", "version=0.177.4", "--no-vision"])
+                agent_nv = CodexAgent(logs_dir=Path(tmp), model_name="openai/org/m", **parse_kwargs(run.agent_kwargs(args_no_vision)))
+                with mock.patch("harbor.agents.installed.codex.Codex.exec_as_agent", mock.AsyncMock()) as parent_exec:
+                    asyncio.run(agent_nv.exec_as_agent(mock.Mock(), command="codex exec --json --enable unified_exec -- 'hi'"))
+                self.assertIn(
+                    "--enable unified_exec --disable command_sessions_world_state --disable view_image ",
+                    parent_exec.await_args.kwargs["command"],
+                )
+
+    def test_codex_agent_view_image_flag(self):
+        import importlib
+        import sys
+        import types
+
+        def load_codex_module():
+            if HAS_HARBOR:
+                from scripts.harbor import codex_agent
+                return codex_agent
+            fake_base = types.ModuleType("harbor.environments.base")
+            fake_base.BaseEnvironment = object
+            fake_codex = types.ModuleType("harbor.agents.installed.codex")
+
+            class _FakeCodex:
+                def __init__(self, *args, **kwargs):
+                    self.init_kwargs = kwargs
+                    self.seen = []
+
+                async def exec_as_agent(self, environment, *args, **kwargs):
+                    self.seen.append((args, kwargs))
+
+            fake_codex.Codex = _FakeCodex
+            stubs = {
+                "harbor": types.ModuleType("harbor"),
+                "harbor.agents": types.ModuleType("harbor.agents"),
+                "harbor.agents.installed": types.ModuleType("harbor.agents.installed"),
+                "harbor.agents.installed.codex": fake_codex,
+                "harbor.environments": types.ModuleType("harbor.environments"),
+                "harbor.environments.base": fake_base,
+            }
+            with mock.patch.dict(sys.modules, stubs):
+                sys.modules.pop("scripts.harbor.codex_agent", None)
+                mod = importlib.import_module("scripts.harbor.codex_agent")
+                sys.modules.pop("scripts.harbor.codex_agent", None)
+                return mod
+
+        mod = load_codex_module()
+        if HAS_HARBOR:
+            agent_on = mod.CodexAgent(logs_dir=Path(tempfile.gettempdir()), model_name="openai/org/m")
+            agent_off = mod.CodexAgent(logs_dir=Path(tempfile.gettempdir()), model_name="openai/org/m", view_image="false")
+            self.assertNotIn("--disable view_image", agent_on._patch_command("codex exec --enable unified_exec -- hi"))
+            self.assertIn(
+                "--enable unified_exec --disable command_sessions_world_state --disable view_image ",
+                agent_off._patch_command("codex exec --enable unified_exec -- hi"),
+            )
+            with self.assertRaises(ValueError):
+                mod.CodexAgent(logs_dir=Path(tempfile.gettempdir()), model_name="openai/org/m", view_image="maybe")
+            return
+
+        agent_on = mod.CodexAgent()
+        agent_off = mod.CodexAgent(view_image="false")
+        agent_off_bool = mod.CodexAgent(view_image=False)
+        self.assertNotIn("view_image", agent_off.init_kwargs)
+        asyncio.run(agent_on.exec_as_agent(mock.Mock(), command="codex exec --enable unified_exec -- hi"))
+        asyncio.run(agent_off.exec_as_agent(mock.Mock(), command="codex exec --enable unified_exec -- hi"))
+        asyncio.run(agent_off_bool.exec_as_agent(mock.Mock(), "codex exec --enable unified_exec -- hi"))
+        self.assertNotIn("--disable view_image", agent_on.seen[0][1]["command"])
+        self.assertIn(
+            "--enable unified_exec --disable command_sessions_world_state --disable view_image ",
+            agent_off.seen[0][1]["command"],
+        )
+        self.assertIn(
+            "--enable unified_exec --disable command_sessions_world_state --disable view_image ",
+            agent_off_bool.seen[0][0][0],
+        )
+        with self.assertRaises(ValueError):
+            mod.CodexAgent(view_image="maybe")
 
     def test_hermes_kwargs_wires_custom_endpoint_and_chat_completions_format(self):
         base = ["--benchmark", "swe_bench_hermes", "--model", "org/m", "--api-base-url", "http://10.0.0.5:8080/v1",

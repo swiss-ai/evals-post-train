@@ -218,6 +218,12 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "(the task's CPU limit stays unchanged). --sandbox opensandbox only.",
     )
     p.add_argument(
+        "--no-vision",
+        action="store_true",
+        help="Tell in-sandbox agents the served model is text-only (disables Codex's view_image tool; "
+        "no-op on agents that already default custom models to text-only).",
+    )
+    p.add_argument(
         "--model-tunnel",
         action="store_true",
         help="For an agent that runs inside the sandbox (OpenHands, ...): open a reverse tunnel from "
@@ -510,18 +516,23 @@ def pi_kwargs(kwargs: Dict[str, str], thinking_values: dict, chosen: bool) -> Li
     return [f"{key}={value}" for key, value in kwargs.items()]
 
 
-def codex_kwargs(kwargs: Dict[str, str], thinking_values: dict, chosen: bool) -> List[str]:
-    """Codex's --ak entries: the user's own, plus `web_search=disabled` (unless overridden) and
-    --reasoning-effort. Codex takes its endpoint from OPENAI_BASE_URL (which Harbor writes into
-    $CODEX_HOME/config.toml). It has no sampling kwargs or chat_template_kwargs in Harbor: explicit
-    sampling flags and --enable-thinking are refused, and an unconfigured run relies on the server's
-    sampling defaults. The setup's `model_info` kwarg (terminus-2's window) is dropped."""
+def codex_kwargs(
+    kwargs: Dict[str, str], thinking_values: dict, chosen: bool, no_vision: bool = False
+) -> List[str]:
+    """Codex's --ak entries: the user's own, plus `web_search=disabled` (unless overridden),
+    `view_image=false` when `--no-vision` is set, and --reasoning-effort. Codex takes its endpoint
+    from OPENAI_BASE_URL (which Harbor writes into $CODEX_HOME/config.toml). It has no sampling
+    kwargs or chat_template_kwargs in Harbor: explicit sampling flags and --enable-thinking are
+    refused, and an unconfigured run relies on the server's sampling defaults. The setup's
+    `model_info` kwarg (terminus-2's window) is dropped."""
     if chosen:
         raise ValueError("the codex agent takes no sampling flags (it uses the server's sampling defaults)")
     if "enable_thinking" in thinking_values:
         raise ValueError("the codex agent takes --reasoning-effort, not --enable-thinking / --no-enable-thinking")
     kwargs.pop("model_info", None)
     kwargs.setdefault("web_search", "disabled")
+    if no_vision:
+        kwargs.setdefault("view_image", "false")
     if "reasoning_effort" in thinking_values:
         kwargs["reasoning_effort"] = thinking_values["reasoning_effort"]
     return [f"{key}={value}" for key, value in kwargs.items()]
@@ -578,7 +589,7 @@ def agent_kwargs(args: argparse.Namespace) -> List[str]:
         if args.agent == "pi":
             return pi_kwargs(kwargs, thinking_values, chosen)
         if args.agent == "codex":
-            return codex_kwargs(kwargs, thinking_values, chosen)
+            return codex_kwargs(kwargs, thinking_values, chosen, no_vision=args.no_vision)
         if args.agent == "hermes":
             return hermes_kwargs(kwargs, thinking_values, chosen)
         values = sampling.resolve(

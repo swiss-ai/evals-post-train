@@ -86,6 +86,9 @@
 #                               sandbox requests (e.g. 500M); a request, not a limit.
 #   --sandbox-cpu-request <quantity>      --sandbox opensandbox: the CPU each sandbox requests
 #                               (e.g. 500m); a request, not a limit (the task's CPU limit stays unchanged).
+#   --no-vision                 Tell in-sandbox agents the served model is text-only (disables Codex's
+#                               view_image tool so text-only endpoints do not reject image blocks with 400;
+#                               no-op on agents that already default custom models to text-only).
 #   --model-tunnel              An agent that runs inside the sandbox (OpenHands, ...) cannot reach the
 #   --chisel-dir <dir>          model on Clariden from Breithorn: open a reverse tunnel from every sandbox to
 #                               --api-base-url (chisel, scripts/harbor/model_tunnel.py; the node's client from
@@ -175,7 +178,7 @@ while (( $# > 0 )); do
         --agent|--agent-kwarg|--agent-env|--agent-network|--limit|--task|--max-concurrency|--attempts|--pass-at-k|--timeout-multiplier|\
         --temperature|--top-p|--top-k|--min-p|--repetition-penalty|--sampling-profile|--sampling-config)
             RUN_ARGS+=("$1" "$2"); shift 2 ;;
-        --enable-thinking|--no-enable-thinking|--model-tunnel) RUN_ARGS+=("$1"); shift ;;
+        --enable-thinking|--no-enable-thinking|--model-tunnel|--no-vision) RUN_ARGS+=("$1"); shift ;;
         --chisel-dir|--sandbox-storage-request|--sandbox-cpu-request) RUN_ARGS+=("$1" "$2"); shift 2 ;;
         --reasoning-effort) RUN_ARGS+=("$1" "$2"); shift 2 ;;
         --meta|--checkpoint-metadata) CHECKPOINT_META_ARGS+=("$1" "$2"); shift 2 ;;
