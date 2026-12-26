@@ -18,19 +18,6 @@ from harbor.environments.base import BaseEnvironment
 class CodexAgent(Codex):
     DEFAULT_SETUP_TIMEOUT_SEC = 1200.0
 
-    def __init__(self, *args, view_image: bool | str = True, **kwargs):
-        if isinstance(view_image, str):
-            norm = view_image.strip().lower()
-            if norm in ("true", "1", "yes"):
-                self._view_image = True
-            elif norm in ("false", "0", "no"):
-                self._view_image = False
-            else:
-                raise ValueError(f"invalid view_image value {view_image!r}: expected true or false")
-        else:
-            self._view_image = bool(view_image)
-        super().__init__(*args, **kwargs)
-
     async def install(self, environment: BaseEnvironment) -> None:
         if await self._installed_codex_satisfies_version(environment):
             self.logger.debug("Codex is already available at the requested version")
@@ -69,15 +56,20 @@ class CodexAgent(Codex):
             ),
         )
 
-    def _patch_command(self, command: str) -> str:
-        flags = "--enable unified_exec --disable command_sessions_world_state "
-        if not self._view_image:
-            flags += "--disable view_image "
-        return command.replace("--enable unified_exec ", flags, 1)
-
     async def exec_as_agent(self, environment: BaseEnvironment, *args, **kwargs):
         if "command" in kwargs and isinstance(kwargs["command"], str):
-            kwargs["command"] = self._patch_command(kwargs["command"])
+            kwargs["command"] = kwargs["command"].replace(
+                "--enable unified_exec ",
+                "--enable unified_exec --disable command_sessions_world_state ",
+                1,
+            )
         elif args and isinstance(args[0], str):
-            args = (self._patch_command(args[0]), *args[1:])
+            args = (
+                args[0].replace(
+                    "--enable unified_exec ",
+                    "--enable unified_exec --disable command_sessions_world_state ",
+                    1,
+                ),
+                *args[1:],
+            )
         return await super().exec_as_agent(environment, *args, **kwargs)
