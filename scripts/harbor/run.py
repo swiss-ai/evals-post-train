@@ -1219,6 +1219,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                 break
             if attempt > 0 and args.sandbox == "opensandbox":
                 delete_leftover_sandboxes(env)
+                if stopped:
+                    cleaned = True
+                    break
             stamp = time.strftime("%Y%m%d-%H%M%S")
             aside = work_dir / "rerun" / name / (stamp if attempt == 0 else f"{stamp}-retry{attempt}")
             moved = set_aside_errors(job_dir, missing_reward_is_zero, aside)
@@ -1239,7 +1242,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             code = wait_for_harbor(proc, lambda: stopped)
             # Harbor started no trial (it refused the job, or was stopped first): without the ones set
             # aside, the summary would look complete.
-            if not {p for p in job_dir.glob("*") if p.is_dir()} - kept:
+            started_new = bool({p for p in job_dir.glob("*") if p.is_dir()} - kept)
+            if not started_new:
                 for trial_dir in moved:
                     shutil.move(trial_dir, job_dir / trial_dir.name)
             # First on a stopped run: there may be only seconds left.
@@ -1263,7 +1267,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 json.dump(summary, f, indent=2)
             n_errors = len(bench_summary["evaluation_errors"])
             n_scored = bench_summary["n_scored"]
-            if stopped or n_errors == 0 or n_scored == 0:
+            if stopped or n_errors == 0 or n_scored == 0 or not started_new:
                 break
             if prev_errors is not None and n_errors >= prev_errors:
                 print(
