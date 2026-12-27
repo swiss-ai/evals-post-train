@@ -177,6 +177,14 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--max-concurrency", type=int, default=4)
     p.add_argument("--attempts", type=int, default=1, help="Attempts per task (Harbor's -k).")
     p.add_argument(
+        "--retry-errors",
+        type=int,
+        default=2,
+        help="Automatic in-job retry passes for unscored trials (evaluation_errors) before exiting; "
+        "stops early if all trials are scored, 0 trials scored, or error count stops decreasing "
+        "(default: 2; 0 disables).",
+    )
+    p.add_argument(
         "--pass-at-k",
         help="Comma-separated k (each at most --attempts): summary.json's pass_at_k has these instead of Harbor's own choice.",
     )
@@ -238,6 +246,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Directory with the node's chisel_<version>_linux_{amd64,arm64} (scripts/harbor/fetch_chisel.sh); default $CHISEL_DIR.",
     )
     args = p.parse_args(argv)
+    if args.retry_errors < 0:
+        p.error("--retry-errors must be >= 0")
     if args.pass_at_k is not None:
         ks = args.pass_at_k.split(",")
         if not all(k.isdigit() and 1 <= int(k) <= args.attempts for k in ks):
@@ -1203,39 +1213,65 @@ def main(argv: Optional[List[str]] = None) -> int:
         cmd = harbor_command(args, name, jobs_dir)
         job_dir = jobs_dir / name
         missing_reward_is_zero = BENCHMARKS[name].get("missing_reward_is_zero", False)
-        aside = work_dir / "rerun" / name / time.strftime("%Y%m%d-%H%M%S")
-        moved = set_aside_errors(job_dir, missing_reward_is_zero, aside)
-        if moved:
-            print(f"Running {len(moved)} unscored trials again; the earlier ones are in {aside}", flush=True)
-        kept = {p for p in job_dir.glob("*") if p.is_dir()}
-        print("Running:", " ".join(cmd), flush=True)
-        proc = subprocess.Popen(cmd, env=env, cwd=REPO_ROOT)
-        if stopped:  # the signal came between the check above and the start
-            proc.terminate()
-        code = wait_for_harbor(proc, lambda: stopped)
-        # Harbor started no trial (it refused the job, or was stopped first): without the ones set
-        # aside, the summary would look complete.
-        if not {p for p in job_dir.glob("*") if p.is_dir()} - kept:
-            for trial_dir in moved:
-                shutil.move(trial_dir, job_dir / trial_dir.name)
-        # First on a stopped run: there may be only seconds left.
-        if stopped and args.sandbox == "opensandbox":
-            delete_leftover_sandboxes(env)
-            cleaned = True
-        results[name] = {"dataset": BENCHMARKS[name].get("dataset") or f"adapter:{BENCHMARKS[name]['adapter']}"}
-        patches = task_patches(args, name)
-        if patches:
-            results[name]["patched_with"] = ", ".join(one.__name__ for one in patches)
-        if BENCHMARKS[name].get("agent_allowlist"):
-            results[name]["agent_network"] = args.agent_network
-        results[name].update(summarize_job(job_dir, missing_reward_is_zero, args.pass_at_k))
-        if stopped:
-            results[name]["interrupted"] = True
-        elif code != 0:
-            results[name]["harbor_exit_code"] = code
-        # After each benchmark, so a run that is stopped still leaves the finished ones' scores.
-        with open(work_dir / "summary.json", "w") as f:
-            json.dump(summary, f, indent=2)
+        prev_errors: Optional[int] = None
+        for attempt in range(args.retry_errors + 1):
+            if stopped:
+                break
+            if attempt > 0 and args.sandbox == "opensandbox":
+                delete_leftover_sandboxes(env)
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            aside = work_dir / "rerun" / name / (stamp if attempt == 0 else f"{stamp}-retry{attempt}")
+            moved = set_aside_errors(job_dir, missing_reward_is_zero, aside)
+            if moved:
+                if attempt == 0:
+                    print(f"Running {len(moved)} unscored trials again; the earlier ones are in {aside}", flush=True)
+                else:
+                    print(
+                        f"Auto-retry {attempt}/{args.retry_errors} for {name}: retrying {len(moved)} unscored trials "
+                        f"(earlier ones in {aside})",
+                        flush=True,
+                    )
+            kept = {p for p in job_dir.glob("*") if p.is_dir()}
+            print("Running:", " ".join(cmd), flush=True)
+            proc = subprocess.Popen(cmd, env=env, cwd=REPO_ROOT)
+            if stopped:  # the signal came between the check above and the start
+                proc.terminate()
+            code = wait_for_harbor(proc, lambda: stopped)
+            # Harbor started no trial (it refused the job, or was stopped first): without the ones set
+            # aside, the summary would look complete.
+            if not {p for p in job_dir.glob("*") if p.is_dir()} - kept:
+                for trial_dir in moved:
+                    shutil.move(trial_dir, job_dir / trial_dir.name)
+            # First on a stopped run: there may be only seconds left.
+            if stopped and args.sandbox == "opensandbox":
+                delete_leftover_sandboxes(env)
+                cleaned = True
+            bench_summary = {"dataset": BENCHMARKS[name].get("dataset") or f"adapter:{BENCHMARKS[name]['adapter']}"}
+            patches = task_patches(args, name)
+            if patches:
+                bench_summary["patched_with"] = ", ".join(one.__name__ for one in patches)
+            if BENCHMARKS[name].get("agent_allowlist"):
+                bench_summary["agent_network"] = args.agent_network
+            bench_summary.update(summarize_job(job_dir, missing_reward_is_zero, args.pass_at_k))
+            if stopped:
+                bench_summary["interrupted"] = True
+            elif code != 0:
+                bench_summary["harbor_exit_code"] = code
+            results[name] = bench_summary
+            # After each pass, so a run that is stopped still leaves the latest finished scores.
+            with open(work_dir / "summary.json", "w") as f:
+                json.dump(summary, f, indent=2)
+            n_errors = len(bench_summary["evaluation_errors"])
+            n_scored = bench_summary["n_scored"]
+            if stopped or n_errors == 0 or n_scored == 0:
+                break
+            if prev_errors is not None and n_errors >= prev_errors:
+                print(
+                    f"Stopping retries for {name}: unscored trials did not decrease ({prev_errors} -> {n_errors})",
+                    flush=True,
+                )
+                break
+            prev_errors = n_errors
     if args.sandbox == "opensandbox" and not cleaned:
         delete_leftover_sandboxes(env)
     print(json.dumps(summary, indent=2))

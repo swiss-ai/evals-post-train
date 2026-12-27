@@ -1412,6 +1412,98 @@ class RerunTest(unittest.TestCase):
     def test_refused_job_keeps_the_unscored_trials(self):
         self.assertEqual(self.run_again(new_trial=False), (["a__1"], 1))
 
+    def test_auto_retries_unscored_trials_until_clean_or_stalled(self):
+        # Pass 0: 1 scored + 2 errors; Retry 1: 1 fixed, 1 still errored; Retry 2: last error fixed -> exits 0.
+        with tempfile.TemporaryDirectory() as d:
+            job = Path(d) / "jobs" / "swe_bench"
+            calls = 0
+
+            def harbor(_proc, _stopped):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    for name, payload in (
+                        ("ok__1", {"verifier_result": {"rewards": {"reward": 1.0}}}),
+                        ("bad1__1", {"exception_info": {"exception_type": "SandboxApiException"}}),
+                        ("bad2__1", {"exception_info": {"exception_type": "SandboxApiException"}}),
+                    ):
+                        (job / name).mkdir(parents=True, exist_ok=True)
+                        (job / name / "result.json").write_text(json.dumps(payload))
+                    return 1
+                if calls == 2:
+                    (job / "bad1__2").mkdir(parents=True, exist_ok=True)
+                    (job / "bad1__2" / "result.json").write_text(json.dumps({"verifier_result": {"rewards": {"reward": 0.0}}}))
+                    (job / "bad2__2").mkdir(parents=True, exist_ok=True)
+                    (job / "bad2__2" / "result.json").write_text(json.dumps({"exception_info": {"exception_type": "SandboxApiException"}}))
+                    return 1
+                (job / "bad2__3").mkdir(parents=True, exist_ok=True)
+                (job / "bad2__3" / "result.json").write_text(json.dumps({"verifier_result": {"rewards": {"reward": 1.0}}}))
+                return 0
+
+            with mock.patch.object(run, "harbor_command", return_value=["harbor"]), mock.patch.object(
+                run, "harbor_env", return_value={}
+            ), mock.patch.object(run.subprocess, "Popen"), mock.patch.object(
+                run, "wait_for_harbor", harbor
+            ), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc = run.main(["--benchmark", "swe_bench", "--gold", "--out-dir", d, "--sandbox", "docker"])
+            summary = json.loads(Path(d, "summary.json").read_text())["benchmarks"]["swe_bench"]
+            self.assertEqual(rc, 0)
+            self.assertEqual(calls, 3)
+            self.assertEqual(summary["n_scored"], 3)
+            self.assertEqual(summary["evaluation_errors"], [])
+            self.assertNotIn("harbor_exit_code", summary)
+
+        # Stops early when error count does not decrease (deterministic failures do not waste extra passes).
+        with tempfile.TemporaryDirectory() as d:
+            job = Path(d) / "jobs" / "swe_bench"
+            calls = 0
+
+            def harbor_stalled(_proc, _stopped):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    (job / "ok__1").mkdir(parents=True, exist_ok=True)
+                    (job / "ok__1" / "result.json").write_text(json.dumps({"verifier_result": {"rewards": {"reward": 1.0}}}))
+                (job / f"bad__{calls}").mkdir(parents=True, exist_ok=True)
+                (job / f"bad__{calls}" / "result.json").write_text(
+                    json.dumps({"exception_info": {"exception_type": "NonZeroAgentExitCodeError"}})
+                )
+                return 1
+
+            with mock.patch.object(run, "harbor_command", return_value=["harbor"]), mock.patch.object(
+                run, "harbor_env", return_value={}
+            ), mock.patch.object(run.subprocess, "Popen"), mock.patch.object(
+                run, "wait_for_harbor", harbor_stalled
+            ), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc = run.main(["--benchmark", "swe_bench", "--gold", "--out-dir", d, "--sandbox", "docker", "--retry-errors", "3"])
+            self.assertEqual(rc, 1)
+            self.assertEqual(calls, 2)  # initial + 1 retry saw 1 -> 1 and stopped
+
+        # --retry-errors 0 disables automatic retries; 0 scored trials never retry even with default retries.
+        for extra_flags, with_scored in ((["--retry-errors", "0"], True), ([], False)):
+            with tempfile.TemporaryDirectory() as d:
+                job = Path(d) / "jobs" / "swe_bench"
+                calls = 0
+
+                def harbor_once(_proc, _stopped):
+                    nonlocal calls
+                    calls += 1
+                    if with_scored:
+                        (job / "ok__1").mkdir(parents=True, exist_ok=True)
+                        (job / "ok__1" / "result.json").write_text(json.dumps({"verifier_result": {"rewards": {"reward": 1.0}}}))
+                    (job / "bad__1").mkdir(parents=True, exist_ok=True)
+                    (job / "bad__1" / "result.json").write_text(json.dumps({"exception_info": {"exception_type": "SandboxApiException"}}))
+                    return 1
+
+                with mock.patch.object(run, "harbor_command", return_value=["harbor"]), mock.patch.object(
+                    run, "harbor_env", return_value={}
+                ), mock.patch.object(run.subprocess, "Popen"), mock.patch.object(
+                    run, "wait_for_harbor", harbor_once
+                ), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    rc = run.main(["--benchmark", "swe_bench", "--gold", "--out-dir", d, "--sandbox", "docker", *extra_flags])
+                self.assertEqual(rc, 1)
+                self.assertEqual(calls, 1)
+
 
 class StopTest(unittest.TestCase):
     def test_a_harbor_that_ignores_sigterm_is_killed_and_sandboxes_are_deleted(self):
