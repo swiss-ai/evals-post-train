@@ -59,6 +59,13 @@ It is stand-alone: never couple it to downstream consumers (such as
   for any newly copied file (only `--no-deps` pinned repos fetched via
   `scripts/common/pinned_repo.sh`, such as `lm-eval-harness.txt` and
   `apertus2.txt`, stay out of the image).
+- **Cache agentic trial images in the cluster registry:** for containerized
+  agentic benchmarks, route Docker Hub pulls through the cluster pull-through
+  cache (`docker_hub_mirror` in `configs/endpoints.json`) and, ideally, mirror
+  the benchmark's task images into the cluster registry (`image_copies` in
+  `configs/endpoints.json`) with pinned digests in `configs/image_copies.json`
+  so future runs of the same benchmark avoid upstream rate limits (`429`) and
+  re-downloads ([docs/harbor.md](docs/harbor.md)).
 - **No secrets:** never commit or log secrets, API keys, or credentials (keep
   keys in the environment or `scripts/secrets.env`).
 - **Chat template, thinking models, judges, sampling, Apertus 2 flags:** follow
