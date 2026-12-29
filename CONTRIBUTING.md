@@ -38,6 +38,8 @@ EvalScope covers SWE-bench Verified and Pro and LiveCodeBench. Results are uploa
 
 **Harbor:** add a pinned entry to `BENCHMARKS` in `scripts/harbor/run.py` (`name@1.0` or `@sha256:...`), list it in `run_harbor_eval.sh`'s header and [docs/harbor.md](docs/harbor.md), and check that `--gold --limit 2` scores 1 on each sandbox it supports. Tasks that need fixing after download get a patch in `scripts/harbor/task_patches.py`, with a test.
 
+**Containerized trial images:** for containerized agentic benchmarks, route Docker Hub pulls through the cluster pull-through cache (`docker_hub_mirror` in `configs/endpoints.json`) and, ideally, mirror the benchmark's task images into the cluster registry (`image_copies` in `configs/endpoints.json`) with pinned digests in `configs/image_copies.json` so future runs avoid upstream rate limits (`429`) and repeated downloads ([docs/harbor.md](docs/harbor.md)).
+
 **A new benchmark is done** only when it runs end to end, not just with `--limit`/`--gold`:
 
 - against an OpenAI-compatible endpoint (`--api-base-url`),
