@@ -97,8 +97,8 @@
 #   --wandb-project <project>   WANDB_PROJECT; default apertus/e-p-t-pool): one
 #                               run named --name, per benchmark its accuracy (share resolved),
 #                               n_samples, n_errors and a few sample instances. Uploaded whenever a
-#                               W&B key is available, also when some evaluations failed (n_errors >
-#                               0: the accuracy is then too low); not for --gold runs.
+#                               W&B key is available and the run finished cleanly (no
+#                               evaluation_errors); not for --gold or incomplete runs.
 #   --no-wandb                  Don't upload (also WANDB_MODE=disabled).
 #   --meta <key=value>, --checkpoint-metadata <file>
 #                               Optional arbitrary checkpoint metadata (repeatable --meta; numeric/bool/JSON
@@ -308,12 +308,16 @@ source scripts/common/eee_export.sh
 eee_export "$PY"
 
 if (( WANDB_UPLOAD )); then
-    UPLOAD_CMD=("$PY" -m scripts.results.update_wandb_evalscope --entity "$WANDB_ENTITY"
-                --project "$WANDB_PROJECT" --name "$NAME" --out-dir "$WORK_DIR")
-    [[ -n "$CHECKPOINT_METADATA_FILE" ]] && UPLOAD_CMD+=(--checkpoint-metadata "$CHECKPOINT_METADATA_FILE")
-    echo ""
-    echo "Uploading results to wandb"
-    echo "Running: ${UPLOAD_CMD[*]}"
-    "${UPLOAD_CMD[@]}"
+    if (( STATUS != 0 )); then
+        echo "Skipping W&B upload because the run is incomplete (exit $STATUS; see $WORK_DIR/summary.json)." >&2
+    else
+        UPLOAD_CMD=("$PY" -m scripts.results.update_wandb_evalscope --entity "$WANDB_ENTITY"
+                    --project "$WANDB_PROJECT" --name "$NAME" --out-dir "$WORK_DIR")
+        [[ -n "$CHECKPOINT_METADATA_FILE" ]] && UPLOAD_CMD+=(--checkpoint-metadata "$CHECKPOINT_METADATA_FILE")
+        echo ""
+        echo "Uploading results to wandb"
+        echo "Running: ${UPLOAD_CMD[*]}"
+        "${UPLOAD_CMD[@]}"
+    fi
 fi
 exit $STATUS

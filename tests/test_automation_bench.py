@@ -341,6 +341,73 @@ class PrebuiltLauncherEndToEndTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertEqual(summary["n_aborted"], 1)
 
+    def test_run_automation_bench_skips_wandb_upload_on_incomplete_run(self):
+        """run_automation_bench.sh uploads to W&B only when automation_bench_summary exits 0."""
+        cases = (
+            (results_payload(task_row("sales.a", score=0.0), domains=["sales"], aborted_tasks=["sales.a"]), 1, False),
+            (results_payload(task_row("sales.a", score=1.0), domains=["sales"]), 0, True),
+        )
+        for data, expected_rc, expect_upload in cases:
+            with self.subTest(expected_rc=expected_rc), tempfile.TemporaryDirectory() as d:
+                root = Path(d, "upstream")
+                (root / ".venv/bin").mkdir(parents=True)
+                fixture = Path(d, "fixture.json")
+                fixture.write_text(json.dumps(data))
+                stub = root / ".venv/bin/auto-bench"
+                stub.write_text(
+                    f"#!{sys.executable}\n"
+                    "import pathlib, shutil, sys\n"
+                    "out = pathlib.Path(sys.argv[sys.argv.index('--export-json') + 1])\n"
+                    f"shutil.copyfile({str(fixture)!r}, out)\n"
+                )
+                stub.chmod(0o755)
+                ref = Path(d, "ref")
+                ref.write_text("1.5.0.1 " + "e" * 40 + "\n")
+                shim_bin = Path(d, "bin")
+                shim_bin.mkdir()
+                invocations = Path(d, "wandb.log")
+                py_shim = shim_bin / "python3"
+                py_shim.write_text(
+                    "#!/bin/bash\n"
+                    "if [[ \"$*\" == *'scripts.results.update_wandb_automation_bench'* ]]; then\n"
+                    f"  printf '%s\\n' \"$*\" >> '{invocations}'\n"
+                    "  exit 0\n"
+                    "fi\n"
+                    f"exec '{sys.executable}' \"$@\"\n"
+                )
+                py_shim.chmod(0o755)
+                work = Path(d, "work")
+                env = {
+                    "PATH": f"{shim_bin}:{Path(sys.executable).parent}:/usr/bin:/bin",
+                    "HOME": d,
+                    "EVAL_PREBUILT_ENV": "1",
+                    "EVAL_SKIP_PREFLIGHT": "1",
+                    "TARGET_API_KEY": self.SECRET,
+                    "WANDB_API_KEY": "test-key",
+                    "AUTOMATIONBENCH_UPSTREAM_DIR": str(root),
+                    "AUTOMATIONBENCH_UPSTREAM_REF_FILE": str(ref),
+                }
+                proc = subprocess.run(
+                    [
+                        "bash", "scripts/custom/run_automation_bench.sh",
+                        "--domains", "sales",
+                        "--model", "m",
+                        "--api-base-url", "http://127.0.0.1:8000/v1",
+                        "--out-dir", str(work),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    env=env,
+                )
+                self.assertEqual(proc.returncode, expected_rc, proc.stderr)
+                logged = invocations.read_text() if invocations.exists() else ""
+                if expect_upload:
+                    self.assertIn("scripts.results.update_wandb_automation_bench", logged)
+                else:
+                    self.assertNotIn("scripts.results.update_wandb_automation_bench", logged)
+                    self.assertIn("Skipping W&B upload", proc.stderr)
+
     def test_rerun_clears_stale_telemetry_only_without_checkpoint(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d, "upstream")

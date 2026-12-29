@@ -384,8 +384,12 @@ def main(argv: list[str] | None = None) -> int:
           f"(context overflow {errors['by_cause']['context_overflow']}, "
           f"rejected tool call {errors['by_cause']['invalid_tool_call']}, other {errors['by_cause']['other']})")
     if errors["by_cause"]["other"]:
-        print("WARNING: errors that are not the model's (a timeout, a server error) are not necessarily the "
-              "model's fault; consider rerunning.", file=sys.stderr)
+        print(
+            f"NOT A COMPLETE RESULT: {errors['by_cause']['other']} inference error(s) not caused by the model "
+            f"(e.g. timeout or server error; see {workdir / 'summary.json'}). Rerun with the same --out-dir to retry them.",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 

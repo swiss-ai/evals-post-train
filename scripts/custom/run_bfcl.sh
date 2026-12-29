@@ -41,7 +41,8 @@
 #   --model-id <owner/model>   Write Every Eval Ever records of the complete results when the run is over
 #                              (docs/results.md); without it, a notice and no records.
 #   --wandb-entity <entity>    W&B entity and project to upload summary.json to (also WANDB_ENTITY, WANDB_PROJECT;
-#   --wandb-project <project>   default apertus/e-p-t-pool), when WANDB_API_KEY is set (scripts/common/wandb.sh).
+#   --wandb-project <project>   default apertus/e-p-t-pool), when WANDB_API_KEY is set and the run finished cleanly
+#                               (no non-model inference errors; scripts/common/wandb.sh).
 #   --no-wandb                 Don't upload (also WANDB_MODE=disabled).
 #   --meta <key=value>, --checkpoint-metadata <file>
 #                              Optional arbitrary checkpoint metadata (repeatable --meta; numeric/bool/JSON
@@ -181,17 +182,27 @@ echo "+ python -m scripts.custom.bfcl --version $VERSION --model $MODEL --api-ba
      "--out-dir $WORKDIR --num-threads $NUM_THREADS ${NUM_TASKS:+--limit $NUM_TASKS} (llm args not shown)"
 # Written at the end of the run: one left by an earlier run here must not be taken (and uploaded) for this one's.
 rm -f "$WORKDIR/summary.json"
-PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" "$LOCKED_VENV/bin/python" -m scripts.custom.bfcl "${ARGS[@]}"
+STATUS=0
+PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" "$LOCKED_VENV/bin/python" -m scripts.custom.bfcl "${ARGS[@]}" || STATUS=$?
+if [[ ! -f "$WORKDIR/summary.json" ]]; then
+    (( STATUS != 0 )) && exit "$STATUS"
+    die "No $WORKDIR/summary.json written by scripts.custom.bfcl."
+fi
 
 # shellcheck source=scripts/common/eee_export.sh
 source scripts/common/eee_export.sh
 eee_export "$LOCKED_VENV/bin/python"
 
 if (( WANDB_UPLOAD )); then
-    echo ""
-    echo "Uploading results to wandb"
-    UPLOAD_CMD=("$LOCKED_VENV/bin/python" -m scripts.results.update_wandb_bfcl
-                --entity "$WANDB_ENTITY" --project "$WANDB_PROJECT" --name "$NAME" --out-dir "$WORKDIR")
-    [[ -n "$CHECKPOINT_METADATA_FILE" ]] && UPLOAD_CMD+=(--checkpoint-metadata "$CHECKPOINT_METADATA_FILE")
-    PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" "${UPLOAD_CMD[@]}"
+    if (( STATUS != 0 )); then
+        echo "Skipping W&B upload because the run is incomplete (exit $STATUS; see $WORKDIR/summary.json)." >&2
+    else
+        echo ""
+        echo "Uploading results to wandb"
+        UPLOAD_CMD=("$LOCKED_VENV/bin/python" -m scripts.results.update_wandb_bfcl
+                    --entity "$WANDB_ENTITY" --project "$WANDB_PROJECT" --name "$NAME" --out-dir "$WORKDIR")
+        [[ -n "$CHECKPOINT_METADATA_FILE" ]] && UPLOAD_CMD+=(--checkpoint-metadata "$CHECKPOINT_METADATA_FILE")
+        PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" "${UPLOAD_CMD[@]}"
+    fi
 fi
+exit "$STATUS"

@@ -56,7 +56,8 @@
 #   --model-id <owner/model>   Accepted for launcher compatibility (Every Eval Ever export is not yet
 #                               implemented for AutomationBench).
 #   --wandb-entity <entity>    W&B entity and project to upload results to (also WANDB_ENTITY,
-#   --wandb-project <project>   WANDB_PROJECT; default apertus/e-p-t-pool), when WANDB_API_KEY is set.
+#   --wandb-project <project>   WANDB_PROJECT; default apertus/e-p-t-pool), when WANDB_API_KEY is set
+#                               and the run finished cleanly (no aborted or missing tasks).
 #   --no-wandb                 Don't upload (also WANDB_MODE=disabled).
 #   --wandb-traces             Also attach the full results.json as a compressed W&B trace artifact.
 #   --artifacts-dir <path>, --model-serve-id <id>  The run folder is <path>/<id> (scripts/common/artifacts.py).
@@ -74,7 +75,7 @@
 # Results: <--out-dir>/results.json (every task's score, assertions, tokens, tool calls and messages)
 # and <--out-dir>/summary.json (overall and per-domain pass_rate, avg_score/partial_credit, and any
 # infra-aborted tasks). If upstream leaves aborted tasks after its --ensure-complete loop or misses
-# expected tasks, the script prints the reason and exits non-zero.
+# expected tasks, the script prints the reason, skips W&B upload, and exits non-zero.
 #
 # Example (smoke test against a CSCS-served model):
 #   scripts/custom/run_automation_bench.sh --domains sales --model CSCS-Inference/swiss-ai/Apertus-v1.5-8B \
@@ -333,16 +334,20 @@ if [[ -n "$EEE_MODEL_ID" ]]; then
 fi
 
 if (( WANDB_UPLOAD )); then
-    echo ""
-    echo "Uploading results to wandb"
-    UPLOAD_CMD=(python3 -m scripts.results.update_wandb_automation_bench
-                --entity "$WANDB_ENTITY" --project "$WANDB_PROJECT" --name "$NAME"
-                --results-file "$RESULTS_FILE")
-    if (( WANDB_TRACES )); then UPLOAD_CMD+=(--traces); fi
-    if [[ -n "$CHECKPOINT_METADATA_FILE" ]]; then
-        UPLOAD_CMD+=(--checkpoint-metadata "$CHECKPOINT_METADATA_FILE")
+    if (( SUMMARY_RC != 0 )); then
+        echo "Skipping W&B upload because the run is incomplete (exit $SUMMARY_RC; see $SUMMARY_FILE)." >&2
+    else
+        echo ""
+        echo "Uploading results to wandb"
+        UPLOAD_CMD=(python3 -m scripts.results.update_wandb_automation_bench
+                    --entity "$WANDB_ENTITY" --project "$WANDB_PROJECT" --name "$NAME"
+                    --results-file "$RESULTS_FILE")
+        if (( WANDB_TRACES )); then UPLOAD_CMD+=(--traces); fi
+        if [[ -n "$CHECKPOINT_METADATA_FILE" ]]; then
+            UPLOAD_CMD+=(--checkpoint-metadata "$CHECKPOINT_METADATA_FILE")
+        fi
+        PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" "${UPLOAD_CMD[@]}"
     fi
-    PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" "${UPLOAD_CMD[@]}"
 fi
 
 exit "$SUMMARY_RC"

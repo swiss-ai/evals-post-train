@@ -2,11 +2,17 @@
 (no network, model or bfcl-eval: the driver imports the package only inside the functions that need it)."""
 
 import csv
+import io
 import json
+import os
 import subprocess
+import sys
 import tempfile
+import types
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from scripts.custom import bfcl
 
@@ -250,6 +256,74 @@ class GenerationArgsTests(unittest.TestCase):
     def test_only_a_smoke_run_selects_entry_ids(self):
         self.assertFalse(bfcl.generation_args("m", [], 0.0, 1, 0).run_ids)
         self.assertTrue(bfcl.generation_args("m", [], 0.0, 1, 5).run_ids)
+
+
+class MainExitCodeTests(unittest.TestCase):
+    def _run_main(self, result_rows):
+        with tempfile.TemporaryDirectory() as tmp:
+            workdir = Path(tmp)
+            registry = "custom-m-FC"
+            res_file = workdir / "result" / registry / "BFCL_v3_simple_python_result.json"
+            res_file.parent.mkdir(parents=True, exist_ok=True)
+            res_file.write_text("\n".join(json.dumps(r) for r in result_rows) + "\n")
+
+            gen_mod = types.ModuleType("bfcl_eval._llm_response_generation")
+            gen_mod.main = lambda _args: None
+            eval_mod = types.ModuleType("bfcl_eval.eval_checker.eval_runner")
+            eval_mod.main = lambda *a, **kw: None
+            utils_mod = types.ModuleType("bfcl_eval.utils")
+            utils_mod.parse_test_category_argument = lambda cats: list(cats)
+            fake_mods = {
+                "bfcl_eval": types.ModuleType("bfcl_eval"),
+                "bfcl_eval._llm_response_generation": gen_mod,
+                "bfcl_eval.eval_checker": types.ModuleType("bfcl_eval.eval_checker"),
+                "bfcl_eval.eval_checker.eval_runner": eval_mod,
+                "bfcl_eval.utils": utils_mod,
+            }
+            out, err = io.StringIO(), io.StringIO()
+            with (
+                mock.patch.dict(os.environ, {}, clear=False),
+                mock.patch.dict(sys.modules, fake_mods),
+                mock.patch.object(bfcl, "install_patches"),
+                mock.patch.object(bfcl, "register", return_value=registry),
+                mock.patch.object(bfcl, "drop_failed_entries", return_value=0),
+                mock.patch.object(
+                    bfcl,
+                    "summarize",
+                    return_value={"version": "v3", "overall": 0.5, "groups": {}, "categories": {}},
+                ),
+                redirect_stdout(out),
+                redirect_stderr(err),
+            ):
+                rc = bfcl.main([
+                    "--version", "v3",
+                    "--model", "m",
+                    "--api-base-url", "http://127.0.0.1:8000/v1",
+                    "--out-dir", str(workdir),
+                    "--test-category", "simple_python",
+                ])
+            summary = json.loads((workdir / "summary.json").read_text())
+        return rc, summary, err.getvalue()
+
+    def test_main_exits_nonzero_on_non_model_inference_error(self):
+        rc, summary, stderr = self._run_main([
+            {"id": "a", "result": "[f(1)]"},
+            {"id": "b", "result": "Error during inference: Request timed out."},
+        ])
+        self.assertEqual(rc, 1)
+        self.assertEqual(summary["inference_errors"]["by_cause"]["other"], 1)
+        self.assertIn("NOT A COMPLETE RESULT", stderr)
+
+    def test_main_exits_zero_when_only_model_errors_occur(self):
+        rc, summary, stderr = self._run_main([
+            {"id": "a", "result": "Error during inference: Error code: 400 - maximum context length is 32768"},
+            {"id": "b", "result": "Error during inference: Error code: 400 - Invalid tool call"},
+        ])
+        self.assertEqual(rc, 0)
+        self.assertEqual(summary["inference_errors"]["by_cause"]["other"], 0)
+        self.assertEqual(summary["inference_errors"]["by_cause"]["context_overflow"], 1)
+        self.assertEqual(summary["inference_errors"]["by_cause"]["invalid_tool_call"], 1)
+        self.assertEqual(stderr, "")
 
 
 if __name__ == "__main__":
