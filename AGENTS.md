@@ -1,0 +1,32 @@
+# AGENTS.md
+
+evals-post-train: stand-alone LLM evaluation infrastructure across
+lm-evaluation-harness, Inspect AI, Harbor, EvalScope, and lmms-eval
+([README.md](README.md)). **Read [CONTRIBUTING.md](CONTRIBUTING.md) first.**
+
+It is stand-alone: never couple it to downstream consumers (such as
+`evals-svc`).
+
+## Rules
+
+- **Offline checks before proposing a change:** run
+  `uv run --all-extras python -m unittest discover -s tests`, plus `bash -n`
+  (and `shellcheck --severity=error` if available) on edited shell scripts.
+  Shell scripts must stay compatible with macOS bash 3.2.
+- **E2E smoke run for benchmark changes:** whenever implementing a benchmark or
+  changing a benchmark implementation, run an end-to-end smoke run before
+  opening or finalizing a PR — a small `--limit` with `--no-wandb` against an
+  OpenAI-compatible endpoint (`--api-base-url`) to verify execution, output
+  artifacts, and scoring end to end (and `--gold --limit 2` for Harbor /
+  EvalScope where applicable). If an endpoint or cluster environment is
+  unavailable in the current environment, state that explicitly instead of
+  skipping silently.
+- **Generic & simple:** no model-specific branches or loosened shared checks
+  keyed on a model name; prefer existing per-run flags and a single code path.
+- **Pin dependencies and datasets:** pin commits/versions and run
+  `scripts/common/lock_requirements.sh` after editing `requirements/*.txt`
+  (CI fails on stale locks).
+- **Chat template, thinking models, judges, sampling, Apertus 2 flags:** follow
+  the shared policy in [README.md](README.md#chat-template) and
+  `scripts/common/` ([docs/sampling.md](docs/sampling.md),
+  [docs/thinking.md](docs/thinking.md)).
