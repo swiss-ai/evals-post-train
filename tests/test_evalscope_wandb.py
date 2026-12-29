@@ -1,9 +1,13 @@
 import json
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from scripts.results.evalscope_wandb_utils import create_model_evaluation_from_evalscope_run
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _review(instance, acc, report, completed=True, start=1000.0, end=1060.0):
@@ -87,6 +91,60 @@ class EvalScopeWandbTests(unittest.TestCase):
 
         (v1,) = [s.sample_data for s in tasks["swe_bench"].samples]
         self.assertEqual((v1["tests_passed"], v1["tests_required"], v1["failed_tests"]), (3, 3, []))
+
+    def test_run_evalscope_eval_skips_wandb_upload_on_incomplete_run(self):
+        """run_evalscope_eval.sh uploads to W&B only when scripts.evalscope.run exits 0."""
+        for run_exit, expect_upload in ((1, False), (0, True)):
+            with self.subTest(run_exit=run_exit), tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                out_dir = tmp_path / "out"
+                fake_venv = tmp_path / "venv"
+                (fake_venv / "bin").mkdir(parents=True)
+                invocations = tmp_path / "invocations.log"
+                fake_py = fake_venv / "bin" / "python"
+                fake_py.write_text(
+                    "#!/bin/bash\n"
+                    f"printf '%s\\n' \"$*\" >> '{invocations}'\n"
+                    "if [[ \"$*\" == *'scripts.evalscope.run'* ]]; then\n"
+                    f"  mkdir -p '{out_dir}'\n"
+                    f"  printf '{{\"benchmarks\": {{}}}}' > '{out_dir}/summary.json'\n"
+                    f"  exit {run_exit}\n"
+                    "fi\n"
+                    "exit 0\n"
+                )
+                fake_py.chmod(0o755)
+                env = {
+                    **os.environ,
+                    "EVALSCOPE_VENV": str(fake_venv),
+                    "WANDB_API_KEY": "test-key",
+                    "EVAL_SKIP_PREFLIGHT": "1",
+                    "EEE_AUTO_EXPORT": "0",
+                }
+                env.pop("WANDB_MODE", None)
+                env.pop("EVAL_PREBUILT_ENV", None)
+                env.pop("SKIP_INSTALL", None)
+                res = subprocess.run(
+                    [
+                        "bash",
+                        str(REPO_ROOT / "scripts/evalscope/run_evalscope_eval.sh"),
+                        "--benchmark", "swe_bench",
+                        "--model", "m",
+                        "--api-base-url", "http://127.0.0.1:8000/v1",
+                        "--sandbox", "docker",
+                        "--out-dir", str(out_dir),
+                    ],
+                    cwd=REPO_ROOT,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(res.returncode, run_exit, res.stderr)
+                logged = invocations.read_text()
+                if expect_upload:
+                    self.assertIn("scripts.results.update_wandb_evalscope", logged)
+                else:
+                    self.assertNotIn("scripts.results.update_wandb_evalscope", logged)
+                    self.assertIn("Skipping W&B upload", res.stderr)
 
 
 if __name__ == "__main__":

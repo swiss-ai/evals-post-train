@@ -25,9 +25,24 @@ It is stand-alone: never couple it to downstream consumers (such as
   runner must save full per-sample outputs and traces on disk by default
   ([docs/artifacts.md](docs/artifacts.md)), support optional W&B upload via
   `scripts/common/wandb.sh` (uploading metrics when `WANDB_API_KEY` is set, and
-  skipping cleanly on `--no-wandb`, `WANDB_MODE=disabled`, or `--gold`), and
-  export Every Eval Ever (EEE) records on complete runs
+  skipping cleanly on `--no-wandb`, `WANDB_MODE=disabled`, `--gold`, or
+  incomplete runs), and export Every Eval Ever (EEE) records on complete runs
   ([CONTRIBUTING.md](CONTRIBUTING.md)).
+- **Non-eval errors are never scored as 0 or reported as results:** configure
+  benchmarks—especially agentic ones—so infrastructure, harness, sandbox/OOM,
+  network/API/server, verifier, judge, or user-simulator errors are **not**
+  counted as zero-score failures. Exclude them from scored metrics, keep
+  traces/error diagnostics on disk (e.g., `evaluation_errors` / `n_unscored` /
+  `n_aborted`), support retry/resume where applicable, and exit non-zero. Only
+  report/publish evaluation scores (W&B upload, EEE export, tables) when all
+  expected trials/samples finished with no non-model errors; genuine failures of
+  the evaluated model itself (e.g., agent-side context overflow, empty/malformed
+  reply, or agent timeout without server errors) still count as 0 and do not
+  block reporting.
+- **Do not patch agent harnesses:** configure upstream agent harnesses and
+  frameworks through their native configuration flags, config files, and
+  environment variables rather than monkey-patching, forking, or modifying
+  upstream harness internals.
 - **Generic & simple:** no model-specific branches or loosened shared checks
   keyed on a model name; prefer existing per-run flags and a single code path.
 - **Serving & eval harness containers (`EVAL_PREBUILT_ENV=1`):** keep model

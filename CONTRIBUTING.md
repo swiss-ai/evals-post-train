@@ -5,6 +5,7 @@
 - **Stand-alone:** no coupling to a downstream consumer.
 - **Generic:** no model-specific fixes in shared code (launchers, probes, checks, scripts): no detection keyed on a model name, and no loosening of a shared check because one model trips it. A model that does not fit the generic mechanism gets an existing per-run flag (e.g. Nemotron's `--no-bos`, configured downstream in `evals-svc` suite setups), or the generic workaround documented.
 - **Simple:** one code path over extra modes; small PRs.
+- **No harness patching:** configure upstream agent harnesses and frameworks through their native configuration flags, config files, and environment variables rather than patching or modifying upstream harness internals.
 - **Pinned:** pin what you add (datasets, harness commits, packages) so runs can be repeated.
 
 ## Before you open a PR
@@ -51,7 +52,8 @@ Every runner follows the same output contract ([docs/artifacts.md](docs/artifact
 
 - **Traces by default:** every run keeps full per-sample outputs and traces on disk in `<artifacts dir>/<model serve id>/results/<framework>/...` (`--log_samples` on lm-eval and lmms-eval, `.eval` logs on Inspect, trial folders on Harbor, per-sample outputs/trajectories on EvalScope, BFCL, tau2 and AutomationBench). Full traces stay on disk rather than going to W&B.
 - **EEE export for complete runs:** launchers save `launch_settings/<time>.json` (`scripts/common/launch_settings.py`) and call `eee_export` (`scripts/common/eee_export.sh`) on completion, writing EEE records under `eee_export/<time>/<framework>/<task>/` whenever `--model-id <owner/model>` is given and the run is complete (no `--limit`, no failed requests).
-- **W&B upload by default:** launchers upload to W&B automatically via `scripts/common/wandb.sh` whenever `WANDB_API_KEY` is available, skipping only on `--no-wandb`, `WANDB_MODE=disabled`, or `--gold` (`run_tau2_bench.sh` is the current exception and uses manual `update_wandb_tau2`; new runners must upload by default).
+- **W&B upload by default:** launchers upload to W&B automatically via `scripts/common/wandb.sh` whenever `WANDB_API_KEY` is available, skipping on `--no-wandb`, `WANDB_MODE=disabled`, `--gold`, or incomplete runs with non-model errors (`run_tau2_bench.sh` is the current exception and uses manual `update_wandb_tau2`; new runners must upload by default).
+- **Non-eval errors & complete-run reporting:** configure benchmarks—especially agentic ones—so infrastructure, harness, sandbox/OOM, network/API/server, verifier, judge, or user-simulator errors are never counted as `0`. Exclude them from scored metrics, keep traces and error diagnostics on disk (e.g., `evaluation_errors`, `n_unscored`, `n_aborted`), support retry/resume where applicable, and exit non-zero. Only report/publish scores (W&B upload, EEE export, tables) when all expected trials/samples finished with zero non-model errors; genuine failures of the evaluated model itself (e.g., agent-side context overflow, empty/malformed reply, or agent timeout without server errors) still count as `0` and do not block reporting.
 
 ## Adding a framework
 

@@ -1,9 +1,13 @@
 import json
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from scripts.results.bfcl_wandb_utils import create_model_evaluation_from_bfcl_run
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 class BfclWandbTests(unittest.TestCase):
@@ -64,6 +68,71 @@ class BfclWandbTests(unittest.TestCase):
             (Path(tmp) / "summary.json").write_text(json.dumps(summary))
             evaluation, _ = create_model_evaluation_from_bfcl_run("m", Path(tmp))
         self.assertNotIn("bfcl_v4/n_inference_errors", evaluation.get_flattened_metrics())
+
+    def test_run_bfcl_skips_wandb_upload_on_incomplete_run(self):
+        """run_bfcl.sh uploads to W&B only when scripts.custom.bfcl exits 0 and wrote summary.json."""
+        cases = (
+            (1, True, 1, False, "Skipping W&B upload"),
+            (0, True, 0, True, None),
+            (2, False, 2, False, None),
+            (0, False, 1, False, "summary.json"),
+        )
+        for run_exit, write_summary, expected_rc, expect_upload, expected_stderr in cases:
+            with self.subTest(run_exit=run_exit, write_summary=write_summary), tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                out_dir = tmp_path / "out"
+                fake_venv = tmp_path / "venv"
+                (fake_venv / "bin").mkdir(parents=True)
+                invocations = tmp_path / "invocations.log"
+                fake_py = fake_venv / "bin" / "python"
+                write_cmd = (
+                    f"  printf '{{\"version\": \"v3\", \"categories\": {{}}}}' > '{out_dir}/summary.json'\n"
+                    if write_summary
+                    else ""
+                )
+                fake_py.write_text(
+                    "#!/bin/bash\n"
+                    f"printf '%s\\n' \"$*\" >> '{invocations}'\n"
+                    "if [[ \"$*\" == *'scripts.custom.bfcl'* ]]; then\n"
+                    f"  mkdir -p '{out_dir}'\n"
+                    f"{write_cmd}"
+                    f"  exit {run_exit}\n"
+                    "fi\n"
+                    "exit 0\n"
+                )
+                fake_py.chmod(0o755)
+                env = {
+                    **os.environ,
+                    "EVAL_PREBUILT_ENV": "1",
+                    "BFCL_VENV": str(fake_venv),
+                    "WANDB_API_KEY": "test-key",
+                    "EVAL_SKIP_PREFLIGHT": "1",
+                    "EEE_AUTO_EXPORT": "0",
+                }
+                env.pop("WANDB_MODE", None)
+                res = subprocess.run(
+                    [
+                        "bash",
+                        str(REPO_ROOT / "scripts/custom/run_bfcl.sh"),
+                        "--version", "v3",
+                        "--model", "m",
+                        "--api-base-url", "http://127.0.0.1:8000/v1",
+                        "--out-dir", str(out_dir),
+                    ],
+                    cwd=REPO_ROOT,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(res.returncode, expected_rc, res.stderr)
+                self.assertEqual((out_dir / "summary.json").exists(), write_summary)
+                logged = invocations.read_text()
+                if expect_upload:
+                    self.assertIn("scripts.results.update_wandb_bfcl", logged)
+                else:
+                    self.assertNotIn("scripts.results.update_wandb_bfcl", logged)
+                if expected_stderr:
+                    self.assertIn(expected_stderr, res.stderr)
 
 
 if __name__ == "__main__":
