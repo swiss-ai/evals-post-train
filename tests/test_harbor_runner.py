@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import getpass
+import http.client
 import importlib.util
 import io
 import json
@@ -578,10 +579,19 @@ class HarborCommandTest(unittest.TestCase):
                 self.assertEqual(agent.name(), "hermes")
                 self.assertEqual(agent._version, "v1.0.4")
                 self.assertIn("hermes --version", agent.get_version_command())
-                with mock.patch.object(agent, "ensure_system_dependencies", new=mock.AsyncMock()), \
+                env = mock.Mock()
+                env.upload_file = mock.AsyncMock()
+                bundle = Path(tmp) / "repo.bundle"
+                installer = Path(tmp) / "install.sh"
+                bundle.write_bytes(b"# v2 git bundle\n")
+                installer.write_text("#!/usr/bin/env bash\n")
+                with mock.patch("scripts.harbor.hermes_agent._ensure_cached_bundle", new=mock.AsyncMock(return_value=(bundle, installer))), \
+                        mock.patch.object(agent, "ensure_system_dependencies", new=mock.AsyncMock()), \
                         mock.patch.object(agent, "exec_as_agent", new=mock.AsyncMock()) as exec_agent:
-                    asyncio.run(agent.install(mock.Mock()))
+                    asyncio.run(agent.install(env))
+                self.assertEqual(env.upload_file.await_count, 2)
                 install_cmd = exec_agent.await_args.kwargs["command"]
+                self.assertIn("HERMES_REPO_URL=/tmp/.hermes-repo.bundle", install_cmd)
                 self.assertIn("--skip-browser --skip-computer-use", install_cmd)
                 self.assertIn("--branch v1.0.4", install_cmd)
                 self.assertIn("hermes --version", install_cmd)
@@ -634,12 +644,12 @@ class HarborCommandTest(unittest.TestCase):
         mod = load_hermes_module()
         self.assertEqual(mod.HermesAgent.DEFAULT_SETUP_TIMEOUT_SEC, 3600.0)
 
-        def make_agent():
+        def make_agent(version="v1.0.4"):
             if HAS_HARBOR:
-                return mod.HermesAgent(logs_dir=Path(tempfile.gettempdir()), model_name="openai/org/m", version="v1.0.4")
-            return mod.HermesAgent(version="v1.0.4")
+                return mod.HermesAgent(logs_dir=Path(tempfile.gettempdir()), model_name="openai/org/m", version=version)
+            return mod.HermesAgent(version=version)
 
-        # Concurrent installs are capped by HERMES_INSTALL_CONCURRENCY.
+        # Uncached GitHub fallback path: concurrent installs are capped by HERMES_INSTALL_CONCURRENCY.
         async def run_capped():
             active = peak = 0
 
@@ -665,11 +675,11 @@ class HarborCommandTest(unittest.TestCase):
             await asyncio.gather(*(a.install(mock.Mock()) for a in agents))
             return peak
 
-        with mock.patch.dict(os.environ, {mod.INSTALL_CONCURRENCY_ENV: "3"}):
+        with mock.patch.dict(os.environ, {mod.INSTALL_CONCURRENCY_ENV: "3", mod.BUNDLE_CACHE_ENV: "0"}):
             self.assertEqual(asyncio.run(run_capped()), 3)
 
         # HERMES_INSTALL_CONCURRENCY=0 disables the cap.
-        with mock.patch.dict(os.environ, {mod.INSTALL_CONCURRENCY_ENV: "0"}):
+        with mock.patch.dict(os.environ, {mod.INSTALL_CONCURRENCY_ENV: "0", mod.BUNDLE_CACHE_ENV: "0"}):
             self.assertEqual(asyncio.run(run_capped()), 10)
 
         # Transient failures retry up to INSTALL_ATTEMPTS, cleaning partial checkouts on retry, and succeed;
@@ -685,7 +695,8 @@ class HarborCommandTest(unittest.TestCase):
             agent = make_agent()
             agent.ensure_system_dependencies = mock.AsyncMock()
             agent.exec_as_agent = flaky_exec
-            with mock.patch.object(mod, "INSTALL_RETRY_BACKOFF_SEC", 0.0):
+            with mock.patch.dict(os.environ, {mod.BUNDLE_CACHE_ENV: "0"}), \
+                    mock.patch.object(mod, "INSTALL_RETRY_BACKOFF_SEC", 0.0):
                 await agent.install(mock.Mock())
             return commands
 
@@ -696,6 +707,326 @@ class HarborCommandTest(unittest.TestCase):
         self.assertIn('rm -rf "$HERMES_HOME/hermes-agent"', cmds[2])
         with self.assertRaisesRegex(RuntimeError, "429 from GitHub"):
             asyncio.run(run_retry(3))
+
+    def test_hermes_agent_caches_and_uploads_local_bundle(self):
+        import importlib
+        import io
+        import logging
+        import subprocess
+        import sys
+        import tarfile
+        import types
+
+        def load_hermes_module():
+            if HAS_HARBOR:
+                from scripts.harbor import hermes_agent
+                return hermes_agent
+            fake_base = types.ModuleType("harbor.environments.base")
+            fake_base.BaseEnvironment = object
+            fake_hermes = types.ModuleType("harbor.agents.installed.hermes")
+
+            class _FakeHermes:
+                def __init__(self, version=None):
+                    self._version = version
+                    self.logger = logging.getLogger("test.hermes")
+
+                async def ensure_system_dependencies(self, environment, deps):
+                    return None
+
+                async def exec_as_agent(self, environment, command, timeout_sec=None):
+                    return None
+
+            fake_hermes.Hermes = _FakeHermes
+            stubs = {
+                "harbor": types.ModuleType("harbor"),
+                "harbor.agents": types.ModuleType("harbor.agents"),
+                "harbor.agents.installed": types.ModuleType("harbor.agents.installed"),
+                "harbor.agents.installed.hermes": fake_hermes,
+                "harbor.environments": types.ModuleType("harbor.environments"),
+                "harbor.environments.base": fake_base,
+            }
+            with mock.patch.dict(sys.modules, stubs):
+                sys.modules.pop("scripts.harbor.hermes_agent", None)
+                mod = importlib.import_module("scripts.harbor.hermes_agent")
+                sys.modules.pop("scripts.harbor.hermes_agent", None)
+                return mod
+
+        mod = load_hermes_module()
+
+        def make_tarball_bytes(top_dir: str = "hermes-agent-1.0.4") -> bytes:
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+                for rel, content in (
+                    (f"{top_dir}/README.md", b"hermes\n"),
+                    (f"{top_dir}/.gitignore", b"generated.txt\n"),
+                    (f"{top_dir}/generated.txt", b"kept-despite-gitignore\n"),
+                    (f"{top_dir}/scripts/install.sh", b"#!/usr/bin/env bash\necho ok\n"),
+                ):
+                    info = tarfile.TarInfo(rel)
+                    info.size = len(content)
+                    tf.addfile(info, io.BytesIO(content))
+            return buf.getvalue()
+
+        tarball_bytes = make_tarball_bytes()
+
+        def make_agent(version="v1.0.4"):
+            if HAS_HARBOR:
+                return mod.HermesAgent(logs_dir=Path(tempfile.gettempdir()), model_name="openai/org/m", version=version)
+            return mod.HermesAgent(version=version)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = Path(tmp) / "cache"
+            downloads = 0
+
+            def fake_download(ref, dest):
+                nonlocal downloads
+                downloads += 1
+                dest.write_bytes(tarball_bytes)
+                return "tag" if ref.startswith("v") else "branch"
+
+            # 1. Multiple concurrent installs download once, cache in HERMES_CACHE_DIR, and upload the bundle.
+            async def run_cached_concurrent():
+                uploads = []
+                commands = []
+
+                async def fake_exec(environment, command, timeout_sec=None):
+                    commands.append(command)
+
+                agents = [make_agent("v1.0.4") for _ in range(6)]
+                envs = []
+                for a in agents:
+                    a.ensure_system_dependencies = mock.AsyncMock()
+                    a.exec_as_agent = fake_exec
+                    env = mock.Mock()
+
+                    async def _up(src, dst, _uploads=uploads):
+                        _uploads.append((Path(src), dst))
+
+                    env.upload_file = _up
+                    envs.append(env)
+                await asyncio.gather(*(a.install(e) for a, e in zip(agents, envs)))
+                return uploads, commands
+
+            with mock.patch.dict(os.environ, {mod.CACHE_DIR_ENV: str(cache_dir)}, clear=False), \
+                    mock.patch.object(mod, "_download_ref_tarball", side_effect=fake_download):
+                old_umask = os.umask(0o077)
+                try:
+                    uploads, commands = asyncio.run(run_cached_concurrent())
+                finally:
+                    os.umask(old_umask)
+                # Second wave reuses the on-disk cache with zero downloads.
+                asyncio.run(run_cached_concurrent())
+
+            self.assertEqual(downloads, 1)
+            self.assertEqual(len(uploads), 12)
+            self.assertEqual(uploads[0][1], mod.SANDBOX_BUNDLE_PATH)
+            self.assertEqual(uploads[1][1], mod.SANDBOX_INSTALLER_PATH)
+            # World-readable even when host umask is restrictive (0077) so non-root sandbox users can read uploads.
+            bundle_path = cache_dir / "hermes-agent-v1.0.4.bundle"
+            installer_path = cache_dir / "hermes-install-v1.0.4.sh"
+            self.assertEqual(bundle_path.stat().st_mode & 0o777, 0o644)
+            self.assertEqual(installer_path.stat().st_mode & 0o777, 0o644)
+            for cmd in commands:
+                self.assertIn(f"HERMES_REPO_URL={mod.SANDBOX_BUNDLE_PATH}", cmd)
+                self.assertIn(f"bash {mod.SANDBOX_INSTALLER_PATH}", cmd)
+                self.assertIn("--branch v1.0.4", cmd)
+                self.assertNotIn("raw.githubusercontent.com", cmd)
+                # Cleanup must not fail set -e when running as a non-root agent user.
+                self.assertIn("2>/dev/null || true", cmd)
+                # Verify cached command respects an existing sandbox --agent-env HERMES_REPO_URL.
+                prefix = cmd.split(f"bash {mod.SANDBOX_INSTALLER_PATH}")[0]
+                default_val = subprocess.check_output(
+                    ["bash", "-c", prefix + 'printf "%s" "$HERMES_REPO_URL"'],
+                    env={"PATH": os.environ.get("PATH", "")},
+                    text=True,
+                )
+                self.assertEqual(default_val, mod.SANDBOX_BUNDLE_PATH)
+                override_val = subprocess.check_output(
+                    ["bash", "-c", prefix + 'printf "%s" "$HERMES_REPO_URL"'],
+                    env={"PATH": os.environ.get("PATH", ""), "HERMES_REPO_URL": "https://mirror.example/hermes.git"},
+                    text=True,
+                )
+                self.assertEqual(override_val, "https://mirror.example/hermes.git")
+
+            # 2. The generated bundle clones cleanly with install.sh's exact flags (`--filter=blob:none --branch v1.0.4`)
+            #    and preserves files matched by .gitignore inside the release tarball.
+            clone_dir = Path(tmp) / "cloned"
+            subprocess.run(
+                ["git", "clone", "--filter=blob:none", "--branch", "v1.0.4", str(bundle_path), str(clone_dir)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+            desc = subprocess.check_output(["git", "-C", str(clone_dir), "describe", "--tags"], text=True).strip()
+            self.assertEqual(desc, "v1.0.4")
+            self.assertEqual((clone_dir / "README.md").read_text(), "hermes\n")
+            self.assertEqual((clone_dir / "generated.txt").read_text(), "kept-despite-gitignore\n")
+
+            # 2b. Bundle creation disables background git gc/maintenance (large repos like hermes-agent
+            #     have >30k files and otherwise spawn detached `git gc --auto` that races temp dir cleanup).
+            git_calls = []
+            real_run = mod.subprocess.run
+
+            def spy_run(cmd, *args, **kwargs):
+                git_calls.append(cmd)
+                return real_run(cmd, *args, **kwargs)
+
+            spy_tar = Path(tmp) / "spy.tar.gz"
+            spy_tar.write_bytes(tarball_bytes)
+            with mock.patch.object(mod.subprocess, "run", side_effect=spy_run):
+                mod._build_bundle_from_tarball(
+                    spy_tar, "v1.0.4", "tag", Path(tmp) / "spy.bundle", Path(tmp) / "spy.sh"
+                )
+            self.assertTrue(git_calls)
+            for cmd in git_calls:
+                self.assertEqual(cmd[:5], ["git", "-c", "gc.auto=0", "-c", "maintenance.auto=false"])
+
+            # 3. Relative HERMES_CACHE_DIR works cleanly despite git running in a temporary extraction directory.
+            rel_cache = Path("rel-hermes-cache")
+            orig_cwd = os.getcwd()
+            try:
+                os.chdir(tmp)
+                with mock.patch.dict(os.environ, {mod.CACHE_DIR_ENV: str(rel_cache)}, clear=False), \
+                        mock.patch.object(mod, "_download_ref_tarball", side_effect=fake_download):
+                    rel_bundle, rel_installer = mod._prepare_cached_bundle_sync("v1.0.4")
+            finally:
+                os.chdir(orig_cwd)
+            self.assertTrue(rel_bundle.is_absolute())
+            self.assertTrue(mod._is_valid_bundle(rel_bundle))
+            self.assertTrue(mod._is_valid_installer(rel_installer))
+
+            # 4. Corrupted cached bundle is automatically redownloaded and replaced.
+            bundle_path.write_bytes(b"corrupt")
+            with mock.patch.dict(os.environ, {mod.CACHE_DIR_ENV: str(cache_dir)}, clear=False), \
+                    mock.patch.object(mod, "_download_ref_tarball", side_effect=fake_download):
+                rebuilt_bundle, _ = mod._prepare_cached_bundle_sync("v1.0.4")
+            self.assertEqual(downloads, 3)
+            self.assertTrue(mod._is_valid_bundle(rebuilt_bundle))
+
+            # 5. Mutable branch refs use a process-scoped temp cache rather than persistent HERMES_CACHE_DIR.
+            self.assertTrue(mod._is_immutable_ref("v1.0.4"))
+            self.assertTrue(mod._is_immutable_ref("a" * 40))
+            self.assertFalse(mod._is_immutable_ref("main"))
+            with mock.patch.dict(os.environ, {mod.CACHE_DIR_ENV: str(cache_dir)}, clear=False):
+                self.assertEqual(mod._cache_dir_for("v1.0.4"), cache_dir.resolve())
+                self.assertNotEqual(mod._cache_dir_for("main"), cache_dir.resolve())
+
+            # 6. Concurrent host-cache failures are negatively cached so waiting coroutines fall back immediately
+            #    without repeating the failed download N times serially.
+            fail_calls = 0
+            fallback_cmds = []
+
+            def failing_download(ref, dest):
+                nonlocal fail_calls
+                fail_calls += 1
+                raise OSError("offline")
+
+            async def run_concurrent_fallback():
+                agents = [make_agent("v9.9.9") for _ in range(6)]
+                for a in agents:
+                    a.ensure_system_dependencies = mock.AsyncMock()
+
+                    async def fake_exec(environment, command, timeout_sec=None):
+                        fallback_cmds.append(command)
+
+                    a.exec_as_agent = fake_exec
+                await asyncio.gather(*(a.install(mock.Mock()) for a in agents))
+
+            with mock.patch.dict(os.environ, {mod.CACHE_DIR_ENV: str(cache_dir)}, clear=False), \
+                    mock.patch.object(mod, "_download_ref_tarball", side_effect=failing_download):
+                asyncio.run(run_concurrent_fallback())
+            self.assertEqual(fail_calls, 1)
+            self.assertEqual(len(fallback_cmds), 6)
+            for cmd in fallback_cmds:
+                self.assertIn("raw.githubusercontent.com", cmd)
+                self.assertNotIn("HERMES_REPO_URL=", cmd)
+
+            # 7. Host HERMES_REPO_URL skips host tarball caching and forwards the URL into the sandbox.
+            host_override_cmds = []
+
+            async def run_host_override():
+                agent = make_agent("v1.0.4")
+                agent.ensure_system_dependencies = mock.AsyncMock()
+
+                async def fake_exec(environment, command, timeout_sec=None):
+                    host_override_cmds.append(command)
+
+                agent.exec_as_agent = fake_exec
+                await agent.install(mock.Mock())
+
+            with mock.patch.dict(
+                os.environ,
+                {"HERMES_REPO_URL": "https://mirror.example/hermes$v1.git", mod.CACHE_DIR_ENV: str(cache_dir)},
+                clear=False,
+            ), mock.patch.object(mod, "_download_ref_tarball", side_effect=AssertionError("should not download")):
+                asyncio.run(run_host_override())
+            self.assertEqual(len(host_override_cmds), 1)
+            self.assertIn("raw.githubusercontent.com", host_override_cmds[0])
+            prefix = host_override_cmds[0].split('installer="$(mktemp)"')[0]
+            forwarded = subprocess.check_output(
+                ["bash", "-c", prefix + 'printf "%s" "$HERMES_REPO_URL"'],
+                env={"PATH": os.environ.get("PATH", "")},
+                text=True,
+            )
+            self.assertEqual(forwarded, "https://mirror.example/hermes$v1.git")
+
+            # 8. Different default concurrency limits (cached vs uncached) keep distinct semaphores on the same loop.
+            async def check_distinct_semaphores():
+                loop = asyncio.get_running_loop()
+                async with mod._install_slot(mod.DEFAULT_INSTALL_CONCURRENCY):
+                    async with mod._install_slot(mod.DEFAULT_UNCACHED_INSTALL_CONCURRENCY):
+                        sems = mod._INSTALL_SEMAPHORES[loop]
+                        self.assertIn(mod.DEFAULT_INSTALL_CONCURRENCY, sems)
+                        self.assertIn(mod.DEFAULT_UNCACHED_INSTALL_CONCURRENCY, sems)
+                        self.assertIsNot(
+                            sems[mod.DEFAULT_INSTALL_CONCURRENCY],
+                            sems[mod.DEFAULT_UNCACHED_INSTALL_CONCURRENCY],
+                        )
+
+            with mock.patch.dict(os.environ, {mod.INSTALL_CONCURRENCY_ENV: ""}, clear=False):
+                asyncio.run(check_distinct_semaphores())
+
+            # 9. Slash-containing refs preserve '/' in GitHub archive URLs, '..' is rejected, and
+            #    http.client.IncompleteRead is retried by _download_file.
+            seen_urls = []
+
+            def record_download(url, dest):
+                seen_urls.append(url)
+                dest.write_bytes(b"ok")
+
+            with mock.patch.object(mod, "_download_file", side_effect=record_download):
+                kind = mod._download_ref_tarball("release/v1.0", Path(tmp) / "slash.tar.gz")
+            self.assertEqual(kind, "tag")
+            self.assertEqual(
+                seen_urls,
+                [f"https://github.com/{mod.HERMES_REPO_SLUG}/archive/refs/tags/release/v1.0.tar.gz"],
+            )
+            for bad_ref in ("../evil", "a/../b", "/leading"):
+                with self.assertRaises(ValueError):
+                    mod._download_ref_tarball(bad_ref, Path(tmp) / "bad.tar.gz")
+
+            attempts = 0
+
+            class _FakeResp(io.BytesIO):
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+
+            def flaky_urlopen(req, timeout=None):
+                nonlocal attempts
+                attempts += 1
+                if attempts == 1:
+                    raise http.client.IncompleteRead(b"partial")
+                return _FakeResp(b"complete")
+
+            dl_dest = Path(tmp) / "retried.bin"
+            with mock.patch.object(mod.urllib.request, "urlopen", side_effect=flaky_urlopen), \
+                    mock.patch.object(mod, "DOWNLOAD_RETRY_BACKOFF_SEC", 0.0):
+                mod._download_file("https://example.invalid/file", dl_dest)
+            self.assertEqual(attempts, 2)
+            self.assertEqual(dl_dest.read_bytes(), b"complete")
 
     def test_other_agents_and_gold_runs_take_no_sampling(self):
         args = run.parse_args(
