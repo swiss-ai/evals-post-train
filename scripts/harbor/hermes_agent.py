@@ -231,7 +231,7 @@ def _build_bundle_from_tarball(tarball_path: Path, ref: str, ref_kind: str, bund
     """Extract `tarball_path`, create a single-root-commit git bundle for `ref`, and stage `install.sh`."""
     bundle_out = bundle_out.resolve()
     installer_out = installer_out.resolve()
-    with tempfile.TemporaryDirectory(prefix="hermes-bundle-build-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="hermes-bundle-build-", ignore_cleanup_errors=True) as tmp:
         extract_root = Path(tmp) / "extract"
         extract_root.mkdir()
         with tarfile.open(tarball_path, "r:gz") as tf:
@@ -254,7 +254,7 @@ def _build_bundle_from_tarball(tarball_path: Path, ref: str, ref_kind: str, bund
 
         def run_git(*args: str) -> None:
             subprocess.run(
-                ["git", *args],
+                ["git", "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args],
                 cwd=repo_dir,
                 env=git_env,
                 check=True,

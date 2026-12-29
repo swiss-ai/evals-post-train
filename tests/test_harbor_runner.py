@@ -862,6 +862,25 @@ class HarborCommandTest(unittest.TestCase):
             self.assertEqual((clone_dir / "README.md").read_text(), "hermes\n")
             self.assertEqual((clone_dir / "generated.txt").read_text(), "kept-despite-gitignore\n")
 
+            # 2b. Bundle creation disables background git gc/maintenance (large repos like hermes-agent
+            #     have >30k files and otherwise spawn detached `git gc --auto` that races temp dir cleanup).
+            git_calls = []
+            real_run = mod.subprocess.run
+
+            def spy_run(cmd, *args, **kwargs):
+                git_calls.append(cmd)
+                return real_run(cmd, *args, **kwargs)
+
+            spy_tar = Path(tmp) / "spy.tar.gz"
+            spy_tar.write_bytes(tarball_bytes)
+            with mock.patch.object(mod.subprocess, "run", side_effect=spy_run):
+                mod._build_bundle_from_tarball(
+                    spy_tar, "v1.0.4", "tag", Path(tmp) / "spy.bundle", Path(tmp) / "spy.sh"
+                )
+            self.assertTrue(git_calls)
+            for cmd in git_calls:
+                self.assertEqual(cmd[:5], ["git", "-c", "gc.auto=0", "-c", "maintenance.auto=false"])
+
             # 3. Relative HERMES_CACHE_DIR works cleanly despite git running in a temporary extraction directory.
             rel_cache = Path("rel-hermes-cache")
             orig_cwd = os.getcwd()
