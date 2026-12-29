@@ -30,9 +30,22 @@ It is stand-alone: never couple it to downstream consumers (such as
   ([CONTRIBUTING.md](CONTRIBUTING.md)).
 - **Generic & simple:** no model-specific branches or loosened shared checks
   keyed on a model name; prefer existing per-run flags and a single code path.
-- **Pin dependencies and datasets:** pin commits/versions and run
-  `scripts/common/lock_requirements.sh` after editing `requirements/*.txt`
-  (CI fails on stale locks).
+- **Serving & eval harness containers (`EVAL_PREBUILT_ENV=1`):** keep model
+  serving isolated in its own serving container (`containers/env_*.toml`,
+  `scripts/direct_serving/`) and evaluate strictly over an OpenAI-compatible
+  HTTP endpoint (`--api-base-url` / `$EVAL_API_BASE_URL`)—never load model
+  weights in the eval container. Keep runners compatible with the prebuilt eval
+  harness image (`containers/Dockerfile.eval`, `EVAL_PREBUILT_ENV=1`, both
+  standalone and in `scripts/direct_serving/job.py`) with no runtime dependency
+  installs: pin commits/versions, declare new Python dependencies in
+  `requirements/*.txt`, run `scripts/common/lock_requirements.sh` to update
+  `requirements/*.lock` (CI fails on stale locks), install from `.lock` in
+  `containers/Dockerfile.eval`, and update `containers/eval-image-inputs.txt`
+  for any newly copied file (only `--no-deps` pinned repos fetched via
+  `scripts/common/pinned_repo.sh`, such as `lm-eval-harness.txt` and
+  `apertus2.txt`, stay out of the image).
+- **No secrets:** never commit or log secrets, API keys, or credentials (keep
+  keys in the environment or `scripts/secrets.env`).
 - **Chat template, thinking models, judges, sampling, Apertus 2 flags:** follow
   the shared policy in [README.md](README.md#chat-template) and
   `scripts/common/` ([docs/sampling.md](docs/sampling.md),
