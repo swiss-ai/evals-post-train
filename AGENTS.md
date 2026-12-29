@@ -16,11 +16,18 @@ It is stand-alone: never couple it to downstream consumers (such as
 - **E2E smoke run for benchmark changes:** whenever implementing a benchmark or
   changing a benchmark implementation, run an end-to-end smoke run before
   opening or finalizing a PR — a small `--limit` with `--no-wandb` against an
-  OpenAI-compatible endpoint (`--api-base-url`) to verify execution, output
-  artifacts, and scoring end to end (and `--gold --limit 2` for Harbor /
-  EvalScope where applicable). If an endpoint or cluster environment is
-  unavailable in the current environment, state that explicitly instead of
-  skipping silently.
+  OpenAI-compatible endpoint (`--api-base-url`) to verify execution, saved
+  per-sample traces/output artifacts, and scoring end to end (and
+  `--gold --limit 2` for Harbor / EvalScope where applicable). If an endpoint
+  or cluster environment is unavailable in the current environment, state that
+  explicitly instead of skipping silently.
+- **Run outputs contract (traces, optional W&B, EEE):** every benchmark and
+  runner must save full per-sample outputs and traces on disk by default
+  ([docs/artifacts.md](docs/artifacts.md)), support optional W&B upload via
+  `scripts/common/wandb.sh` (uploading metrics when `WANDB_API_KEY` is set, and
+  skipping cleanly on `--no-wandb`, `WANDB_MODE=disabled`, or `--gold`), and
+  export Every Eval Ever (EEE) records on complete runs
+  ([CONTRIBUTING.md](CONTRIBUTING.md)).
 - **Generic & simple:** no model-specific branches or loosened shared checks
   keyed on a model name; prefer existing per-run flags and a single code path.
 - **Pin dependencies and datasets:** pin commits/versions and run
