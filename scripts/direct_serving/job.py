@@ -56,7 +56,6 @@ from swiss_ai_model_launch.launchers.topology import Topology
 
 from scripts.common import artifacts
 from scripts.direct_serving.eval_steps import (
-    DEFAULT_MOUNTS,
     HEALTH_POLL_SECONDS,
     REPO_ROOT,
     SCHEDULE,
@@ -64,9 +63,9 @@ from scripts.direct_serving.eval_steps import (
     checked_image_commit,
     emit,
     eval_edf,
+    eval_mounts,
     exports,
     fill,
-    mount_unless_held,
     preamble,
     run_calls,
     run_eval_function,
@@ -382,12 +381,7 @@ def main(argv: list[str] | None = None) -> int:
     script = render(
         launch_args,
         image_commit=image_commit,
-        mounts=[
-            *DEFAULT_MOUNTS,
-            *mount_unless_held(args.model, user),
-            *mount_unless_held(root, user),
-            *args.mount,
-        ],
+        mounts=eval_mounts(user, args.model, root, *args.mount),
         evals=args.evals,
         serial_evals=args.serial_evals,
         ready_timeout=args.ready_timeout,

@@ -21,16 +21,15 @@ from typing import NamedTuple
 
 from scripts.common import artifacts
 from scripts.direct_serving.eval_steps import (
-    DEFAULT_MOUNTS,
     HEALTH_POLL_SECONDS,
     SCHEDULE,
     add_job_arguments,
     checked_image_commit,
     emit,
     eval_edf,
+    eval_mounts,
     exports,
     fill,
-    mount_unless_held,
     preamble,
     run_calls,
     run_eval_function,
@@ -251,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
         servers=servers,
         server_logs=server_logs,
         image_commit=checked_image_commit(args.eval_image_commit),
-        mounts=[*DEFAULT_MOUNTS, *(held for path in (root, *args.mount) for held in mount_unless_held(path, user))],
+        mounts=eval_mounts(user, root, *args.mount),
         account=args.account or grp.getgrgid(os.getgid()).gr_name,
         partition=args.partition,
         time=args.time,

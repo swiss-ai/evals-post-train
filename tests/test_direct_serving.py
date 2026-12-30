@@ -332,7 +332,38 @@ class EvalImageTests(unittest.TestCase):
         for held in ("/users/me/ckpt", "/capstor/scratch/cscs/me/m/", "/iopsstor/scratch/cscs/me/m", str(eval_steps.REPO_ROOT / "m")):
             self.assertEqual(eval_steps.mount_unless_held(held, "me"), [], held)
         self.assertEqual(eval_steps.mount_unless_held("/users/other/ckpt", "me"), ["/users/other/ckpt"])  # only the user's own home is mounted
+        self.assertEqual(eval_steps.mount_unless_held("/users/me/../other/ckpt", "me"), ["/users/other/ckpt"])
         self.assertEqual(eval_steps.mount_unless_held("Qwen/Qwen3-8B", "me"), [])  # a Hugging Face name is not a path
+        self.assertEqual(eval_steps.mount_unless_held("hf:org/model", "me"), [])
+        self.assertEqual(eval_steps.mount_unless_held("/", "me"), [])
+        self.assertEqual(eval_steps.mount_unless_held("/foo/..", "me"), [])
+        self.assertEqual(eval_steps.mount_unless_held("/users/me/src:/dst", "me"), ["/users/me/src:/dst"])
+
+    def test_eval_mounts_includes_scratch_when_outside_default_mounts(self) -> None:
+        beverin_scratch = "/ritom/scratch/cscs/me"
+        for raw_scratch in (beverin_scratch + "/", "/ritom/scratch//cscs/me"):
+            with self.subTest(scratch=raw_scratch), patch.dict(os.environ, {"SCRATCH": raw_scratch}, clear=False):
+                mounts = eval_steps.eval_mounts("me", "/store/m", f"{beverin_scratch}/evals-post-train/artifacts", "/extra")
+            self.assertEqual(mounts, [*eval_steps.DEFAULT_MOUNTS, beverin_scratch, "/store/m", "/extra"])
+
+        for scratch in (
+            "/iopsstor/scratch/cscs/me",
+            "/iopsstor/scratch//cscs/me",
+            "/capstor/scratch/cscs/me",
+            "/tmp",
+            "/tmp/.",
+            "/",
+            "/foo/..",
+            "/ritom/scratch:weird",
+            "",
+            "relative/scratch",
+        ):
+            with self.subTest(scratch=scratch), patch.dict(os.environ, {"SCRATCH": scratch}, clear=False):
+                self.assertEqual(eval_steps.eval_mounts("me", "/store/m"), [*eval_steps.DEFAULT_MOUNTS, "/store/m"])
+
+    def test_apertus2_rocm_edf_is_writable_for_plugin_install(self) -> None:
+        edf = tomllib.loads((eval_steps.REPO_ROOT / "containers" / "env_vllm_apertus2_rocm.toml").read_text())
+        self.assertIs(edf.get("writable"), True)
 
     def test_job_writes_the_edf_before_the_first_eval(self) -> None:
         script = _render(self, ["echo hi"])
@@ -754,6 +785,24 @@ class MainTests(unittest.TestCase):
         self.assertIn("$PATH && echo hi'", stdout.getvalue())
         self.assertIn('    "/extra"\n', stdout.getvalue())
         self.assertIn('    "/store/m",\n', stdout.getvalue())  # the model's directory, which no default mount holds
+
+    def test_mounts_non_default_scratch_in_job_and_eval_job(self) -> None:
+        beverin_scratch = "/ritom/scratch/cscs/me"
+        with (
+            patch.dict(os.environ, {"SCRATCH": beverin_scratch}, clear=False),
+            patch.object(eval_steps, "image_published", return_value=True),
+            patch.object(eval_job, "server_logs_of", return_value="/runs/s11/logs/11"),
+        ):
+            os.environ.pop("ARTIFACTS_DIR", None)
+            serve_script = self._render_main(self._argv("--eval-image-commit", "abc123", "--eval", "echo hi"))
+            with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(eval_job.main(["--account", "a", "--eval-image-commit", "abc123", "--eval", "11", "echo hi"]), 0)
+            eval_only_script = stdout.getvalue()
+
+        for label, script in (("job.py", serve_script), ("eval_job.py", eval_only_script)):
+            with self.subTest(script=label):
+                self.assertIn(f'    "{beverin_scratch}"', script)
+                self.assertNotIn(f'    "{beverin_scratch}/evals-post-train/artifacts"', script)
 
     def test_missing_image_stops_before_a_script_is_made(self) -> None:
         with (

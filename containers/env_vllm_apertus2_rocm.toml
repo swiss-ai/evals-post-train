@@ -13,6 +13,9 @@ mounts = [
 ]
 
 workdir = "/opt"
+# Needed so --pre-launch-cmds can pip-install apertus-common at startup (docs/thinking.md),
+# matching env_vllm_apertus2.toml.
+writable = true
 
 [env]
 # NCCL_DEBUG = "INFO"  # uncomment for debugging
