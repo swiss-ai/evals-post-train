@@ -20,11 +20,11 @@ Harbor's OpenSandboxEnvironment does the sandbox lifecycle, exec and file transf
   a dropped connection during verification could look like a passing test run.
 - Sandboxes are created with secure_access (per-sandbox access credentials, which the SDK sends
   with each call): Breithorn's server refuses sandboxes without it.
-- On the Kata endpoint, Docker Hub is not pulled from directly: it answers 429 to many pulls. Images
-  listed in configs/image_copies.json (SWE-bench Verified, Terminal-Bench 2, Terminal-Bench 4,
-  Multi-SWE-bench) come from our copies in the cluster's registry, pinned by digest (image_copies in
-  configs/endpoints.json); other Docker Hub images come through its pull-through cache
-  (docker_hub_mirror).
+- On the Kata endpoint, Docker Hub is not pulled from directly: it answers 429 to many pulls, and
+  AWS Public ECR rate-limits high-concurrency pulls too. Images listed in configs/image_copies.json
+  (SWE-bench Verified, Terminal-Bench 2, Terminal-Bench 4, Multi-SWE-bench, DeepSWE) come from our
+  copies in the cluster's registry, pinned by digest (image_copies in configs/endpoints.json); other
+  Docker Hub images come through its pull-through cache (docker_hub_mirror).
 - Sandboxes carry created-by=<user name> and the sandbox-run=<OPENSANDBOX_RUN_LABEL> metadata (set per run by run.py), and
   delete_run_sandboxes (scripts/common/opensandbox_sandbox.py) removes what a run left behind.
 
@@ -127,21 +127,22 @@ def mirrored_image(image: str, mirror: str) -> str:
 
 
 def copied_image(image: str, project: str) -> str | None:
-    """Our copy of a Docker Hub image in the registry project `project`, by digest; None if there
+    """Our copy of an image in the registry project `project`, by digest; None if there
     is none. Keys in IMAGE_COPIES_FILE omit `:latest`, keep explicit tags (`repo:tag`) and digests
-    (`repo:tag@sha256:...`), and put official images under `library/`."""
+    (`repo:tag@sha256:...`), put official Docker Hub images under `library/`, and keep external
+    registry hostnames (e.g. `public.ecr.aws/...`)."""
     first, slash, rest = image.partition("/")
     if slash and first in ("docker.io", "index.docker.io", "registry-1.docker.io"):
         image = rest
-    elif slash and ("." in first or ":" in first or first == "localhost"):
-        return None
     ref = image.removesuffix(":latest")
     if "/" not in ref:
         ref = f"library/{ref}"
     digest = json.loads(IMAGE_COPIES_FILE.read_text()).get(ref)
     if not digest:
         return None
-    repository = ref.split("@", 1)[0].split(":", 1)[0]
+    head, slash, tail = ref.split("@", 1)[0].rpartition("/")
+    tail = tail.split(":", 1)[0]
+    repository = f"{head}/{tail}" if slash else tail
     return f"{project}/{repository}@{digest}"
 
 

@@ -2355,13 +2355,15 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
 
     def test_copied_images_come_from_our_registry_by_digest(self):
         copies = json.loads(osb_env.IMAGE_COPIES_FILE.read_text())
-        self.assertEqual(len(copies), 2288)  # 500 SWE-bench Verified + 89 TB2 + 66 TB4 + 1632 Multi-SWE + debian helper
+        self.assertEqual(len(copies), 2401)  # 500 SWE-bench Verified + 89 TB2 + 66 TB4 + 1632 Multi-SWE + 113 DeepSWE + debian helper
         self.assertTrue(all(re.fullmatch("sha256:[0-9a-f]{64}", digest) for digest in copies.values()))
         untagged_repo, untagged_digest = next((k, v) for k, v in copies.items() if ":" not in k)
         tagged_ref, tagged_digest = next((k, v) for k, v in copies.items() if k.startswith("alexgshaw/"))
         tagged_repo = tagged_ref.split(":", 1)[0]
         tb4_ref, tb4_digest = next((k, v) for k, v in copies.items() if k.startswith("harborframework/"))
         tb4_repo = tb4_ref.split("@", 1)[0].split(":", 1)[0]
+        deepswe_ref, deepswe_digest = next((k, v) for k, v in copies.items() if k.startswith("public.ecr.aws/"))
+        deepswe_repo = deepswe_ref.rsplit(":", 1)[0]
         debian_digest = copies["library/debian:bookworm-slim"]
         env = self.environment()
         with mock.patch.dict(os.environ, {osb_env.IMAGE_COPIES_ENV: "r/eval", osb_env.DOCKER_HUB_MIRROR_ENV: "m/hub"}):
@@ -2381,6 +2383,10 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
             tb4_other = tb4_ref.rsplit("@", 1)[0] + "@sha256:" + "0" * 64
             env._image_ref = tb4_other
             self.assertEqual(env._resolve_image_spec({}), f"m/hub/{tb4_other}")
+            env._image_ref = deepswe_ref
+            self.assertEqual(env._resolve_image_spec({}), f"r/eval/{deepswe_repo}@{deepswe_digest}")
+            env._image_ref = f"{deepswe_repo}:other"
+            self.assertEqual(env._resolve_image_spec({}), f"{deepswe_repo}:other")
             for image in ("debian:bookworm-slim", "docker.io/debian:bookworm-slim", "library/debian:bookworm-slim"):
                 env._image_ref = image
                 self.assertEqual(env._resolve_image_spec({}), f"r/eval/library/debian@{debian_digest}")
