@@ -26,19 +26,6 @@ wheels = [
 ]
 
 [[package]]
-name = "aioboto3"
-version = "15.5.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "aiobotocore", extra = ["boto3"] },
-    { name = "aiofiles" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/a2/01/92e9ab00f36e2899315f49eefcd5b4685fbb19016c7f19a9edf06da80bb0/aioboto3-15.5.0.tar.gz", hash = "sha256:ea8d8787d315594842fbfcf2c4dce3bac2ad61be275bc8584b2ce9a3402a6979", size = 255069, upload-time = "2025-10-30T13:37:16.122Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/e5/3e/e8f5b665bca646d43b916763c901e00a07e40f7746c9128bdc912a089424/aioboto3-15.5.0-py3-none-any.whl", hash = "sha256:cc880c4d6a8481dd7e05da89f41c384dbd841454fc1998ae25ca9c39201437a6", size = 35913, upload-time = "2025-10-30T13:37:14.549Z" },
-]
-
-[[package]]
 name = "aiobotocore"
 version = "2.25.1"
 source = { registry = "https://pypi.org/simple" }
@@ -54,11 +41,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/62/94/2e4ec48cf1abb89971cb2612d86f979a6240520f0a659b53a43116d344dc/aiobotocore-2.25.1.tar.gz", hash = "sha256:ea9be739bfd7ece8864f072ec99bb9ed5c7e78ebb2b0b15f29781fbe02daedbc", size = 120560, upload-time = "2025-10-28T22:33:21.787Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/95/2a/d275ec4ce5cd0096665043995a7d76f5d0524853c76a3d04656de49f8808/aiobotocore-2.25.1-py3-none-any.whl", hash = "sha256:eb6daebe3cbef5b39a0bb2a97cffbe9c7cb46b2fcc399ad141f369f3c2134b1f", size = 86039, upload-time = "2025-10-28T22:33:19.949Z" },
-]
-
-[package.optional-dependencies]
-boto3 = [
-    { name = "boto3" },
 ]
 
 [[package]]
@@ -1555,11 +1537,11 @@ wheels = [
 
 [[package]]
 name = "inspect-ai"
-version = "0.3.260"
+version = "0.3.299"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "agent-client-protocol" },
-    { name = "aioboto3" },
+    { name = "aiobotocore" },
     { name = "anyio" },
     { name = "beautifulsoup4" },
     { name = "boto3" },
@@ -1575,6 +1557,7 @@ dependencies = [
     { name = "jsonpath-ng" },
     { name = "jsonref" },
     { name = "jsonschema" },
+    { name = "markdown-it-py" },
     { name = "mmh3" },
     { name = "nest-asyncio2" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -1599,21 +1582,23 @@ dependencies = [
     { name = "zipp" },
     { name = "zstandard" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f9/8f/3d447960249dfb42fc9867d3f81bf9bd49f2fa997da7990c6d6ffcbc7f10/inspect_ai-0.3.260.tar.gz", hash = "sha256:5f6fbd7bc1fae0a770dc04e208daa9275de71f6d6b85b5fb68c162a1c4e0496f", size = 36166529, upload-time = "2026-08-21T13:29:16.99Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/53/87/f67e2eee7bf23fccb0a0925aa7584606b1acab2f8ffdb8bfc4a6e6891b63/inspect_ai-0.3.299.tar.gz", hash = "sha256:04d22c11472fc7da508e92e01ebabb85f684c4c42a26ad95a94863542c52bde9", size = 8537379, upload-time = "2026-12-29T21:38:32.637Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/31/ad/46717621abc2bdfdc0c361597bc550e8cee410fbf9707d46df3a4101e418/inspect_ai-0.3.260-py3-none-any.whl", hash = "sha256:3da1dd4e4cbaec248b507799beb71eb9917eee1062eab1d9aeb6a8b5a03a386a", size = 35136508, upload-time = "2026-08-21T13:29:09.289Z" },
+    { url = "https://files.pythonhosted.org/packages/88/cf/eb2f6da0d6c7bf541bfcbb5abe7bac3323d0e359c00c7cacbc97ab33c782/inspect_ai-0.3.299-py3-none-any.whl", hash = "sha256:5ea6e1164a91a4792dd96d4dd8a8548f6ca974bd69a622f5f41f2bf0d282e851", size = 36311702, upload-time = "2026-12-29T21:38:29.542Z" },
 ]
 
 [[package]]
 name = "inspect-evals"
-version = "0.20.0"
+version = "0.30.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "backoff" },
     { name = "datasets" },
     { name = "hf-xet" },
+    { name = "httpx" },
     { name = "huggingface-hub" },
     { name = "inspect-ai" },
+    { name = "inspect-evals-utils", extra = ["huggingface"] },
     { name = "jinja2" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -1624,9 +1609,33 @@ dependencies = [
     { name = "tiktoken" },
     { name = "toml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/61/60/ad725d0b4a91cfdd62cea2e99110e025b11c389c5fcc1912bbaf3a3599b1/inspect_evals-0.20.0.tar.gz", hash = "sha256:08af9e211cc4c3fb2955fd5734e4feee0b7c721d4098b05f7a6cecd4d2652cc3", size = 37699137, upload-time = "2026-09-11T14:43:54.289Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/48/18/90e12c8d7595c78eac0f7b7ee42c23b6863ff649e7e61725d8cdee0bc2bb/inspect_evals-0.30.0.tar.gz", hash = "sha256:f525054f50f361527773638d07c902ae9da25ca9e9f510a8816713c7e9bbf990", size = 38986673, upload-time = "2026-11-23T23:31:51.981Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7b/0c/6dad96e4af640e5fe533b2ed50ac7f5565245b87e2e5034678c327ad8481/inspect_evals-0.20.0-py3-none-any.whl", hash = "sha256:6db2e849144bac3c3b0e05cc976a829bc2fae94a72d0d1d091d970ea202b1d82", size = 21078982, upload-time = "2026-09-11T14:43:50.811Z" },
+    { url = "https://files.pythonhosted.org/packages/6f/42/9da4264d5665abb33a24ba7e8c75a662c94558c18062c0961c81b68847d5/inspect_evals-0.30.0-py3-none-any.whl", hash = "sha256:78b7c2e27fd4f2a85069a4fe0b782b2da9407e36e917a0d4c18eb848539cfa89", size = 21422059, upload-time = "2026-11-23T23:31:48.893Z" },
+]
+
+[[package]]
+name = "inspect-evals-utils"
+version = "0.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "backoff" },
+    { name = "inspect-ai" },
+    { name = "platformdirs" },
+    { name = "pyyaml" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/87/84/d6fd7197304ca6b812a8bef2b6986c40679ab11b50d61d7dee444787e393/inspect_evals_utils-0.2.0.tar.gz", hash = "sha256:0e80fa51d903b6b6ec51228f982a411ecbfd285b359f0fb55d417c1d7a2d1a08", size = 34476, upload-time = "2026-11-06T09:34:56.492Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/38/1a/96faf8b3869373037bd5bb4dac107bc931e8d720bea7378173f977585d50/inspect_evals_utils-0.2.0-py3-none-any.whl", hash = "sha256:e8601daba89cbcff4faa1938b00277b6317233f69204ca24f594c04f852c9ab8", size = 38737, upload-time = "2026-11-06T09:34:55.091Z" },
+]
+
+[package.optional-dependencies]
+huggingface = [
+    { name = "datasets" },
+    { name = "hf-xet" },
+    { name = "httpx" },
+    { name = "huggingface-hub" },
+    { name = "requests" },
 ]
 
 [[package]]
@@ -2588,11 +2597,11 @@ wheels = [
 
 [[package]]
 name = "nest-asyncio2"
-version = "1.7.2"
+version = "1.7.4"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/b4/73/731debf26e27e0a0323d7bda270dc2f634b398e38f040a09da1f4351d0aa/nest_asyncio2-1.7.2.tar.gz", hash = "sha256:1921d70b92cc4612c374928d081552efb59b83d91b2b789d935c665fa01729a8", size = 14743, upload-time = "2026-02-13T00:34:04.386Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/32/2c/70e3b6bb2189cfd260280b7e1042bd622949a258663f95e887fada4ac1e6/nest_asyncio2-1.7.4.tar.gz", hash = "sha256:995b1409d926ec55e0876ea39a69bffdd8852cf1db3652c177e8c8ffdbcaf3cc", size = 16891, upload-time = "2026-10-07T22:31:50.507Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c5/3c/3179b85b0e1c3659f0369940200cd6d0fa900e6cefcc7ea0bc6dd0e29ffb/nest_asyncio2-1.7.2-py3-none-any.whl", hash = "sha256:f5dfa702f3f81f6a03857e9a19e2ba578c0946a4ad417b4c50a24d7ba641fe01", size = 7843, upload-time = "2026-02-13T00:34:02.691Z" },
+    { url = "https://files.pythonhosted.org/packages/09/ed/559d2915dce85794bc0c36064043da170da50cd98746dcbddd85d5932017/nest_asyncio2-1.7.4-py3-none-any.whl", hash = "sha256:86e77b52c3d1496b294af3c944b44213b9b82a12a5ee590c0acc4ca4692ef6c7", size = 8543, upload-time = "2026-10-07T22:31:49.245Z" },
 ]
 
 [[package]]
@@ -3408,6 +3417,15 @@ wheels = [
 ]
 
 [[package]]
+name = "pypdf"
+version = "7.4.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/34/eb/29d0fc2724ebf0d78be78e6d3f48b2eb3bb44440136b666a0becc2ce99b9/pypdf-7.4.2.tar.gz", hash = "sha256:f1051628b0743fbbb547b7d2a2cfac8a66dafd038605502b8a0f5fd815ce9f59", size = 7301874, upload-time = "2026-12-19T09:25:11.256Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/22/9e/d1dfa9f3fe72390050fff365c34137aab93f9d46771046fdd33ba0281ada/pypdf-7.4.2-py3-none-any.whl", hash = "sha256:50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7", size = 441183, upload-time = "2026-12-19T09:25:08.781Z" },
+]
+
+[[package]]
 name = "pyperclip"
 version = "1.11.0"
 source = { registry = "https://pypi.org/simple" }
@@ -4004,6 +4022,7 @@ ci = [
     { name = "huggingface-hub" },
     { name = "inspect-evals" },
     { name = "openai" },
+    { name = "pypdf" },
     { name = "shellcheck-py" },
     { name = "swiss-ai-model-launch" },
     { name = "tokenizers" },
@@ -4014,11 +4033,12 @@ requires-dist = [
     { name = "agent-client-protocol", marker = "extra == 'ci'", specifier = "<1" },
     { name = "aiohttp", marker = "extra == 'ci'", specifier = ">=3.9" },
     { name = "huggingface-hub", marker = "extra == 'ci'", specifier = ">=1.16.0" },
-    { name = "inspect-ai", specifier = ">=0.3.258" },
+    { name = "inspect-ai", specifier = ">=0.3.283" },
     { name = "inspect-evals", marker = "extra == 'ci'" },
     { name = "matplotlib", specifier = ">=3.8" },
     { name = "openai", marker = "extra == 'ci'" },
     { name = "pandas", specifier = ">=2.3.0" },
+    { name = "pypdf", marker = "extra == 'ci'" },
     { name = "shellcheck-py", marker = "extra == 'ci'", specifier = ">=0.10.0.1" },
     { name = "swiss-ai-model-launch", marker = "extra == 'ci'", git = "https://github.com/swiss-ai/model-launch.git?rev=fa000afd670f3ae95b2748b58113297279e86dc9" },
     { name = "tokenizers", marker = "extra == 'ci'", specifier = "==0.23.3" },
