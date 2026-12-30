@@ -15,8 +15,18 @@ import os
 from harbor.environments.docker.docker import DockerEnvironment
 from harbor.environments.docker.utils import default_docker_platform, ensure_docker_image_built
 
+from scripts.common.sandbox_apt import FIX_EOL_APT_SOURCES_COMMAND
+
 
 class PlatformDockerEnvironment(DockerEnvironment):
+    async def start(self, force_build: bool) -> None:
+        await super().start(force_build)
+        result = await self.exec(FIX_EOL_APT_SOURCES_COMMAND, cwd="/", user="root", timeout_sec=60)
+        if result.return_code != 0:
+            raise RuntimeError(
+                f"container {self.session_id}: fixing EOL Debian apt sources failed: {(result.stderr or '').strip()}"
+            )
+
     async def _ensure_egress_control_sidecar_image_built(self) -> None:
         self._env_vars.egress_control_sidecar_image_name = await ensure_docker_image_built(
             docker_name=self._EGRESS_CONTROL_SIDECAR_DOCKER_NAME,
