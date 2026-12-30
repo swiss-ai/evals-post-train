@@ -252,6 +252,8 @@ INSPECT_HTTP_POOL_KEEPALIVE_CONNECTIONS=0 scripts/inspect_ai/run_inspect_eval.sh
   -- -M stream=false -M client_timeout=86400 -M max_retries=0
 ```
 
+For Apertus 2, append `-M strict_tools=false` to the last command because its vLLM plugin rejects strict tool schemas.
+
 For Docker, omit `--sandbox opensandbox` and pass `--task-arg image=<local tag>`. Never use `--sandbox local`. Lean files can run programs while compiling.
 
 Set the context on the server (e.g. `--max-model-len 131072`). See [BrowseComp-Plus](#browsecomp-plus) for long runs and how the agent drops old rounds as the context fills. An attempt ends at the first reply without a tool call, 96 replies or 98,304 output tokens. Each command gets 300 seconds and returns up to 16 KiB. Append `--epochs 8` to the last command for mean accuracy over eight attempts.
