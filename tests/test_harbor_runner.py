@@ -2355,11 +2355,13 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
 
     def test_copied_images_come_from_our_registry_by_digest(self):
         copies = json.loads(osb_env.IMAGE_COPIES_FILE.read_text())
-        self.assertEqual(len(copies), 2222)  # 500 SWE-bench Verified + 89 TB2 + 1632 Multi-SWE + debian helper
+        self.assertEqual(len(copies), 2288)  # 500 SWE-bench Verified + 89 TB2 + 66 TB4 + 1632 Multi-SWE + debian helper
         self.assertTrue(all(re.fullmatch("sha256:[0-9a-f]{64}", digest) for digest in copies.values()))
         untagged_repo, untagged_digest = next((k, v) for k, v in copies.items() if ":" not in k)
         tagged_ref, tagged_digest = next((k, v) for k, v in copies.items() if k.startswith("alexgshaw/"))
         tagged_repo = tagged_ref.split(":", 1)[0]
+        tb4_ref, tb4_digest = next((k, v) for k, v in copies.items() if k.startswith("harborframework/"))
+        tb4_repo = tb4_ref.split("@", 1)[0].split(":", 1)[0]
         debian_digest = copies["library/debian:bookworm-slim"]
         env = self.environment()
         with mock.patch.dict(os.environ, {osb_env.IMAGE_COPIES_ENV: "r/eval", osb_env.DOCKER_HUB_MIRROR_ENV: "m/hub"}):
@@ -2373,6 +2375,12 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
                 self.assertEqual(env._resolve_image_spec({}), f"r/eval/{tagged_repo}@{tagged_digest}")
             env._image_ref = f"{tagged_repo}:other"
             self.assertEqual(env._resolve_image_spec({}), f"m/hub/{tagged_repo}:other")
+            for image in (tb4_ref, f"docker.io/{tb4_ref}"):
+                env._image_ref = image
+                self.assertEqual(env._resolve_image_spec({}), f"r/eval/{tb4_repo}@{tb4_digest}")
+            tb4_other = tb4_ref.rsplit("@", 1)[0] + "@sha256:" + "0" * 64
+            env._image_ref = tb4_other
+            self.assertEqual(env._resolve_image_spec({}), f"m/hub/{tb4_other}")
             for image in ("debian:bookworm-slim", "docker.io/debian:bookworm-slim", "library/debian:bookworm-slim"):
                 env._image_ref = image
                 self.assertEqual(env._resolve_image_spec({}), f"r/eval/library/debian@{debian_digest}")
@@ -2440,8 +2448,9 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
                 mock.patch.object(osb_env.DockerfileReplay, "replay", mock.AsyncMock(return_value=osb_env.ImageConfig())):
             asyncio.run(env.start(force_build=False))
         start.assert_awaited_once()
-        self.assertIn("overcommit_memory", exec_.await_args.args[0])
-        self.assertEqual(exec_.await_args.kwargs["user"], "root")
+        root_cmds = [call.args[0] for call in exec_.await_args_list if call.kwargs.get("user") == "root"]
+        self.assertTrue(any("overcommit_memory" in cmd for cmd in root_cmds), root_cmds)
+        self.assertTrue(any("archive.debian.org" in cmd for cmd in root_cmds), root_cmds)
         self.assertEqual(env._resolve_image_spec({}), "ubuntu:24.04")
         self.assertEqual(env._build_network_policy({}).default_action, "allow")
         # The replay installs packages: a restricted task is created public and restricted after it.
@@ -2568,6 +2577,55 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
         second = manager.list_sandbox_infos.await_args.args[0]
         self.assertEqual((second.metadata, second.page), ({"sandbox-run": "run-1"}, 2))
         manager.close.assert_awaited_once()
+
+    def test_environments_fix_eol_apt_sources_on_start(self):
+        from harbor.models.task.config import EnvironmentConfig
+        from harbor.models.trial.paths import TrialPaths
+        from scripts.common.sandbox_apt import FIX_EOL_APT_SOURCES_COMMAND
+        from scripts.harbor import docker_environment as docker_env
+
+        # OpenSandbox: runs FIX_EOL_APT_SOURCES_COMMAND as root and raises on failure.
+        env = self.environment()
+        ok = mock.Mock(return_code=0, stderr="")
+        fail = mock.Mock(return_code=1, stderr="sed failed")
+        with mock.patch.object(osb_env.OpenSandboxEnvironment, "start", mock.AsyncMock()), \
+                mock.patch.object(env, "exec", mock.AsyncMock(side_effect=[ok, ok])) as exec_:
+            asyncio.run(env.start(force_build=False))
+        self.assertEqual(exec_.await_args_list[1].args[0], FIX_EOL_APT_SOURCES_COMMAND)
+        self.assertEqual(exec_.await_args_list[1].kwargs["user"], "root")
+        with mock.patch.object(osb_env.OpenSandboxEnvironment, "start", mock.AsyncMock()), \
+                mock.patch.object(env, "exec", mock.AsyncMock(side_effect=[ok, fail])):
+            with self.assertRaisesRegex(RuntimeError, "EOL Debian apt sources"):
+                asyncio.run(env.start(force_build=False))
+
+        # K8sPodEnvironment: runs FIX_EOL_APT_SOURCES_COMMAND as root before Dockerfile replay.
+        k8s_inst = k8s_env.K8sPodEnvironment(
+            self.root / "environment", "task", "session", TrialPaths(self.root / "trial-k8s"),
+            EnvironmentConfig(docker_image="repo/image:1"),
+        )
+        k8s_inst._manager = mock.Mock(
+            start=mock.AsyncMock(),
+            create_sandbox=mock.AsyncMock(return_value="sb1"),
+            _sandboxes={"sb1": mock.Mock(pod="pod-1")},
+        )
+        with mock.patch.object(k8s_inst, "exec", mock.AsyncMock(return_value=ok)) as exec_:
+            asyncio.run(k8s_inst.start(force_build=False))
+        self.assertEqual(exec_.await_args_list[0].args[0], FIX_EOL_APT_SOURCES_COMMAND)
+        self.assertEqual(exec_.await_args_list[0].kwargs["user"], "root")
+
+        # PlatformDockerEnvironment: runs FIX_EOL_APT_SOURCES_COMMAND as root after super().start().
+        docker_inst = docker_env.PlatformDockerEnvironment(
+            self.root / "environment", "task", "session", TrialPaths(self.root / "trial-docker"),
+            EnvironmentConfig(docker_image="repo/image:1"),
+        )
+        with mock.patch.object(docker_env.DockerEnvironment, "start", mock.AsyncMock()), \
+                mock.patch.object(docker_inst, "exec", mock.AsyncMock(return_value=ok)) as exec_:
+            asyncio.run(docker_inst.start(force_build=False))
+        exec_.assert_awaited_once_with(FIX_EOL_APT_SOURCES_COMMAND, cwd="/", user="root", timeout_sec=60)
+        with mock.patch.object(docker_env.DockerEnvironment, "start", mock.AsyncMock()), \
+                mock.patch.object(docker_inst, "exec", mock.AsyncMock(return_value=mock.Mock(return_code=1, stderr=None))):
+            with self.assertRaisesRegex(RuntimeError, "EOL Debian apt sources"):
+                asyncio.run(docker_inst.start(force_build=False))
 
 
 if __name__ == "__main__":

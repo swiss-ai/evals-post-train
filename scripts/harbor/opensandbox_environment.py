@@ -21,9 +21,10 @@ Harbor's OpenSandboxEnvironment does the sandbox lifecycle, exec and file transf
 - Sandboxes are created with secure_access (per-sandbox access credentials, which the SDK sends
   with each call): Breithorn's server refuses sandboxes without it.
 - On the Kata endpoint, Docker Hub is not pulled from directly: it answers 429 to many pulls. Images
-  listed in configs/image_copies.json (SWE-bench Verified, Terminal-Bench 2, Multi-SWE-bench) come
-  from our copies in the cluster's registry, pinned by digest (image_copies in configs/endpoints.json);
-  other Docker Hub images come through its pull-through cache (docker_hub_mirror).
+  listed in configs/image_copies.json (SWE-bench Verified, Terminal-Bench 2, Terminal-Bench 4,
+  Multi-SWE-bench) come from our copies in the cluster's registry, pinned by digest (image_copies in
+  configs/endpoints.json); other Docker Hub images come through its pull-through cache
+  (docker_hub_mirror).
 - Sandboxes carry created-by=<user name> and the sandbox-run=<OPENSANDBOX_RUN_LABEL> metadata (set per run by run.py), and
   delete_run_sandboxes (scripts/common/opensandbox_sandbox.py) removes what a run left behind.
 
@@ -71,6 +72,7 @@ from scripts.common.opensandbox_sandbox import (  # noqa: F401
     sandbox_metadata,
 )
 from scripts.common.dockerfile_replay import DockerfileReplay, ImageConfig
+from scripts.common.sandbox_apt import FIX_EOL_APT_SOURCES_COMMAND
 from scripts.harbor.model_tunnel import ModelTunnel, ModelTunnelConfig
 
 # Creating a sandbox can wait on a pull of a several-GB image (the SDK's default request is 30 s).
@@ -126,8 +128,8 @@ def mirrored_image(image: str, mirror: str) -> str:
 
 def copied_image(image: str, project: str) -> str | None:
     """Our copy of a Docker Hub image in the registry project `project`, by digest; None if there
-    is none. Keys in IMAGE_COPIES_FILE omit `:latest`, keep explicit tags (`repo:tag`), and put
-    official images under `library/`."""
+    is none. Keys in IMAGE_COPIES_FILE omit `:latest`, keep explicit tags (`repo:tag`) and digests
+    (`repo:tag@sha256:...`), and put official images under `library/`."""
     first, slash, rest = image.partition("/")
     if slash and first in ("docker.io", "index.docker.io", "registry-1.docker.io"):
         image = rest
@@ -139,7 +141,7 @@ def copied_image(image: str, project: str) -> str | None:
     digest = json.loads(IMAGE_COPIES_FILE.read_text()).get(ref)
     if not digest:
         return None
-    repository = ref.split(":", 1)[0]
+    repository = ref.split("@", 1)[0].split(":", 1)[0]
     return f"{project}/{repository}@{digest}"
 
 
@@ -218,6 +220,7 @@ class KataSandboxEnvironment(OpenSandboxEnvironment):
         self._creation_policy = NetworkPolicy() if replay.stages else self.network_policy
         await super().start(force_build)
         await self._allow_overcommit()
+        await self._fix_eol_apt_sources()
         self._image = await replay.replay(exports)
         if self._image.user:
             self._image_uid = await self._uid(self._image.user)
@@ -248,6 +251,15 @@ class KataSandboxEnvironment(OpenSandboxEnvironment):
         result = await self.exec(OVERCOMMIT_COMMAND, cwd="/", user="root", timeout_sec=60)
         if result.return_code != 0:
             raise RuntimeError(f"sandbox {self.session_id}: setting vm.overcommit_memory failed: {result.stderr.strip()}")
+
+    async def _fix_eol_apt_sources(self) -> None:
+        # Debian 11 (bullseye) reached LTS EOL and its security pool returns 404 on deb.debian.org;
+        # repoint bullseye images to archive.debian.org before Dockerfile replay or agent install.
+        result = await self.exec(FIX_EOL_APT_SOURCES_COMMAND, cwd="/", user="root", timeout_sec=60)
+        if result.return_code != 0:
+            raise RuntimeError(
+                f"sandbox {self.session_id}: fixing EOL Debian apt sources failed: {(result.stderr or '').strip()}"
+            )
 
     def _resolve_image_spec(self, sdk: dict[str, Any]) -> Any:
         # The replay's FROM image, or the task's docker_image (no registry credentials here).

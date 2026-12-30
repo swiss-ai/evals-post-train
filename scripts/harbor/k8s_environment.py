@@ -38,6 +38,7 @@ from harbor.models.trial.paths import EnvironmentPaths
 
 from scripts.common.k8s_sandbox import K8sPodSandboxManager
 from scripts.common.dockerfile_replay import DockerfileReplay, ImageConfig, as_user, in_dir
+from scripts.common.sandbox_apt import FIX_EOL_APT_SOURCES_COMMAND
 
 ENVIRONMENT_TYPE = "evals-k8s"
 
@@ -110,6 +111,7 @@ class K8sPodEnvironment(BaseEnvironment):
         exports = await replay.export_stages()
         self._sandbox_id = await self._manager.create_sandbox(None, self._pod_config(replay.image), self.session_id_suffix())
         self._pod = self._manager._sandboxes[self._sandbox_id].pod
+        await self._fix_eol_apt_sources()
         self._image = await replay.replay(exports)
         # Harbor's Docker environment bind-mounts these from the trial dir, so they exist by
         # construction; in a pod nobody makes them, and the verifier's redirect into
@@ -121,6 +123,13 @@ class K8sPodEnvironment(BaseEnvironment):
             raise RuntimeError(f"pod {self._pod}: creating the log directories failed: {result.stderr.strip()[-500:]}")
         if self.network_policy.network_mode != NetworkMode.PUBLIC:
             await self._apply_network_policy(self.network_policy)
+
+    async def _fix_eol_apt_sources(self) -> None:
+        result = await self.exec(FIX_EOL_APT_SOURCES_COMMAND, cwd="/", user="root", timeout_sec=60)
+        if result.return_code != 0:
+            raise RuntimeError(
+                f"pod {self._pod}: fixing EOL Debian apt sources failed: {(result.stderr or '').strip()[-500:]}"
+            )
 
     def _pod_config(self, image: str) -> Dict[str, Any]:
         memory_mb = self._effective_memory_mb
