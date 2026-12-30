@@ -228,6 +228,40 @@ python -m scripts.results.update_wandb_inspect --entity <entity> --project <proj
 
 `update_wandb_inspect.py` parses the `.eval` log(s) (task scores, metrics, and a bounded per-sample summary) into the same `ModelEvaluation` structure the harness pipeline uses, and uploads through the same shared `upload_multi_model_results`, so Inspect and lm-eval-harness runs look the same in W&B. Auth uses `WANDB_API_KEY` (environment or `scripts/secrets.env`, as for `run_lm_eval.sbatch`).
 
+#### Agentic miniF2F and ProofNet
+
+The model uses `bash` to edit `Main.lean`, run Lean and fix errors on [miniF2F](https://huggingface.co/datasets/EPFL-LARA/minif2f-solutions) (244 test problems) and [ProofNet](https://huggingface.co/datasets/EPFL-LARA/proofnet-solutions) (186). The prompt follows [mini-lean-agent](https://github.com/TomasOrtega/mini-lean-agent) as used by [Goedel-Prover-V3](https://github.com/princeton-pli/Goedel-Prover-V3).
+
+Before the first cluster run, someone with registry access needs to build and push the `linux/amd64` Lean and Mathlib image once.
+
+```bash
+image=rl-registry.swissai.svc.cscs.ch/eval/lean-mathlib:v4.36.0
+docker build -f containers/Dockerfile.lean -t "$image" containers
+docker push "$image"
+
+# Check the image and judge with validation proofs, without calling a model.
+task=scripts/inspect_ai/tasks/lean_agentic.py
+scripts/inspect_ai/run_inspect_eval.sh --task "$task@minif2f_agentic" --name lean-reference \
+  --model mockllm/model --sandbox opensandbox --eval-set \
+  --task-arg split=validation --limit 2 --no-wandb -- --solver "$task@lean_reference"
+
+# Run both test splits against a server that parses tool calls.
+INSPECT_HTTP_POOL_KEEPALIVE_CONNECTIONS=0 scripts/inspect_ai/run_inspect_eval.sh \
+  --task "$task@minif2f_agentic,$task@proofnet_agentic" --name lean-test --eval-set \
+  --model <model> --api-base-url <url> --sandbox opensandbox \
+  -- -M stream=false -M client_timeout=86400 -M max_retries=0
+```
+
+For Apertus 2, append `-M strict_tools=false` to the last command because its vLLM plugin rejects strict tool schemas.
+
+For Docker, omit `--sandbox opensandbox` and pass `--task-arg image=<local tag>`. Never use `--sandbox local`. Lean files can run programs while compiling.
+
+Set the context on the server (e.g. `--max-model-len 131072`). See [BrowseComp-Plus](#browsecomp-plus) for long runs and how the agent drops old rounds as the context fills. An attempt ends at the first reply without a tool call, 96 replies or 98,304 output tokens. Each command gets 300 seconds and returns up to 16 KiB. Append `--epochs 8` to the last command for mean accuracy over eight attempts.
+
+The judge checks the saved file even at a limit. The proof must compile within 10 minutes in the network-disabled sandbox (2 CPUs, 12 GB). Lean's `lake comparator` checks that the statement is unchanged, the proof uses only Lean's three standard axioms and the kernel accepts it. The log keeps the submitted file and verdict. Judge failures stop the run.
+
+On Lean 4.36, two miniF2F problems need a higher recursion limit, set in the file header. ProofNet validation omits `Ireland_Rosen_exercise_18_4` because its notation changed. All 858 included statements compile. The judge accepted 239/244 validation and 243/244 test reference proofs for miniF2F, and 174/184 validation and 180/186 test proofs for ProofNet.
+
 #### BrowseComp
 
 `scripts/inspect_ai/tasks/browsecomp_search.py` runs [BrowseComp](https://openai.com/index/browsecomp/) on the live web: the 1,266 questions of OpenAI's file, with the query template of inspect_evals' `browse_comp`. A system message tells the model to find and check the facts with two tools on Tavily:
