@@ -106,6 +106,7 @@ def _task(repo: str, revision: str, split: Split, image: str) -> Task:
     service = ComposeService(
         image=image, command=["sleep", "infinity"], init=False, stop_grace_period="1s",
         working_dir="/workspace", user="agent", network_mode="none", cpus=2, mem_limit="12g",
+        environment={"HOME": "/home/agent"},  # OpenSandbox keeps HOME=/root when switching users.
     )
     shell = ToolDef(bash(timeout=300), max_output=16 * 1024).as_tool()
     return Task(
