@@ -183,6 +183,49 @@ def joined_lines(messages: List[Any]) -> str:
     return "\n".join(lines) + "\n" if lines else ""
 
 
+def passwd_lookup_command(user: str) -> tuple[str, bool]:
+    """POSIX /bin/sh command to look up `(uid, home)` for `user` (`name`, `uid`, or `user:group`).
+
+    Returns `(script, is_numeric)`. OpenSandbox's execd switches UID without updating HOME, so
+    both Inspect's and Harbor's OpenSandbox environments look up the target user's passwd home
+    and pass it explicitly (matching Docker/runc).
+    """
+    name = user.split(":", 1)[0]
+    quoted = shlex.quote(name)
+    is_numeric = name.isdigit()
+    match = f'[ "$id" = {quoted} ]' if is_numeric else f'[ "$u" = {quoted} ]'
+    lookup = (
+        f"entry=$(getent passwd {quoted} 2>/dev/null || true); "
+        f'if [ -z "$entry" ] && [ -r /etc/passwd ]; then '
+        f'while IFS=: read -r u p id g gecos h rest || [ -n "$u" ]; do '
+        f'if {match}; then entry="$u:x:$id:::$h:"; break; fi; '
+        f"done < /etc/passwd; fi; "
+    )
+    if is_numeric:
+        return lookup + 'printf "%s\\n" "$entry"', True
+    return (
+        lookup
+        + f'if [ -n "$entry" ]; then printf "%s\\n" "$entry"; '
+        + f'else uid=$(id -u {quoted}) && printf "::%s:::\\n" "$uid"; fi'
+    ), False
+
+
+def parse_passwd_lookup(user: str, stdout: str) -> tuple[int, Optional[str]]:
+    """Parses the stdout of `passwd_lookup_command(user)` into `(uid, home)`."""
+    name = user.split(":", 1)[0]
+    lines = stdout.splitlines()
+    fields = lines[0].split(":") if lines and lines[0] else []
+    home = fields[5] if len(fields) >= 6 and fields[5] else None
+    if name.isdigit():
+        return int(name), home
+    return int(fields[2]), home
+
+
+def user_home_env(uid: Optional[int], home: Optional[str]) -> Dict[str, str]:
+    """Default HOME for a command that switches UID (matching Docker/runc: passwd home or `/`)."""
+    return {"HOME": home or "/"} if uid is not None else {}
+
+
 def tar_dir_bytes(source_dir: Union[str, Path]) -> bytes:
     """A gzipped tar of source_dir's contents."""
     buf = io.BytesIO()

@@ -46,7 +46,6 @@ import asyncio
 import json
 import logging
 import os
-import shlex
 from pathlib import Path
 from typing import Any
 
@@ -68,8 +67,11 @@ from scripts.common.opensandbox_sandbox import (  # noqa: F401
     USE_SERVER_PROXY,
     delete_run_sandboxes,
     joined_lines,
+    parse_passwd_lookup,
+    passwd_lookup_command,
     replace_egress_policy,
     sandbox_metadata,
+    user_home_env,
 )
 from scripts.common.dockerfile_replay import DockerfileReplay, ImageConfig
 from scripts.common.sandbox_apt import FIX_EOL_APT_SOURCES_COMMAND
@@ -180,6 +182,8 @@ class KataSandboxEnvironment(OpenSandboxEnvironment):
         self._image_ref: str | None = None
         self._image = ImageConfig()
         self._image_uid: int | None = None
+        self._image_home: str | None = None
+        self._users: dict[str, tuple[int, str | None]] = {}
         self._creation_policy: NetworkPolicy | None = None
         self._model_tunnel: ModelTunnel | None = None
         super().__init__(*args, **kwargs)
@@ -224,7 +228,7 @@ class KataSandboxEnvironment(OpenSandboxEnvironment):
         await self._fix_eol_apt_sources()
         self._image = await replay.replay(exports)
         if self._image.user:
-            self._image_uid = await self._uid(self._image.user)
+            self._image_uid, self._image_home = await self._resolve_exec_user(self._image.user)
         if self._creation_policy != self.network_policy:
             await self._apply_network_policy(self.network_policy)
         config = ModelTunnelConfig.from_env()
@@ -271,14 +275,31 @@ class KataSandboxEnvironment(OpenSandboxEnvironment):
         copy = copied_image(image, copies) if copies else None
         return copy or (mirrored_image(image, mirror) if mirror else image)
 
-    async def _uid(self, user: str) -> int:
-        """The uid of the Dockerfile's USER: commands here take a uid, not a name."""
-        if user.isdigit():
-            return int(user)
-        result = await self.exec(f"id -u {shlex.quote(user)}", cwd="/", user="root", timeout_sec=60)
-        if result.return_code != 0 or not result.stdout.strip().isdigit():
-            raise RuntimeError(f"sandbox {self.session_id}: no uid for the Dockerfile's USER {user}: {result.stderr.strip()}")
-        return int(result.stdout.strip())
+    async def _lookup_user(self, user: str) -> tuple[int, str | None]:
+        """Numeric uid and /etc/passwd home for `user` (`name`, `uid`, or `user:group`)."""
+        script, is_numeric = passwd_lookup_command(user)
+        result = await self.exec(script, cwd="/", user="root", timeout_sec=60)
+        if is_numeric:
+            return parse_passwd_lookup(user, result.stdout if result.return_code == 0 else "")
+        if result.return_code != 0 or not result.stdout.strip():
+            raise RuntimeError(f"sandbox {self.session_id}: no uid for user {user}: {(result.stderr or '').strip()}")
+        try:
+            return parse_passwd_lookup(user, result.stdout)
+        except (IndexError, ValueError) as exc:
+            raise RuntimeError(f"sandbox {self.session_id}: no uid for user {user}: {result.stdout.strip()}") from exc
+
+    async def _resolve_exec_user(self, user: str | int | None) -> tuple[int | None, str | None]:
+        raw = user if user is not None and str(user).split(":", 1)[0] else self.default_user
+        if raw is None:
+            return self._image_uid, self._image_home
+        key = str(raw).split(":", 1)[0]
+        if not key:
+            return self._image_uid, self._image_home
+        if key in ("0", "root"):
+            return 0, "/root"
+        if key not in self._users:
+            self._users[key] = await self._lookup_user(key)
+        return self._users[key]
 
     def _resolve_user(self, user: str | int | None) -> str | int | None:
         resolved = super()._resolve_user(user)
@@ -303,10 +324,12 @@ class KataSandboxEnvironment(OpenSandboxEnvironment):
     ) -> ExecResult:
         if not self._sandbox:
             raise RuntimeError("Sandbox not found. Please start the environment first.")
+        uid, home = await self._resolve_exec_user(user)
+        merged_env = {**user_home_env(uid, home), **self._image.env, **(self._merge_env(env) or {})}
         execution = await self._sandbox.commands.run(
             command,
             opts=self._build_run_command_opts(
-                self._load_opensandbox(), cwd, {**self._image.env, **(self._merge_env(env) or {})}, timeout_sec, user
+                self._load_opensandbox(), cwd, merged_env, timeout_sec, uid
             ),
         )
         return_code = execution.exit_code

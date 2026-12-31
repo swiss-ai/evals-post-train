@@ -117,7 +117,9 @@ class ExecTest(unittest.TestCase):
         self.m = opensandbox_sandbox
         self.sandbox = types.SimpleNamespace(id="sb-1", files=_Files())
         spec = self.m.ServiceSpec(name="default", image="x", working_dir="/work", env={"A": "1"})
-        self.env = self.m.OpenSandboxEnvironment(self.sandbox, ImageConfig(env={"B": "2"}), spec, 1000, "/usr/bin/timeout")
+        self.env = self.m.OpenSandboxEnvironment(
+            self.sandbox, ImageConfig(env={"B": "2"}), spec, 1000, "/usr/bin/timeout", "/home/agent"
+        )
         self.calls = []
         self.results = []
 
@@ -139,15 +141,41 @@ class ExecTest(unittest.TestCase):
         self.assertEqual(result.stdout, "out\n")
         call = self.calls[0]
         self.assertEqual(call["argv"], ["ls", "-l"])
-        self.assertEqual((call["cwd"], call["uid"], call["env"]), ("/work", 1000, {"A": "1", "B": "2"}))
+        self.assertEqual(
+            (call["cwd"], call["uid"], call["env"]), ("/work", 1000, {"HOME": "/home/agent", "A": "1", "B": "2"})
+        )
 
     def test_cwd_env_and_timeout(self):
         self.run_(self.env.exec(["make"], cwd="sub", env={"C": "3"}, timeout=10))
         call = self.calls[0]
         self.assertEqual(call["cwd"], "/work/sub")
-        self.assertEqual(call["env"], {"A": "1", "B": "2", "C": "3"})
+        self.assertEqual(call["env"], {"HOME": "/home/agent", "A": "1", "B": "2", "C": "3"})
         # The wrapper by absolute path, never through the image's PATH.
         self.assertEqual(call["argv"][:6], ["/usr/bin/timeout", "-s", "TERM", "-k", "5s", "10s"])
+
+    def test_explicit_home_overrides_resolved_user_home(self):
+        from scripts.common.dockerfile_replay import ImageConfig
+
+        self.run_(self.env.exec(["env"], env={"HOME": "/custom"}))
+        self.assertEqual(self.calls[0]["env"]["HOME"], "/custom")
+
+        spec = self.m.ServiceSpec(name="default", image="x", working_dir="/work")
+        from_image = self.m.OpenSandboxEnvironment(
+            self.sandbox, ImageConfig(env={"HOME": "/from-image"}), spec, 1000, "/usr/bin/timeout", "/home/agent"
+        )
+        self.run_(from_image.exec(["env"]))
+        self.assertEqual(self.calls[1]["env"]["HOME"], "/from-image")
+
+        spec_with_home = self.m.ServiceSpec(name="default", image="x", working_dir="/work", env={"HOME": "/from-compose"})
+        from_compose = self.m.OpenSandboxEnvironment(
+            self.sandbox, ImageConfig(env={"HOME": "/from-image"}), spec_with_home, 1000, "/usr/bin/timeout", "/home/agent"
+        )
+        self.run_(from_compose.exec(["env"]))
+        self.assertEqual(self.calls[2]["env"]["HOME"], "/from-compose")
+
+        no_user = self.m.OpenSandboxEnvironment(self.sandbox, ImageConfig(), spec, None, "/usr/bin/timeout")
+        self.run_(no_user.exec(["env"]))
+        self.assertNotIn("HOME", self.calls[3]["env"])
 
     def test_stdin_goes_through_a_file(self):
         self.run_(self.env.exec(["cat"], input="hello"))
@@ -169,11 +197,70 @@ class ExecTest(unittest.TestCase):
         self.assertEqual(self.sandbox.files.written, {})
 
     def test_another_user_is_looked_up_once(self):
-        self.results = [(0, "0\n", ""), (0, "", ""), (0, "", "")]
+        self.results = [(0, "root:x:0:0:root:/root:/bin/bash\n", ""), (0, "", ""), (0, "", "")]
         self.run_(self.env.exec(["id"], user="root"))
-        self.run_(self.env.exec(["id"], user="root"))
-        self.assertIn("id -u root", self.calls[0]["argv"][-1])
+        self.run_(self.env.exec(["id"], user="root:root"))
+        self.assertIn("getent passwd root", self.calls[0]["argv"][-1])
         self.assertEqual([c["uid"] for c in self.calls[1:]], [0, 0])
+        self.assertEqual([c["env"]["HOME"] for c in self.calls[1:]], ["/root", "/root"])
+
+    def test_numeric_uid_resolves_home_when_present_and_defaults_to_root_dir_when_missing(self):
+        self.results = [(0, "agent:x:1000:1000::/home/agent:/bin/sh\n", ""), (0, "", "")]
+        self.run_(self.env.exec(["id"], user="1000:1000"))
+        self.assertEqual((self.calls[1]["uid"], self.calls[1]["env"]["HOME"]), (1000, "/home/agent"))
+
+        self.calls.clear()
+        self.results = [(0, "\n", ""), (0, "", "")]
+        self.run_(self.env.exec(["id"], user="12345"))
+        self.assertEqual((self.calls[1]["uid"], self.calls[1]["env"]["HOME"]), (12345, "/"))
+
+    def test_user_lookup_without_home_defaults_to_root_dir(self):
+        self.results = [(0, "::2000:::\n", ""), (0, "", "")]
+        self.run_(self.env.exec(["id"], user="nobody2"))
+        self.assertEqual((self.calls[1]["uid"], self.calls[1]["env"]["HOME"]), (2000, "/"))
+
+    def test_start_resolves_default_user_home(self):
+        spec = self.m.ServiceSpec(name="default", image="local:lean", working_dir="/workspace", user="agent")
+        self.results = [
+            (0, "", ""),  # overcommit
+            (0, "", ""),  # /etc/hosts
+            (0, "agent:x:1000:1000::/home/agent:/bin/sh\n", ""),  # _resolve_user
+            (0, "", ""),  # mkdir -p /workspace
+            (0, "/usr/bin/timeout\n", ""),  # command -v timeout
+        ]
+
+        async def fake_create(s, image, metadata=None):
+            return self.sandbox
+
+        with mock.patch.object(self.m, "_create_sandbox", fake_create):
+            env = self.run_(self.m.OpenSandboxEnvironment._start(spec))
+        self.assertEqual((env.default_uid, env.default_home), (1000, "/home/agent"))
+        self.calls.clear()
+        self.run_(env.exec(["bash", "--login", "-c", "lean Main.lean"]))
+        self.assertEqual((self.calls[0]["uid"], self.calls[0]["env"]), (1000, {"HOME": "/home/agent"}))
+
+    def test_resolve_user_shell_fallback_reads_passwd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            passwd = Path(tmp, "passwd")
+            passwd.write_text(
+                "root:x:0:0:root:/root:/bin/bash\n"
+                "agent:x:1000:1000:Agent:/home/agent:/bin/sh\n"
+                "nohome:x:2000:2000:::/bin/false"
+            )
+
+            async def run_sh(sandbox, argv, cwd=None, uid=None, env=None, timeout=None):
+                script = argv[2].replace("/etc/passwd", str(passwd)).replace("getent passwd", "false")
+                res = subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True)
+                return res.returncode, res.stdout, res.stderr
+
+            with mock.patch.object(self.m, "_run", run_sh):
+                self.assertEqual(self.run_(self.m.OpenSandboxEnvironment._resolve_user(self.sandbox, "root")), (0, "/root"))
+                self.assertEqual(self.run_(self.m.OpenSandboxEnvironment._resolve_user(self.sandbox, "agent:agent")), (1000, "/home/agent"))
+                self.assertEqual(self.run_(self.m.OpenSandboxEnvironment._resolve_user(self.sandbox, "1000")), (1000, "/home/agent"))
+                self.assertEqual(self.run_(self.m.OpenSandboxEnvironment._resolve_user(self.sandbox, "nohome")), (2000, None))
+                self.assertEqual(self.run_(self.m.OpenSandboxEnvironment._resolve_user(self.sandbox, "12345")), (12345, None))
+                with self.assertRaises(RuntimeError):
+                    self.run_(self.m.OpenSandboxEnvironment._resolve_user(self.sandbox, "definitely_no_such_user_xyz"))
 
     def test_a_timed_out_command_raises_timeout_error_after_its_retries(self):
         self.results = [(124, "", ""), (-1, "", ""), (137, "", "")]
