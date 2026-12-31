@@ -119,7 +119,7 @@ def _task(repo: str, revision: str, split: Split, image: str) -> Task:
 
 @task
 def minif2f_agentic(split: Split = "test", image: str = IMAGE) -> Task:
-    return _task("EPFL-LARA/minif2f-solutions", "3cc980d4fe8c032fb5ec4dece2569e42450576de", split, image)
+    return _task("EPFL-LARA/minif2f-solutions", "595ea714bc545c2cfaf8c5d0a80c6c4023dd4903", split, image)
 
 
 @task
