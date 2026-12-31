@@ -57,6 +57,16 @@ class _Sandbox(SandboxEnvironment):
 
 
 class LeanTests(unittest.TestCase):
+    def test_pinned_dataset_revisions(self):
+        for fn, repo, rev in (
+            (lean.minif2f_agentic, "EPFL-LARA/minif2f-solutions", "595ea714bc545c2cfaf8c5d0a80c6c4023dd4903"),
+            (lean.proofnet_agentic, "EPFL-LARA/proofnet-solutions", "4cdd8813960e65086df29e4071fee59e051e162a"),
+        ):
+            with patch.object(lean, "hf_hub_download") as dl, patch.object(lean.pq, "read_table") as table:
+                table.return_value.to_pylist.return_value = [ROW]
+                fn(split="test", image="local:lean")
+            dl.assert_called_once_with(repo, "data/test.parquet", repo_type="dataset", revision=rev)
+
     def test_proofnet_validation_and_sandbox(self):
         task = _task(lean.proofnet_agentic, [ROW, ROW | {"name": "Ireland_Rosen_exercise_18_4"}])
         (sample,) = task.dataset
