@@ -2521,19 +2521,41 @@ class KataSandboxEnvironmentTest(unittest.TestCase):
             asyncio.run(env._apply_network_policy(policy))
 
     def test_exec_uses_the_replayed_image_config(self):
-        from opensandbox.models.execd import Execution, ExecutionComplete
+        from opensandbox.models.execd import Execution, ExecutionComplete, OutputMessage
 
         env = self.environment()
         env._image = osb_env.ImageConfig(env={"PATH": "/opt/bin:/usr/bin"}, workdir="/testbed", user="agent")
         env._image_uid = 1000
+        env._image_home = "/home/agent"
         done = Execution(complete=ExecutionComplete(timestamp=1, execution_time_in_millis=1), exit_code=0)
         env._sandbox = mock.Mock(id="s1", commands=mock.Mock(run=mock.AsyncMock(return_value=done)))
         asyncio.run(env.exec("true"))
         opts = env._sandbox.commands.run.await_args.kwargs["opts"]
-        self.assertEqual((opts.working_directory, opts.uid, opts.envs["PATH"]), ("/testbed", 1000, "/opt/bin:/usr/bin"))
+        self.assertEqual(
+            (opts.working_directory, opts.uid, opts.envs["PATH"], opts.envs["HOME"]),
+            ("/testbed", 1000, "/opt/bin:/usr/bin", "/home/agent"),
+        )
         asyncio.run(env.exec("true", cwd="/", user="root"))
         opts = env._sandbox.commands.run.await_args.kwargs["opts"]
-        self.assertEqual((opts.working_directory, opts.uid), ("/", 0))
+        self.assertEqual((opts.working_directory, opts.uid, opts.envs["HOME"]), ("/", 0, "/root"))
+        # Explicit env overrides the resolved user's HOME.
+        asyncio.run(env.exec("true", env={"HOME": "/custom"}))
+        opts = env._sandbox.commands.run.await_args.kwargs["opts"]
+        self.assertEqual(opts.envs["HOME"], "/custom")
+        # Non-root username passed directly to exec() resolves uid + HOME once and caches it.
+        passwd_done = Execution(complete=ExecutionComplete(timestamp=1, execution_time_in_millis=1), exit_code=0)
+        passwd_done.logs.stdout.append(OutputMessage(text="worker:x:1001:1001::/home/worker:/bin/sh", timestamp=1))
+        env._sandbox.commands.run = mock.AsyncMock(side_effect=[passwd_done, done, done])
+        asyncio.run(env.exec("true", user="worker"))
+        asyncio.run(env.exec("true", user="worker:worker"))
+        self.assertEqual(env._sandbox.commands.run.await_count, 3)
+        opts = env._sandbox.commands.run.await_args.kwargs["opts"]
+        self.assertEqual((opts.uid, opts.envs["HOME"]), (1001, "/home/worker"))
+        # Numeric UID without a passwd entry falls back to HOME=/.
+        env._sandbox.commands.run = mock.AsyncMock(side_effect=[done, done])
+        asyncio.run(env.exec("true", user=12345))
+        opts = env._sandbox.commands.run.await_args.kwargs["opts"]
+        self.assertEqual((opts.uid, opts.envs["HOME"]), (12345, "/"))
 
     def run_exec(self, execution):
         env = self.environment()

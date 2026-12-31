@@ -2,6 +2,7 @@ import asyncio
 import getpass
 import importlib.util
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -438,3 +439,43 @@ class SaveSandboxLogsTest(unittest.TestCase):
         ):
             self.assertTrue(asyncio.run(manager.delete_sandbox("sbx-2")))
         self.assertEqual(order, ["saved", "killed", "closed"])
+
+
+class UserHomeLookupTest(unittest.TestCase):
+    def test_passwd_lookup_and_home_env(self):
+        with tempfile.TemporaryDirectory() as directory:
+            passwd = Path(directory, "passwd")
+            passwd.write_text(
+                "root:x:0:0:root:/root:/bin/bash\n"
+                "agent:x:1000:1000:Agent:/home/agent:/bin/sh\n"
+                "nohome:x:2000:2000:::/bin/false"
+            )
+
+            def run(user):
+                script, is_numeric = opensandbox_sandbox.passwd_lookup_command(user)
+                patched = script.replace("/etc/passwd", str(passwd)).replace("getent passwd", "false")
+                res = subprocess.run(["/bin/sh", "-c", patched], capture_output=True, text=True)
+                return res.returncode, is_numeric, res.stdout
+
+            rc, num, out = run("agent:agent")
+            self.assertEqual((rc, num), (0, False))
+            self.assertEqual(opensandbox_sandbox.parse_passwd_lookup("agent:agent", out), (1000, "/home/agent"))
+
+            rc, num, out = run("1000")
+            self.assertEqual((rc, num), (0, True))
+            self.assertEqual(opensandbox_sandbox.parse_passwd_lookup("1000", out), (1000, "/home/agent"))
+
+            rc, num, out = run("nohome")
+            self.assertEqual((rc, num), (0, False))
+            self.assertEqual(opensandbox_sandbox.parse_passwd_lookup("nohome", out), (2000, None))
+
+            rc, num, out = run("12345")
+            self.assertEqual((rc, num), (0, True))
+            self.assertEqual(opensandbox_sandbox.parse_passwd_lookup("12345", out), (12345, None))
+
+            rc, num, _ = run("definitely_no_such_user_xyz")
+            self.assertNotEqual(rc, 0)
+
+        self.assertEqual(opensandbox_sandbox.user_home_env(1000, "/home/agent"), {"HOME": "/home/agent"})
+        self.assertEqual(opensandbox_sandbox.user_home_env(1000, None), {"HOME": "/"})
+        self.assertEqual(opensandbox_sandbox.user_home_env(None, None), {})

@@ -65,7 +65,6 @@ class LeanTests(unittest.TestCase):
         self.assertEqual(sample.target, PROOF)
         (service,) = opensandbox_sandbox.service_specs(task.sandbox.config)
         self.assertEqual((service.image, service.user, service.network_none), ("local:lean", "agent", True))
-        self.assertEqual(service.env.get("HOME"), "/home/agent")
 
     def test_recursion_depth_in_statement_and_reference_proof(self):
         for name, depth in lean.MAX_REC_DEPTH.items():

@@ -75,8 +75,11 @@ from scripts.common.opensandbox_sandbox import (
     connection_config,
     delete_run_sandboxes,
     joined_lines,
+    parse_passwd_lookup,
+    passwd_lookup_command,
     replace_egress_policy,
     sandbox_metadata,
+    user_home_env,
 )
 
 PROVIDER = "opensandbox"
@@ -348,14 +351,23 @@ def _limit_output(stream: str) -> str:
 
 @sandboxenv(name=PROVIDER)
 class OpenSandboxEnvironment(SandboxEnvironment):
-    def __init__(self, sandbox: Any, image: ImageConfig, spec: ServiceSpec, default_uid: Optional[int], timeout_bin: Optional[str]):
+    def __init__(
+        self,
+        sandbox: Any,
+        image: ImageConfig,
+        spec: ServiceSpec,
+        default_uid: Optional[int],
+        timeout_bin: Optional[str],
+        default_home: Optional[str] = None,
+    ):
         super().__init__()
         self.sandbox = sandbox
         self.working_dir = spec.working_dir or image.workdir or "/"
-        self.env = {**spec.env, **image.env}
+        self.env = {**image.env, **spec.env}
         self.default_uid = default_uid
+        self.default_home = default_home
         self.timeout_bin = timeout_bin
-        self._uids: Dict[str, int] = {}
+        self._users: Dict[str, tuple[int, Optional[str]]] = {}
 
     # --- lifecycle -------------------------------------------------------------------------------
 
@@ -412,7 +424,7 @@ class OpenSandboxEnvironment(SandboxEnvironment):
                 replay.bind(sandbox)
                 image = await replay.replay(exports)
             user = spec.user or image.user
-            default_uid = await cls._resolve_uid(sandbox, user) if user else None
+            default_uid, default_home = await cls._resolve_user(sandbox, user) if user and user.split(":", 1)[0] else (None, None)
             workdir = spec.working_dir or image.workdir
             if workdir:
                 await _checked(sandbox, f"mkdir -p {shlex.quote(workdir)}", "create the working dir")
@@ -426,18 +438,21 @@ class OpenSandboxEnvironment(SandboxEnvironment):
                 from opensandbox.models.sandboxes import NetworkPolicy
 
                 await replace_egress_policy(sandbox, NetworkPolicy(defaultAction="deny", egress=[]))
-            return cls(sandbox, image, spec, default_uid, timeout_bin)
+            return cls(sandbox, image, spec, default_uid, timeout_bin, default_home)
         except BaseException:
             await _kill(sandbox)
             raise
 
     @staticmethod
-    async def _resolve_uid(sandbox: Any, user: str) -> int:
+    async def _resolve_user(sandbox: Any, user: str) -> tuple[int, Optional[str]]:
+        """Numeric uid and /etc/passwd home directory for `user` (`name`, `uid`, or `user:group`)."""
+        script, is_numeric = passwd_lookup_command(user)
+        if is_numeric:
+            code, out, _ = await _run(sandbox, [SH, "-c", script], cwd="/", uid=0, timeout=60)
+            return parse_passwd_lookup(user, out if code == 0 else "")
         name = user.split(":", 1)[0]
-        if name.isdigit():
-            return int(name)
-        out = await _checked(sandbox, f"id -u {shlex.quote(name)}", f"look up user {name}")
-        return int(out.strip())
+        out = await _checked(sandbox, script, f"look up user {name}")
+        return parse_passwd_lookup(user, out)
 
     @classmethod
     async def sample_cleanup(
@@ -469,12 +484,15 @@ class OpenSandboxEnvironment(SandboxEnvironment):
     def _path(self, file: str) -> str:
         return file if file.startswith("/") else posixpath.join(self.working_dir, file)
 
-    async def _uid(self, user: Optional[str]) -> Optional[int]:
-        if user is None:
-            return self.default_uid
-        if user not in self._uids:
-            self._uids[user] = await self._resolve_uid(self.sandbox, user)
-        return self._uids[user]
+    async def _user(self, user: Optional[str]) -> tuple[Optional[int], Optional[str]]:
+        if not user:
+            return self.default_uid, self.default_home
+        key = user.split(":", 1)[0]
+        if not key:
+            return self.default_uid, self.default_home
+        if key not in self._users:
+            self._users[key] = await self._resolve_user(self.sandbox, user)
+        return self._users[key]
 
     async def _upload(self, data: bytes) -> str:
         """data in a fresh file only its reader needs (removed by the caller's command)."""
@@ -511,9 +529,9 @@ class OpenSandboxEnvironment(SandboxEnvironment):
                 path = await self._upload(input.encode() if isinstance(input, str) else input)
                 cleanup.append(path)
                 argv = [SH, "-c", 'exec "$@" < "$0"', path, *argv]
-            uid = await self._uid(user)
+            uid, home = await self._user(user)
             workdir = self._path(cwd) if cwd else self.working_dir
-            envs = {**self.env, **(env or {})}
+            envs = {**user_home_env(uid, home), **self.env, **(env or {})}
             attempts = [timeout]
             if timeout and timeout_retry:
                 attempts += [min(timeout, 60), min(timeout, 30)]
