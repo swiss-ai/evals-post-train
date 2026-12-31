@@ -10,6 +10,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from collections.abc import Iterable
 from pathlib import Path
 
 from scripts.common.endpoints import endpoint
@@ -38,18 +39,34 @@ DEFAULT_MOUNTS = (
 )
 
 
-def mount_unless_held(path: str, user: str) -> list[str]:
+def mount_unless_held(path: str, user: str, extra_held: Iterable[str] = ()) -> list[str]:
     """The directory itself, for the eval image, unless a default mount already holds it.
 
     The evals read the checkpoint's tokenizer and write their results (under the artifacts dir); the server's image
     mounts the whole store, the eval image does not, and what a container writes outside its mounts is gone when the
     job ends. Something that is not an absolute path (a Hugging Face model name) needs no mount.
     """
-    path = path.rstrip("/")
     if not os.path.isabs(path):
         return []
-    held = (mount.replace("${USER}", user).rstrip("/") for mount in DEFAULT_MOUNTS)
+    if ":" in path:
+        return [path]
+    path = os.path.normpath(path).rstrip("/")
+    if not path:
+        return []
+    held = (os.path.normpath(mount.replace("${USER}", user)).rstrip("/") for mount in (*DEFAULT_MOUNTS, *extra_held))
     return [] if any(path == mount or path.startswith(mount + "/") for mount in held) else [path]
+
+
+def eval_mounts(user: str, *paths: str) -> list[str]:
+    """Mounts for the eval image: DEFAULT_MOUNTS, $SCRATCH when outside them (e.g. Beverin's /ritom),
+    and each extra path not already held by those."""
+    base = list(DEFAULT_MOUNTS)
+    raw_scratch = os.environ.get("SCRATCH", "")
+    if os.path.isabs(raw_scratch) and ":" not in raw_scratch:
+        scratch = os.path.normpath(raw_scratch).rstrip("/")
+        if scratch not in ("", "/tmp"):
+            base.extend(mount_unless_held(scratch, user))
+    return [*base, *(held for path in paths for held in mount_unless_held(path, user, base))]
 
 
 def eval_image_commit(repo_root: Path = REPO_ROOT) -> str:
